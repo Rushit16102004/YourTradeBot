@@ -36,7 +36,19 @@ Because this application runs **continuous background threads** (5m candle aggre
    cd /var/www/nifty_terminal
    ```
 
-### Option B: Direct Upload via SCP / rsync / FileZilla (From Windows)
+### Option B: Routine Production Updates via Git & SSH (Standard Workflow)
+Once the repository is initialized on the VPS, every update can be deployed in seconds from PowerShell:
+```powershell
+# 1. Push local changes to GitHub
+git add .
+git commit -m "feat/fix: summary of changes"
+git push origin main
+
+# 2. Pull on live VPS and restart the systemd service
+ssh -i "C:\path\to\ssh-key.key" -o StrictHostKeyChecking=no ubuntu@130.210.26.32 "cd /var/www/nifty_terminal && git pull origin main && sudo systemctl restart nifty_terminal"
+```
+
+### Option C: Direct Upload via SCP / rsync / FileZilla (From Windows)
 If you do not use Git, open PowerShell on your Windows PC:
 ```powershell
 # Exclude temporary folders and upload directly to server

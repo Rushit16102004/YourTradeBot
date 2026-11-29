@@ -115,6 +115,7 @@ The codebase is organized into **Functional Departments**.
 c:\Users\ASUS\OneDrive\Desktop\VWAP_final\
 │
 ├── server.py                        # 🚀 Primary FastAPI web server & REST API route controller
+├── admin_center.py                  # 👑 User & Guest Intelligence Command Center (/api/admin/command-center)
 ├── config.py                        # ⚙️ Global system settings, Angel credentials & strategy thresholds
 ├── app.py                           # 🔌 Legacy runner entry point (launches server.py)
 ├── backtest.py                      # 🧪 Historical backtesting engine for ZFTF strategy
@@ -163,7 +164,8 @@ c:\Users\ASUS\OneDrive\Desktop\VWAP_final\
 │   └── user_login_records.csv       # Security audit log recording every login attempt
 │
 ├── templates/                       # 🎨 FRONTEND USER INTERFACE
-│   └── index.html                   # Monolithic SPA: TradingView canvas, Copilot drawer, Auth modal
+│   ├── index.html                   # Live Pro Charting Terminal (/terminal): WebGL canvas, Copilot drawer, Auth modal
+│   └── terminal_1.html              # Landing Showcase & Quant Laboratory (/): Simulators, Radar, MTF Pattern Matrix
 │
 ├── static/                          # 📦 STATIC ASSETS
 │   └── lightweight-charts.standalone.production.js  # TradingView Lightweight Charts library
@@ -449,6 +451,22 @@ Use this actionable recipe guide whenever you are tasked with modifying or addin
 2. **SEBI Legal Modal**: Edit Clause 6 in `sebi-modal-overlay` in [`templates/index.html`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/templates/index.html#L11801).
 3. **Backend Logic**: If automatic off-market sleep mode is added, update [`engine/background_engine.py`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/engine/background_engine.py).
 
+### Scenario F: Managing Conversion Funnel & Privacy-First Telemetry
+1. **High-Integrity Funnel Actions**: The application strictly tracks the 4 conversion funnel stages (`funnel_t1_visit`, `funnel_try_guest_click`, `funnel_direct_login_success`, `funnel_direct_register_success`).
+2. **Backend Enforcement**: In [`server.py`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/server.py), `api_analytics_action` filters all requests to the allowed funnel actions set; random button clicks or indicator toggles are discarded.
+3. **Display Time Disabled**: To eliminate unnecessary client polling and database bloat, `/api/analytics/display-time` is a disabled no-op.
+4. **Client-Side Telemetry**: In [`static/js/terminal_1.js`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/static/js/terminal_1.js) and [`templates/index.html`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/templates/index.html), `trackFunnelAction` and `trackVisitorAction` enforce the funnel whitelist.
+
+### Scenario G: Geometric Pattern Detector & Chart Retention
+1. **Pattern Detection**: Open [`indicators/pattern_detector.py`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/indicators/pattern_detector.py) to add or adjust harmonic rules (Gartley, Butterfly, Bat, Crab).
+2. **Permanent Chart Pinning**: Patterns added to the chart canvas remain permanently pinned until the user manually deletes them or clears drawings; auto-expiring timeouts are disabled so traders can monitor completions across multi-day sessions.
+3. **Frontend Wiring**: Handled in [`templates/index.html`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/templates/index.html) via `plotPatternOnChart()` and the canvas drawing overlay.
+
+### Scenario H: Admin Center & AI Copilot Chat Audit
+1. **Command Center Route**: Accessible at `GET /api/admin/command-center?admin_key=...` via [`admin_center.py`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/admin_center.py).
+2. **Streamlined Tables**: The Guest Visitors table displays clean `Time & Date` without bloated action counts. Unused display active time and inspection columns have been stripped for clarity.
+3. **AI Copilot Master Records**: Inspect all trader and guest queries, model verdicts, and market prices at `GET /api/admin/copilot/queries?admin_key=...` backed by `copilot_queries_review` in [`database/user_db.py`](file:///c:/Users/ASUS/OneDrive/Desktop/VWAP_final/database/user_db.py).
+
 ---
 
 ## 9. Database Schemas & Data Storage Details
@@ -555,4 +573,4 @@ pytest tests/test_indicators.py
 
 ---
 
-*End of Developer Handbook. If you encounter unexpected behavior or need architectural guidance, contact Lead Strategy Provider & Developer: **Rushit Bodra** (`rushitbodra@gmail.com`).*
+*End of Developer Handbook. If you encounter unexpected behavior or need architectural guidance, contact Lead Strategy Provider & Developer: **Rushit Bodra** (`bodrarushit@gmail.com` | WhatsApp: `+91 81600 34453`).*

@@ -22,6 +22,9 @@
    - [Experiment 6: Generic LLM Chatbot vs. Institutional RAG Pipeline](#experiment-6-generic-llm-chatbot-vs-institutional-rag-pipeline)
    - [Experiment 7: Third-Party SMS Gateway (Fast2SMS) vs. Direct Indian Phone Verification](#experiment-7-third-party-sms-gateway-fast2sms-vs-direct-indian-phone-verification)
    - [Experiment 8: Unspecified Uptime Expectations vs. Explicit Market Hours Notice](#experiment-8-unspecified-uptime-expectations-vs-explicit-market-hours-notice)
+   - [Experiment 9: Granular Click/Display Telemetry vs. High-Integrity 4-Stage Conversion Funnel](#experiment-9-granular-clickdisplay-telemetry-vs-high-integrity-4-stage-conversion-funnel)
+   - [Experiment 10: Auto-Expiring Geometric Patterns vs. Permanent Multi-Session Chart Pinning](#experiment-10-auto-expiring-geometric-patterns-vs-permanent-multi-session-chart-pinning)
+   - [Experiment 11: Audio Sound Effects vs. 100% Distraction-Free Silent Execution](#experiment-11-audio-sound-effects-vs-100-distraction-free-silent-execution)
 3. [Comprehensive Feature Catalog (The Complete Terminal Arsenal)](#3-comprehensive-feature-catalog-the-complete-terminal-arsenal)
 4. [Mathematical Formulations & Algorithmic Foundations](#4-mathematical-formulations--algorithmic-foundations)
    - [Session VWAP & Bessel-Corrected Standard Deviation Bands](#session-vwap--bessel-corrected-standard-deviation-bands)
@@ -229,6 +232,69 @@ An explicit **Market Operating Hours & Maintenance Notice** incorporated into:
 #### Why It Is 10x Better:
 - **Transparent User Expectations**: Traders understand that live feeds are active strictly during NSE market hours.
 - **Uninhibited Maintenance Windows**: Engineers can safely perform database backups, RAG re-embeddings, and codebase updates after 03:30 PM IST without generating support tickets.
+
+---
+
+### Experiment 9: Granular Click/Display Telemetry vs. High-Integrity 4-Stage Conversion Funnel
+
+#### What Was Tried:
+The analytics engine originally logged every minor user interaction into SQLite: indicator toggles, timeframe switches, drawing tool selection, modal opens, and a client display-time beacon pinging every 15 seconds.
+
+#### Why It Failed:
+1. **Database & Memory Bloat**: High-frequency pings generated thousands of redundant database rows daily, cluttering SQLite and increasing backup sizes.
+2. **Unreliable Client Metrics**: Display-time heartbeats often recorded "0 mins" or inflated numbers due to background tab states, providing zero actionable business intelligence.
+3. **Admin Telemetry Clutter**: The Admin Command Center tables were congested with meaningless action strings instead of clear conversion numbers.
+4. **Privacy Overhead**: Tracking micro-clicks raised unnecessary privacy concerns among traders.
+
+#### What Works Now (The Winning Solution):
+Complete deprecation of granular click logging and display-time beacons. Telemetry is now strictly concentrated on the **4-Stage Executive Conversion Funnel**:
+1. **Terminal 1 Visits** (`funnel_t1_visit`)
+2. **Guest Mode Launches** (`funnel_try_guest_click`)
+3. **Direct Logins** (`funnel_direct_login_success`)
+4. **Converted Traders** (`funnel_direct_register_success`)
+
+Simultaneously, all AI Copilot interactions are preserved in dedicated compliance tables (`copilot_queries_review`) for quality audits.
+
+#### Why It Is 10x Better:
+- **Zero Client Overhead**: Eliminated periodic 15-second HTTP heartbeat requests.
+- **High-Integrity Conversion Data**: Direct, accurate visibility into how landing page visitors convert into active platform traders.
+- **Clean Admin Tables**: Displays only essential information (User Profile, Contact, Trading Style, Registration/Login Timestamps, and Status).
+
+---
+
+### Experiment 10: Auto-Expiring Geometric Patterns vs. Permanent Multi-Session Chart Pinning
+
+#### What Was Tried:
+The Multi-Timeframe Pattern Detector originally removed plotted harmonic patterns (Gartley, Butterfly, Bat) from the chart after a short timeout or when the scanner ran its next periodic interval.
+
+#### Why It Failed:
+1. **Disrupted Trade Management**: Harmonic pattern completion often spans multiple hours or even consecutive trading sessions. Having patterns automatically disappear right when price approached the entry/target zone left traders disoriented.
+2. **Lost Reference Anchors**: When a pattern was removed by the system, traders could no longer reference the invalidation stop-loss or risk-to-reward metrics.
+
+#### What Works Now (The Winning Solution):
+A **Persistent Chart Pinning Architecture**. Once a harmonic pattern is added via **Plot on Chart**, it remains permanently anchored to the candlestick canvas across refreshes until the user explicitly removes or deletes it via the drawing toolbar.
+
+#### Why It Is 10x Better:
+- **Full Trader Autonomy**: The chart reflects only what the trader wants to see, without automated disappearance surprises.
+- **Multi-Session Geometric Analysis**: Traders can plan setups on 15m, 1h, and daily charts without losing their historical anchors.
+
+---
+
+### Experiment 11: Audio Sound Effects vs. 100% Distraction-Free Silent Execution
+
+#### What Was Tried:
+The frontend included optional audio cues and sound triggers for ticker changes, indicator toggles, and signal alerts.
+
+#### Why It Failed:
+1. **Trader Fatigue & Annoyance**: Professional intraday traders often listen to audio market commentary or prefer silent workstations; unsolicited chimes broke concentration during high-stress market moves.
+2. **Browser Autoplay Blocks**: Modern browsers (Chrome, Edge, Safari) aggressively block unprompted audio autoplay, throwing recurring console warnings.
+
+#### What Works Now (The Winning Solution):
+A **100% Sound-Free, Silent Telemetry Architecture**. All sound features, toggles, and audio assets have been completely excised.
+
+#### Why It Is 10x Better:
+- **Laser-Focused Execution**: Zero auditory distractions or accidental speaker alerts.
+- **Zero Browser Policy Errors**: Clean console execution with zero blocked audio exceptions.
 
 ---
 
