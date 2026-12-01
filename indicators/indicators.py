@@ -9,12 +9,22 @@ Calculates:
 - True Volume-Weighted Average Price (Session VWAP) with ±1σ and ±2σ Exhaustion Bands
 - 20-period Volume Moving Average (volume_ma_20)
 """
+import json
+import os
+import threading
 from datetime import datetime
 import numpy as np
 import pandas as pd
 import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
+_CPR_LOCK = threading.Lock()
+_DAILY_CPR_MEMORY_LOCK: dict = {}
+_DAILY_CPR_LOCK_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "temp_storage",
+    "daily_cpr_lock.json",
+)
 
 
 def calculate_sma(series: pd.Series, window: int) -> pd.Series:
@@ -236,6 +246,35 @@ def calculate_adx(df: pd.DataFrame, period: int = 14):
     return round(float(adx.iloc[-1]), 2), round(float(p_di.iloc[-1]), 2), round(float(m_di.iloc[-1]), 2)
 
 
+def _load_daily_cpr_lock(today_str: str) -> dict:
+    """Loads locked daily CPR from RAM or disk for today_str."""
+    global _DAILY_CPR_MEMORY_LOCK
+    if _DAILY_CPR_MEMORY_LOCK.get("calc_date") == today_str and _DAILY_CPR_MEMORY_LOCK.get("pivot", 0) > 0:
+        return dict(_DAILY_CPR_MEMORY_LOCK)
+    try:
+        if os.path.exists(_DAILY_CPR_LOCK_FILE):
+            with open(_DAILY_CPR_LOCK_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("calc_date") == today_str and float(data.get("pivot", 0) or 0) > 0:
+                _DAILY_CPR_MEMORY_LOCK = dict(data)
+                return dict(data)
+    except Exception:
+        pass
+    return {}
+
+
+def _save_daily_cpr_lock(cpr_dict: dict) -> None:
+    """Persists today's locked CPR to RAM and disk so it never changes until today completes."""
+    global _DAILY_CPR_MEMORY_LOCK
+    _DAILY_CPR_MEMORY_LOCK = dict(cpr_dict)
+    try:
+        os.makedirs(os.path.dirname(_DAILY_CPR_LOCK_FILE), exist_ok=True)
+        with open(_DAILY_CPR_LOCK_FILE, "w", encoding="utf-8") as f:
+            json.dump(cpr_dict, f)
+    except Exception:
+        pass
+
+
 def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> dict:
     """
     Computes Central Pivot Range (CPR) before 09:15 AM IST using yesterday's High (H), Low (L), and Close (C):
@@ -245,8 +284,24 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
       Width = |TC - BC|
     Before 09:15 AM (when today has no regular 09:15+ candles yet), days[-1] IS yesterday's session.
     Once today's 09:15+ candles begin, days[-2] IS yesterday's session.
+    Once locked for today's calendar date, CPR stays constant until today completes (midnight IST).
     """
+    use_daily_lock = (now_ist is None)
+    ref_now = now_ist if now_ist is not None else datetime.now(IST)
+    today_str = ref_now.strftime("%Y-%m-%d")
+
+    if use_daily_lock:
+        with _CPR_LOCK:
+            locked = _load_daily_cpr_lock(today_str)
+            if locked and locked.get("full_session"):
+                return locked
+
     if df is None or df.empty:
+        if use_daily_lock:
+            with _CPR_LOCK:
+                locked = _load_daily_cpr_lock(today_str)
+                if locked:
+                    return locked
         return {
             "pivot": 0.0,
             "tc": 0.0,
@@ -259,7 +314,6 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
             "ref_date": "",
         }
     try:
-        ref_now = now_ist if now_ist is not None else datetime.now(IST)
         idx = pd.to_datetime(df.index)
         if idx.tz is not None:
             idx_ist = idx.tz_convert(IST)
@@ -286,9 +340,24 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
         else:
             prev_d = days[-2] if len(days) >= 2 else days[-1]
 
-        p_df = df_work[idx_work.normalize() == prev_d]
+        p_mask = (idx_work.normalize() == prev_d)
+        p_df = df_work[p_mask].sort_index()
+        p_idx = pd.to_datetime(p_df.index)
+        if p_idx.tz is not None:
+            p_idx = p_idx.tz_convert(IST)
         if p_df.empty:
-            p_df = df_work
+            p_df = df_work.sort_index()
+            p_idx = idx_work
+
+        max_t_str = p_idx.strftime("%H:%M").max() if len(p_idx) > 0 else "09:15"
+        is_full_session = (len(p_df) >= 20 and max_t_str >= "15:15")
+
+        if use_daily_lock:
+            with _CPR_LOCK:
+                locked = _load_daily_cpr_lock(today_str)
+                # Keep locked value for the entire day; only upgrade if cached was partial and now we have full 15:15+ session
+                if locked and (locked.get("full_session") or not is_full_session):
+                    return locked
 
         ph = float(p_df["high"].max())
         pl = float(p_df["low"].min())
@@ -300,7 +369,8 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
         w = abs(tc - bc)
         cpr_type = "NARROW_TRENDING" if w <= 35.0 else "WIDE_RANGEBOUND"
 
-        return {
+        result = {
+            "calc_date": today_str,
             "pivot": round(pivot, 2),
             "tc": round(tc, 2),
             "bc": round(bc, 2),
@@ -310,8 +380,20 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
             "prev_low": round(pl, 2),
             "prev_close": round(pc, 2),
             "ref_date": prev_d.strftime("%Y-%m-%d"),
+            "full_session": is_full_session,
         }
+
+        if use_daily_lock and ph > 1000.0 and pl > 1000.0 and pc > 1000.0 and len(p_df) >= 10:
+            with _CPR_LOCK:
+                _save_daily_cpr_lock(result)
+
+        return result
     except Exception:
+        if use_daily_lock:
+            with _CPR_LOCK:
+                locked = _load_daily_cpr_lock(today_str)
+                if locked:
+                    return locked
         return {
             "pivot": 0.0,
             "tc": 0.0,
