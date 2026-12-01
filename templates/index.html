@@ -100,10 +100,10 @@
 
     </script>
     <!-- Modularized Production CSS Stylesheets -->
-    <link rel='stylesheet' href='/static/css/terminal_base.css'>
+    <link rel='stylesheet' href='/static/css/terminal_base.css?v=20261201_01'>
     <link rel='stylesheet' href='/static/css/drawing_tools.css'>
     <link rel='stylesheet' href='/static/css/copilot_dock.css'>
-    <link rel='stylesheet' href='/static/css/mobile_responsive.css'>
+    <link rel='stylesheet' href='/static/css/mobile_responsive.css?v=20261201_01'>
     <link rel='stylesheet' href='/static/css/modals_and_settings.css?v=20261128_01'>
     <!-- Centralized Reactive Terminal State Store -->
     <script src='/static/js/terminal_state.js'></script>
@@ -173,6 +173,16 @@
                             <span class="macro-item">PCR <b id="macro-pcr-val">--.--</b></span>
                             <span class="macro-sep hide-on-mobile">•</span>
                             <span class="macro-item hide-on-mobile">OI <b id="macro-oi-val">--</b></span>
+                        </div>
+                        <!-- 🎯 Daily CPR Intelligence Badge (Calculated before 9:15 AM from Yesterday H, L, C) -->
+                        <div id="cpr-metrics-badge" class="macro-metrics-badge cpr-metrics-badge" onclick="toggleDynamicType('cpr')" style="cursor: pointer; border-color: rgba(234, 179, 8, 0.38); background: rgba(66, 32, 6, 0.32);" title="Central Pivot Range (CPR) calculated before 09:15 AM from Yesterday's High (H), Low (L), Close (C). Click to toggle CPR lines on chart.">
+                            <span class="macro-item" style="color: #eab308;">CPR <b id="cpr-pivot-val" style="color: #fde047;">--</b></span>
+                            <span class="macro-sep">•</span>
+                            <span class="macro-item" style="color: #38bdf8;">TC <b id="cpr-tc-val">--</b></span>
+                            <span class="macro-sep">•</span>
+                            <span class="macro-item" style="color: #c084fc;">BC <b id="cpr-bc-val">--</b></span>
+                            <span class="macro-sep">•</span>
+                            <span class="macro-item" style="color: #94a3b8;">W <b id="cpr-width-val" style="color: #f8fafc;">--</b></span>
                         </div>
                         <!-- ⚡ Heavyweight Fuel Mini-Ticker (Top 5 Stocks Net Impact - Updates every 10s) -->
                         <div id="heavyweights-badge" class="macro-metrics-badge" title="Top 5 Heavyweights Point Contribution to NIFTY 50" style="border-color: rgba(99, 102, 241, 0.35); background: rgba(30, 27, 75, 0.4);">
@@ -6092,24 +6102,36 @@ function showIndicatorLineActionPill(ind, point) {
             if (!candles || candles.length === 0) return { pivot: [], tc: [], bc: [] };
             const dayCandles = {};
             candles.forEach(c => {
-                const d = new Date(c.time * 1000);
-                const dayKey = `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+                // Convert unix seconds to IST calendar day (UTC+5:30 = +19800s)
+                const d = new Date((c.time + 19800) * 1000);
+                const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+                const dd = String(d.getUTCDate()).padStart(2, '0');
+                const dayKey = `${d.getUTCFullYear()}-${mm}-${dd}`;
                 if (!dayCandles[dayKey]) dayCandles[dayKey] = [];
                 dayCandles[dayKey].push(c);
             });
-            const days = Object.keys(dayCandles);
+            const days = Object.keys(dayCandles).sort();
             const pivot = [], tc = [], bc = [];
             for (let di = 0; di < days.length; di++) {
-                const curBars = dayCandles[days[di]];
-                const prevBars = di > 0 ? dayCandles[days[di - 1]] : curBars;
-                let ph = -Infinity, pl = Infinity, pc = prevBars[prevBars.length - 1].close;
-                for (const b of prevBars) {
-                    if (b.high > ph) ph = b.high;
-                    if (b.low < pl) pl = b.low;
+                const dayKey = days[di];
+                const curBars = dayCandles[dayKey];
+                let p, b, t;
+                // Use authoritative full-session (09:15-15:30) server CPR for the active trading day when available
+                if (di === days.length - 1 && window.latestServerCPR && window.latestServerCPR.pivot > 0 && window.latestServerCPR.ref_date && dayKey > window.latestServerCPR.ref_date) {
+                    p = window.latestServerCPR.pivot;
+                    t = window.latestServerCPR.tc;
+                    b = window.latestServerCPR.bc;
+                } else {
+                    const prevBars = di > 0 ? dayCandles[days[di - 1]] : curBars;
+                    let ph = -Infinity, pl = Infinity, pc = prevBars[prevBars.length - 1].close;
+                    for (const bar of prevBars) {
+                        if (bar.high > ph) ph = bar.high;
+                        if (bar.low < pl) pl = bar.low;
+                    }
+                    p = (ph + pl + pc) / 3.0;
+                    b = (ph + pl) / 2.0;
+                    t = (p - b) + p;
                 }
-                const p = (ph + pl + pc) / 3.0;
-                const b = (ph + pl) / 2.0;
-                const t = (p - b) + p;
                 curBars.forEach(c => {
                     pivot.push({ time: c.time, value: Math.round(p * 100) / 100 });
                     tc.push({ time: c.time, value: Math.round(t * 100) / 100 });
@@ -7183,6 +7205,9 @@ function showIndicatorLineActionPill(ind, point) {
                 if (bUpPct) bUpPct.innerText = `${advPct}%`;
                 if (bDownCount) bDownCount.innerText = dec;
                 if (bDownPct) bDownPct.innerText = `${decPct}%`;
+            }
+            if (data.cpr && typeof updateCPRBadge === 'function') {
+                updateCPRBadge(data.cpr);
             }
             const ccEl = document.getElementById('candle-count');
             if (ccEl && data.candles) ccEl.innerText = data.candles.length;
@@ -13612,6 +13637,40 @@ function showIndicatorLineActionPill(ind, point) {
 
 
         // ========================================================
+        // 🎯 DAILY CPR TOP-LINE UPDATER (Pivot, BC, TC, Width)
+        // ========================================================
+        function updateCPRBadge(cpr) {
+            if (!cpr || !cpr.pivot || Number(cpr.pivot) <= 0) return;
+            window.latestServerCPR = cpr;
+            const pEl = document.getElementById('cpr-pivot-val');
+            const tcEl = document.getElementById('cpr-tc-val');
+            const bcEl = document.getElementById('cpr-bc-val');
+            const wEl = document.getElementById('cpr-width-val');
+            const badge = document.getElementById('cpr-metrics-badge');
+
+            const p = Number(cpr.pivot);
+            const tc = Number(cpr.tc);
+            const bc = Number(cpr.bc);
+            const w = cpr.width != null ? Number(cpr.width) : Math.abs(tc - bc);
+
+            if (pEl) pEl.textContent = p.toFixed(2);
+            if (tcEl) tcEl.textContent = tc.toFixed(2);
+            if (bcEl) bcEl.textContent = bc.toFixed(2);
+            if (wEl) {
+                wEl.textContent = w.toFixed(2);
+                wEl.style.color = w <= 35.0 ? '#34d399' : '#fbbf24';
+            }
+            if (badge) {
+                const ph = cpr.prev_high != null ? Number(cpr.prev_high).toFixed(2) : '--';
+                const pl = cpr.prev_low != null ? Number(cpr.prev_low).toFixed(2) : '--';
+                const pc = cpr.prev_close != null ? Number(cpr.prev_close).toFixed(2) : '--';
+                const refD = cpr.ref_date || 'Yesterday';
+                const cType = cpr.cpr_type === 'NARROW_TRENDING' ? 'Narrow (Trending)' : 'Wide (Rangebound)';
+                badge.title = `🎯 Central Pivot Range (CPR) — Calculated pre-09:15 AM from ${refD}:\n• Yesterday H: ₹${ph} | L: ₹${pl} | C: ₹${pc}\n• Pivot = (H + L + C) / 3 = ₹${p.toFixed(2)}\n• BC = (H + L) / 2 = ₹${bc.toFixed(2)}\n• TC = (Pivot - BC) + Pivot = ₹${tc.toFixed(2)}\n• CPR Width = |TC - BC| = ${w.toFixed(2)} pts [${cType}]\n👆 Click to toggle CPR lines on chart`;
+            }
+        }
+
+        // ========================================================
         // 📊 SLOW-MOVING MACRO METRICS ENGINE (VIX, PCR, OI - EVERY 10s)
         // ========================================================
         let isFetchingMacro = false;
@@ -13663,6 +13722,10 @@ function showIndicatorLineActionPill(ind, point) {
 
                 if (badge && d.sentiment) {
                     badge.title = `Macro Derivatives (10s):\n• India VIX: ${d.vix}\n• PCR: ${d.pcr} (${d.sentiment})\n• Total OI: ${d.total_oi_str} (CE: ${d.tot_ce_oi_str} / PE: ${d.tot_pe_oi_str})\n• Call Wall: ₹${d.max_call_oi} | Put Wall: ₹${d.max_put_oi} | Max Pain: ₹${d.max_pain}`;
+                }
+
+                if (d.cpr) {
+                    updateCPRBadge(d.cpr);
                 }
 
                 // Heavyweights Ticker

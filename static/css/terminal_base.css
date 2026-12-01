@@ -79,6 +79,16 @@
             min-width: 0;
         }
 
+        .header-line-top .header-line-left {
+            flex: 1;
+            min-width: 0;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+        .header-line-top .header-line-left::-webkit-scrollbar {
+            display: none;
+        }
+
         .header-line-right {
             margin-left: auto;
         }

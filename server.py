@@ -679,12 +679,20 @@ async def get_market_data(
 
     is_live_mkt = bool(snapshot.get("is_live_market", False))
 
+    try:
+        from indicators.indicators import calculate_daily_cpr_details
+        cpr_df = df if timeframe.lower() in ("5m", "5 min") else (engine.get_snapshot(timeframe="5m") or {}).get("df")
+        cpr_info = calculate_daily_cpr_details(cpr_df)
+    except Exception:
+        cpr_info = {}
+
     resp_content = {
         "price": round(cur_price, 2),
         "prev_close": round(float(snapshot.get("prev_close", cur_price)), 2),
         "change": cur_chg,
         "change_pct": round(float(snapshot.get("change_pct", 0.0)), 2),
         "is_positive": bool(snapshot.get("is_positive", True)),
+        "cpr": cpr_info,
         "market_breadth": snapshot.get("market_breadth", {
             "advances": 25,
             "declines": 25,
@@ -857,7 +865,14 @@ async def get_macro_metrics(request: Request):
             snapshot = engine.get_snapshot(timeframe="5m") or {}
             breadth = snapshot.get("market_breadth", {"advances": 25, "declines": 25, "total": 50})
         except Exception:
+            snapshot = {}
             breadth = {"advances": 25, "declines": 25, "total": 50}
+
+        try:
+            from indicators.indicators import calculate_daily_cpr_details
+            cpr_info = calculate_daily_cpr_details(snapshot.get("df"))
+        except Exception:
+            cpr_info = {}
 
         # Ingest live Heavyweight point impact & Futures Basis from institutional engine
         try:
@@ -893,6 +908,7 @@ async def get_macro_metrics(request: Request):
             "max_pain": max_pain,
             "sentiment": sentiment,
             "breadth": breadth,
+            "cpr": cpr_info,
             "heavyweights": hw_data,
             "futures_basis": flow_data.get("basis", 35.0),
             "fii_long_ratio": flow_data.get("fii_long_ratio", 40.0),

@@ -9,8 +9,12 @@ Calculates:
 - True Volume-Weighted Average Price (Session VWAP) with ±1σ and ±2σ Exhaustion Bands
 - 20-period Volume Moving Average (volume_ma_20)
 """
+from datetime import datetime
 import numpy as np
 import pandas as pd
+import pytz
+
+IST = pytz.timezone("Asia/Kolkata")
 
 
 def calculate_sma(series: pd.Series, window: int) -> pd.Series:
@@ -232,6 +236,95 @@ def calculate_adx(df: pd.DataFrame, period: int = 14):
     return round(float(adx.iloc[-1]), 2), round(float(p_di.iloc[-1]), 2), round(float(m_di.iloc[-1]), 2)
 
 
+def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> dict:
+    """
+    Computes Central Pivot Range (CPR) before 09:15 AM IST using yesterday's High (H), Low (L), and Close (C):
+      Pivot = (H + L + C) / 3
+      BC    = (H + L) / 2
+      TC    = (Pivot - BC) + Pivot
+      Width = |TC - BC|
+    Before 09:15 AM (when today has no regular 09:15+ candles yet), days[-1] IS yesterday's session.
+    Once today's 09:15+ candles begin, days[-2] IS yesterday's session.
+    """
+    if df is None or df.empty:
+        return {
+            "pivot": 0.0,
+            "tc": 0.0,
+            "bc": 0.0,
+            "width": 0.0,
+            "cpr_type": "NORMAL",
+            "prev_high": 0.0,
+            "prev_low": 0.0,
+            "prev_close": 0.0,
+            "ref_date": "",
+        }
+    try:
+        ref_now = now_ist if now_ist is not None else datetime.now(IST)
+        idx = pd.to_datetime(df.index)
+        if idx.tz is not None:
+            idx_ist = idx.tz_convert(IST)
+        else:
+            idx_ist = idx
+
+        # Restrict to regular NSE market session (09:15 - 15:30 IST) when available
+        times_str = idx_ist.strftime("%H:%M")
+        reg_mask = (times_str >= "09:15") & (times_str <= "15:30")
+        if reg_mask.any():
+            df_work = df[reg_mask]
+            idx_work = idx_ist[reg_mask]
+        else:
+            df_work = df
+            idx_work = idx_ist
+
+        days = sorted(idx_work.normalize().unique())
+        today_date = ref_now.date()
+        last_day_date = days[-1].date()
+
+        # Before 9:15 AM (or weekend/holiday prior to session open), latest completed day in df IS yesterday
+        if last_day_date < today_date and (today_date - last_day_date).days <= 10:
+            prev_d = days[-1]
+        else:
+            prev_d = days[-2] if len(days) >= 2 else days[-1]
+
+        p_df = df_work[idx_work.normalize() == prev_d]
+        if p_df.empty:
+            p_df = df_work
+
+        ph = float(p_df["high"].max())
+        pl = float(p_df["low"].min())
+        pc = float(p_df["close"].iloc[-1])
+
+        pivot = (ph + pl + pc) / 3.0
+        bc = (ph + pl) / 2.0
+        tc = (pivot - bc) + pivot
+        w = abs(tc - bc)
+        cpr_type = "NARROW_TRENDING" if w <= 35.0 else "WIDE_RANGEBOUND"
+
+        return {
+            "pivot": round(pivot, 2),
+            "tc": round(tc, 2),
+            "bc": round(bc, 2),
+            "width": round(w, 2),
+            "cpr_type": cpr_type,
+            "prev_high": round(ph, 2),
+            "prev_low": round(pl, 2),
+            "prev_close": round(pc, 2),
+            "ref_date": prev_d.strftime("%Y-%m-%d"),
+        }
+    except Exception:
+        return {
+            "pivot": 0.0,
+            "tc": 0.0,
+            "bc": 0.0,
+            "width": 0.0,
+            "cpr_type": "NORMAL",
+            "prev_high": 0.0,
+            "prev_low": 0.0,
+            "prev_close": 0.0,
+            "ref_date": "",
+        }
+
+
 def calculate_cpr(df: pd.DataFrame):
     """
     Computes Central Pivot Range (CPR: Pivot, Top Central TC, Bottom Central BC).
@@ -240,18 +333,10 @@ def calculate_cpr(df: pd.DataFrame):
     """
     if df is None or df.empty:
         return 22500.0, 22520.0, 22480.0, 'NORMAL'
-    days = df.index.normalize().unique()
-    prev_d = days[-2] if len(days) >= 2 else days[-1]
-    p_df = df[df.index.normalize() == prev_d]
-    if p_df.empty:
-        p_df = df
-    ph, pl, pc = float(p_df['high'].max()), float(p_df['low'].min()), float(p_df['close'].iloc[-1])
-    pivot = (ph + pl + pc) / 3.0
-    bc = (ph + pl) / 2.0
-    tc = (pivot - bc) + pivot
-    w = abs(tc - bc)
-    cpr_type = 'NARROW_TRENDING' if w <= 35.0 else 'WIDE_RANGEBOUND'
-    return round(pivot, 2), round(tc, 2), round(bc, 2), cpr_type
+    res = calculate_daily_cpr_details(df)
+    if res["pivot"] == 0.0:
+        return 22500.0, 22520.0, 22480.0, 'NORMAL'
+    return res["pivot"], res["tc"], res["bc"], res["cpr_type"]
 
 
 def calculate_stoch_rsi(series: pd.Series, period: int = 14, k_period: int = 3, d_period: int = 3):
@@ -691,7 +776,12 @@ def evaluate_market_indicators(
     # 8. Compute Extended Indicators: Supertrend, ADX, CPR, Stoch RSI, Parabolic SAR
     st_val, st_dir = calculate_supertrend(df, 10, 3.0)
     adx_val, p_di_val, m_di_val = calculate_adx(df, 14)
-    pivot_val, tc_val, bc_val, cpr_type = calculate_cpr(df)
+    cpr_details = calculate_daily_cpr_details(df)
+    pivot_val = cpr_details["pivot"] or 22500.0
+    tc_val = cpr_details["tc"] or 22520.0
+    bc_val = cpr_details["bc"] or 22480.0
+    cpr_width = cpr_details["width"]
+    cpr_type = cpr_details["cpr_type"]
     sar_val = calculate_parabolic_sar(df, 0.02, 0.2)
     stoch_k, stoch_d = calculate_stoch_rsi(close, 14, 3, 3)
 
@@ -825,6 +915,7 @@ def evaluate_market_indicators(
             "pivot": pivot_val,
             "tc": tc_val,
             "bc": bc_val,
+            "width": cpr_width,
             "type": cpr_type,
             "signal": "CALL" if cur_p >= tc_val else ("PUT" if cur_p <= bc_val else "NEUTRAL")
         },
