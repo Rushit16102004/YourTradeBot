@@ -1,23 +1,25 @@
 """
-indicators/pattern_detector.py - Advanced Multi-Timeframe Candlestick Pattern Detection Engine.
+indicators/pattern_detector.py - High-Precision Multi-Timeframe Chart Pattern Detection Engine.
 Part of the Indicators Department for NIFTY 50 Pro Terminal.
 
-Detects geometric and harmonic chart formations:
-1. Harmonic Patterns (Bullish & Bearish Butterfly, Gartley, Bat with Fibonacci ratios)
-2. Head & Shoulders & Inverse Head & Shoulders (with Slanted / Angled Necklines)
-3. Slanted Trendline Breakouts (Ascending / Descending Triangles, Converging Wedges, Channels)
-4. Double Tops (M) & Double Bottoms (W)
+Accurately detects classical geometric & reversal/continuation chart formations across 5m, 15m, 1h, 1d
+using ATR-normalized slopes, strictly alternating ZigZag pivots, prior trend/flagpole verification,
+candle-containment validation (no piercing), and recency checks:
 
-Supports:
-- Multi-timeframe evaluation: 5m, 15m, 1h, 1d
-- Multi-day spanning: Analyzes swing peaks/troughs across multiple trading days
-- 1-Click chart auto-drawing: Produces lightweight-charts compatible SVG drawing shapes
-- RAG Copilot context integration: Synthesizes rich geometry & risk-reward metrics
+1. Channels: Bullish Channel, Bearish Channel
+2. Flags & Pennants: Bull Flag, Bear Flag, Bullish Pennant, Bearish Pennant
+3. Triangles: Ascending Triangle, Descending Triangle, Symmetrical Triangle (Bullish/Bearish),
+              Expanding / Broadening Triangle (Bullish/Bearish)
+4. Wedges: Falling Wedge (Bullish), Rising Wedge (Bearish)
+5. Rectangles: Bullish Rectangle, Bearish Rectangle
+6. Tops & Bottoms: Double Top (M), Double Bottom (W), Triple Top, Triple Bottom
+7. Head & Shoulders: Head & Shoulders, Inverse Head & Shoulders (with Slanted Neckline)
+8. Rounded & Bilateral Formations: Cup and Handle, Inverted Cup and Handle,
+                                   Diamond Top (Bearish), Diamond Bottom (Bullish)
 """
 from __future__ import annotations
 
 import logging
-import math
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -42,80 +44,95 @@ def _to_unix_sec(ts: Any) -> int:
         except Exception:
             pass
     try:
-        dt = pd.to_datetime(ts)
-        return int(dt.timestamp())
+        return int(pd.to_datetime(ts).timestamp())
     except Exception:
         return int(time.time())
+
+
+def _compute_atr(df: pd.DataFrame, period: int = 14) -> np.ndarray:
+    """Computes rolling ATR array aligned with df rows."""
+    highs = df["high"].values.astype(float)
+    lows = df["low"].values.astype(float)
+    closes = df["close"].values.astype(float)
+    prev_c = np.roll(closes, 1)
+    prev_c[0] = closes[0]
+    tr = np.maximum(
+        highs - lows,
+        np.maximum(np.abs(highs - prev_c), np.abs(lows - prev_c)),
+    )
+    atr_s = pd.Series(tr).rolling(period, min_periods=1).mean()
+    return np.maximum(atr_s.values, 1.0)
 
 
 def find_swings(
     df: pd.DataFrame,
     window: int = 5,
-    min_pct: float = 0.0015
+    min_pct: float = 0.0015,
+    atr_arr: Optional[np.ndarray] = None,
+    atr_mult: float = 1.4,
 ) -> List[Dict[str, Any]]:
     """
-    Identifies clean alternating swing peaks (Highs) and troughs (Lows) via ZigZag algorithm.
-    window: Number of bars before and after to establish local extremum.
-    min_pct: Minimum percentage move to filter out minor market noise.
+    Identifies strictly alternating swing peaks (Highs 'H') and troughs (Lows 'L')
+    using a local extremum window + ATR/percentage amplitude filter.
+    Guarantees strict H -> L -> H -> L alternation with zero consecutive duplicate types.
     """
-    if df.empty or len(df) < window * 2 + 1:
+    if df is None or df.empty or len(df) < window * 2 + 1:
         return []
 
-    highs = df["high"].values
-    lows = df["low"].values
+    highs = df["high"].values.astype(float)
+    lows = df["low"].values.astype(float)
+    opens = df["open"].values.astype(float)
+    closes = df["close"].values.astype(float)
     times = df.index
     n = len(df)
+    if atr_arr is None:
+        atr_arr = _compute_atr(df, 14)
 
-    candidates = []
+    candidates: List[Dict[str, Any]] = []
     for i in range(window, n - window):
-        is_high = highs[i] == np.max(highs[i - window : i + window + 1])
-        is_low = lows[i] == np.min(lows[i - window : i + window + 1])
+        win_h = np.max(highs[i - window : i + window + 1])
+        win_l = np.min(lows[i - window : i + window + 1])
+        is_high = highs[i] >= win_h
+        is_low = lows[i] <= win_l
 
         if is_high and not is_low:
             candidates.append({
-                "type": "H",
-                "bar_idx": i,
-                "time": _to_unix_sec(times[i]),
-                "time_raw": times[i],
-                "price": float(highs[i])
+                "type": "H", "bar_idx": i,
+                "time": _to_unix_sec(times[i]), "time_raw": times[i],
+                "price": float(highs[i]),
             })
         elif is_low and not is_high:
             candidates.append({
-                "type": "L",
-                "bar_idx": i,
-                "time": _to_unix_sec(times[i]),
-                "time_raw": times[i],
-                "price": float(lows[i])
+                "type": "L", "bar_idx": i,
+                "time": _to_unix_sec(times[i]), "time_raw": times[i],
+                "price": float(lows[i]),
             })
         elif is_high and is_low:
-            c = float(df["close"].iloc[i])
-            o = float(df["open"].iloc[i])
+            is_bull = closes[i] >= opens[i]
             candidates.append({
-                "type": "H" if c >= o else "L",
-                "bar_idx": i,
-                "time": _to_unix_sec(times[i]),
-                "time_raw": times[i],
-                "price": float(highs[i] if c >= o else lows[i])
+                "type": "H" if is_bull else "L", "bar_idx": i,
+                "time": _to_unix_sec(times[i]), "time_raw": times[i],
+                "price": float(highs[i] if is_bull else lows[i]),
             })
 
     if not candidates:
         return []
 
-    # Filter consecutive swings of the same type (keep the highest High or lowest Low)
-    filtered = []
+    filtered: List[Dict[str, Any]] = []
     for c in candidates:
         if not filtered:
             filtered.append(c)
             continue
         last = filtered[-1]
         if c["type"] == last["type"]:
-            if c["type"] == "H" and c["price"] > last["price"]:
-                filtered[-1] = c
-            elif c["type"] == "L" and c["price"] < last["price"]:
+            if (c["type"] == "H" and c["price"] > last["price"]) or (
+                c["type"] == "L" and c["price"] < last["price"]
+            ):
                 filtered[-1] = c
         else:
-            pct_move = abs(c["price"] - last["price"]) / max(1.0, last["price"])
-            if pct_move >= min_pct or len(filtered) < 2:
+            move = abs(c["price"] - last["price"])
+            min_move = max(min_pct * last["price"], atr_mult * float(atr_arr[c["bar_idx"]]))
+            if move >= min_move:
                 filtered.append(c)
 
     return filtered
@@ -123,7 +140,9 @@ def find_swings(
 
 class PatternDetector:
     """
-    Autonomous multi-timeframe pattern detection engine.
+    Autonomous multi-timeframe geometric pattern recognition engine.
+    Implements strict geometry, ATR-scaled slopes, candle-containment validation,
+    prior trend/flagpole confirmation, and recency constraints.
     """
 
     def __init__(self):
@@ -131,10 +150,7 @@ class PatternDetector:
 
     @classmethod
     def analyze_patterns(cls, df: pd.DataFrame, latest_price: float, timeframe: str = "5m") -> Dict[str, Any]:
-        """
-        Classmethod compatibility endpoint for server.py and RAG integration.
-        Returns primary pattern, all detected patterns, drawing shapes, and summary.
-        """
+        """Classmethod entry point used by server.py and RAG integration."""
         detector = get_pattern_detector()
         detected = detector.detect_all_patterns(df, timeframe=timeframe, cur_price=latest_price)
         primary = detected[0] if detected else None
@@ -146,7 +162,7 @@ class PatternDetector:
             summary_lines.append(f"  - Structure Span: {primary.get('span_str', 'Multi-Day')}")
             summary_lines.append(f"  - Risk:Reward: {primary.get('risk_reward', '1 : 2.5')}")
         else:
-            summary_lines.append("• Active Structure: No large-scale geometric pattern currently forming (Consolidating near baseline).")
+            summary_lines.append("• Active Structure: No clean geometric pattern currently active (Rangebound / Transitional).")
 
         return {
             "spot_price": latest_price,
@@ -157,816 +173,1320 @@ class PatternDetector:
             "summary": "\n".join(summary_lines),
         }
 
+    # -------------------------------------------------------------------------
+    # GEOMETRIC VALIDATION HELPERS
+    # -------------------------------------------------------------------------
+    def _tf_params(self, timeframe: str) -> Dict[str, Any]:
+        tf = timeframe.lower()
+        if "1d" in tf:
+            return {"window": 3, "min_pct": 0.0040, "atr_mult": 1.15, "max_age": 12, "lookback": 120}
+        if "1h" in tf or "60m" in tf:
+            return {"window": 4, "min_pct": 0.0022, "atr_mult": 1.30, "max_age": 18, "lookback": 160}
+        if "15m" in tf:
+            return {"window": 4, "min_pct": 0.0016, "atr_mult": 1.40, "max_age": 22, "lookback": 220}
+        return {"window": 5, "min_pct": 0.0012, "atr_mult": 1.45, "max_age": 26, "lookback": 260}
+
+    def _containment_ok(
+        self,
+        closes: np.ndarray,
+        start_bar: int,
+        end_bar: int,
+        upper_fn,
+        lower_fn,
+        atr: float,
+        max_outside_ratio: float = 0.08,
+    ) -> bool:
+        """
+        Verifies candles inside [start_bar .. end_bar] stay contained between upper and lower boundaries
+        and that the upper line remains strictly above the lower line.
+        """
+        if end_bar <= start_bar + 4:
+            return False
+        tol = max(6.0, 0.45 * atr)
+        hard_tol = max(12.0, 0.90 * atr)
+        outside = 0
+        total = end_bar - start_bar + 1
+        for b in range(start_bar, end_bar + 1):
+            u = upper_fn(b)
+            l = lower_fn(b)
+            if u <= l + max(4.0, 0.25 * atr):
+                return False
+            c = float(closes[b])
+            if c > u + hard_tol or c < l - hard_tol:
+                return False
+            if c > u + tol or c < l - tol:
+                outside += 1
+        return (outside / total) <= max_outside_ratio
+
+    def _line_fit(self, pts: List[Dict[str, Any]]) -> Tuple[float, float, float]:
+        """
+        Fits y = slope * bar_idx + intercept via least squares across >= 2 points.
+        Returns (slope, intercept, max_abs_residual).
+        """
+        xs = np.array([p["bar_idx"] for p in pts], dtype=float)
+        ys = np.array([p["price"] for p in pts], dtype=float)
+        if len(xs) == 2:
+            dx = max(1.0, xs[1] - xs[0])
+            slope = (ys[1] - ys[0]) / dx
+            intercept = ys[0] - slope * xs[0]
+            return float(slope), float(intercept), 0.0
+        slope, intercept = np.polyfit(xs, ys, 1)
+        residuals = np.abs(ys - (slope * xs + intercept))
+        return float(slope), float(intercept), float(np.max(residuals))
+
+    def _prior_move(self, closes: np.ndarray, highs: np.ndarray, lows: np.ndarray, start_bar: int, lookback: int = 20) -> float:
+        """Measures net price change leading into pattern start_bar (positive = prior uptrend, negative = prior downtrend)."""
+        s0 = max(0, start_bar - lookback)
+        if start_bar - s0 < 3:
+            return 0.0
+        return float(closes[start_bar] - closes[s0])
+
+    def _scan_breakout_bar(
+        self,
+        closes: np.ndarray,
+        start_scan: int,
+        n_bars: int,
+        upper_fn,
+        lower_fn,
+        allow_up: bool,
+        allow_down: bool,
+    ) -> Tuple[Optional[int], Optional[str]]:
+        """Scans forward from end of pattern to detect genuine close outside upper/lower boundary."""
+        for b in range(start_scan, n_bars):
+            c = float(closes[b])
+            if allow_up and c > upper_fn(b):
+                return b, "BUY (CALL)"
+            if allow_down and c < lower_fn(b):
+                return b, "SELL (PUT)"
+        return None, None
+
+    def _build_trade_levels(
+        self,
+        is_buy: bool,
+        entry: float,
+        height: float,
+        atr: float,
+        opp_boundary: float,
+        target_mult: float = 0.90,
+        max_sl_mult: float = 0.42,
+    ) -> Tuple[float, float, float]:
+        """Computes clean, realistic Entry, Target, Stop-Loss, and R:R ratio."""
+        t_dist = max(2.2 * atr, height * target_mult)
+        raw_sl_dist = abs(entry - opp_boundary) + 0.25 * atr
+        sl_dist = max(1.0 * atr, min(raw_sl_dist, max(1.5 * atr, height * max_sl_mult)))
+        if is_buy:
+            target = round(entry + t_dist, 1)
+            stop = round(entry - sl_dist, 1)
+        else:
+            target = round(entry - t_dist, 1)
+            stop = round(entry + sl_dist, 1)
+        rr = round(t_dist / max(1.0, sl_dist), 1)
+        return target, stop, rr
+
+    # -------------------------------------------------------------------------
+    # MAIN DETECTION PIPELINE
+    # -------------------------------------------------------------------------
     def detect_all_patterns(
         self,
         df: pd.DataFrame,
         timeframe: str = "5m",
-        cur_price: Optional[float] = None
+        cur_price: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
-        """
-        Detects all active and forming patterns on the given DataFrame.
-        Returns a sorted list of patterns (confirmed/active ones first).
-        """
-        if df.empty or len(df) < 20:
+        """Detects all active classical chart patterns from the user's 4 reference sets."""
+        if df is None or df.empty or len(df) < 30:
             return []
+
+        cfg = self._tf_params(timeframe)
+        if len(df) > cfg["lookback"]:
+            df = df.iloc[-cfg["lookback"] :].copy()
 
         if cur_price is None or cur_price <= 0:
             cur_price = float(df["close"].iloc[-1])
 
-        tf_clean = timeframe.lower()
-        if "1d" in tf_clean:
-            window = 3
-            min_pct = 0.0035
-        elif "1h" in tf_clean or "60m" in tf_clean:
-            window = 4
-            min_pct = 0.0022
-        elif "15m" in tf_clean:
-            window = 4
-            min_pct = 0.0016
-        else:
-            window = 5
-            min_pct = 0.0012
+        atr_arr = _compute_atr(df, 14)
+        cur_atr = float(np.median(atr_arr[-min(30, len(atr_arr)) :]))
+        swings = find_swings(
+            df,
+            window=cfg["window"],
+            min_pct=cfg["min_pct"],
+            atr_arr=atr_arr,
+            atr_mult=cfg["atr_mult"],
+        )
+        if len(swings) < 4:
+            swings = find_swings(
+                df,
+                window=max(3, cfg["window"] - 1),
+                min_pct=cfg["min_pct"] * 0.75,
+                atr_arr=atr_arr,
+                atr_mult=cfg["atr_mult"] * 0.8,
+            )
 
-        swings = find_swings(df, window=window, min_pct=min_pct)
-        if len(swings) < 5:
-            swings = find_swings(df, window=max(3, window - 2), min_pct=min_pct * 0.7)
-
-        if len(swings) < 5:
+        if len(swings) < 3:
             return []
 
         patterns: List[Dict[str, Any]] = []
+        patterns.extend(self._detect_flags_and_pennants(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_head_and_shoulders(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_triple_tops_bottoms(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_double_tops_bottoms(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_triangles_wedges_channels_rects(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_diamond_patterns(swings, df, cur_price, cur_atr, timeframe, cfg))
+        patterns.extend(self._detect_cup_and_handle(df, cur_price, cur_atr, timeframe, cfg))
 
-        # 1. Harmonic Patterns (Butterfly, Gartley, Bat)
-        harmonics = self._detect_harmonics(swings, df, cur_price, timeframe)
-        patterns.extend(harmonics)
-
-        # 2. Head & Shoulders (Standard & Inverse with Slanted Neckline)
-        hns = self._detect_head_and_shoulders(swings, df, cur_price, timeframe)
-        patterns.extend(hns)
-
-        # 3. Slanted Trendline Breakouts (Triangles & Wedges)
-        triangles = self._detect_triangles_and_wedges(swings, df, cur_price, timeframe)
-        patterns.extend(triangles)
-
-        # 4. Double Tops / Bottoms
-        doubles = self._detect_double_tops_bottoms(swings, df, cur_price, timeframe)
-        patterns.extend(doubles)
-
-        # 5. Filter out patterns that have already completed (Target Hit or SL Hit)
-        # Strictly active trades only: once Target or SL is touched by live or historical bars, the trade is retired!
+        # Retire completed (Target / SL hit) or stale patterns
         active_patterns: List[Dict[str, Any]] = []
         n_bars = len(df)
+        cur_bar = n_bars - 1
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+
+        seen_keys = set()
         for p in patterns:
-            is_buy = "BUY" in p["direction"]
-            target = p["target_price"]
-            stop = p["stop_loss"]
             end_bar = p.get("end_bar_idx", 0)
+            bo_bar = p.get("breakout_bar_idx")
+            ref_bar = bo_bar if bo_bar is not None else end_bar
+            if (cur_bar - ref_bar) > cfg["max_age"]:
+                continue
 
-            # Check if target or stop has been hit by live cur_price
-            target_hit = (cur_price >= target) if is_buy else (cur_price <= target)
-            sl_hit = (cur_price <= stop) if is_buy else (cur_price >= stop)
+            # Only retire Target/SL hit trades AFTER breakout entry has actually triggered (bo_bar is not None)
+            if bo_bar is not None:
+                is_buy = "BUY" in p["direction"]
+                target = p["target_price"]
+                stop = p["stop_loss"]
 
-            # Check historical bars since pattern completion bar
-            if not target_hit and not sl_hit and end_bar < n_bars:
-                sub_df = df.iloc[max(0, end_bar):]
-                if not sub_df.empty:
+                target_hit = (cur_price >= target) if is_buy else (cur_price <= target)
+                sl_hit = (cur_price <= stop) if is_buy else (cur_price >= stop)
+
+                check_from = max(0, bo_bar + 1)
+                if not target_hit and not sl_hit and check_from < n_bars:
+                    sub_hi = float(np.max(highs[check_from:]))
+                    sub_lo = float(np.min(lows[check_from:]))
                     if is_buy:
-                        max_high = float(sub_df["high"].max())
-                        min_low = float(sub_df["low"].min())
-                        if max_high >= target:
+                        if sub_hi >= target:
                             target_hit = True
-                        elif min_low <= stop:
+                        elif sub_lo <= stop:
                             sl_hit = True
                     else:
-                        min_low = float(sub_df["low"].min())
-                        max_high = float(sub_df["high"].max())
-                        if min_low <= target:
+                        if sub_lo <= target:
                             target_hit = True
-                        elif max_high >= stop:
+                        elif sub_hi >= stop:
                             sl_hit = True
 
-            if target_hit:
-                p["is_completed"] = True
-                p["completion_reason"] = "TARGET_HIT"
-                p["status"] = "TARGET_HIT"
-            elif sl_hit:
-                p["is_completed"] = True
-                p["completion_reason"] = "SL_HIT"
-                p["status"] = "SL_HIT"
-            else:
-                p["is_completed"] = False
-                active_patterns.append(p)
+                if target_hit or sl_hit:
+                    continue
 
-        # Sort by relevance: Confirmed breakouts & PRZ reversals first, then by recency
-        def _sort_key(p: Dict[str, Any]) -> Tuple[int, int]:
-            status_priority = {
-                "CONFIRMED_BREAKOUT": 0,
-                "PRZ_REVERSAL": 1,
-                "TESTING_NECKLINE": 2,
-                "TESTING_TRIGGER": 3,
-                "FORMING": 4
-            }
-            pri = status_priority.get(p.get("status", "FORMING"), 5)
-            last_bar = p.get("end_bar_idx", 0)
-            return (pri, -last_bar)
+            dedup_key = (p["name"], p["direction"], round(p["entry_price"], 0))
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
 
-        active_patterns.sort(key=_sort_key)
+            p["is_completed"] = False
+            active_patterns.append(p)
+
+        status_priority = {
+            "CONFIRMED_BREAKOUT": 0,
+            "TESTING_TRIGGER": 1,
+            "TESTING_NECKLINE": 2,
+            "FORMING": 3,
+        }
+        active_patterns.sort(
+            key=lambda p: (
+                status_priority.get(p.get("status", "FORMING"), 4),
+                -p.get("confidence", 50.0),
+                -p.get("end_bar_idx", 0),
+            )
+        )
         return active_patterns
 
-    # =========================================================================
-    # 1. HARMONIC PATTERNS (BUTTERFLY, GARTLEY, BAT)
-    # =========================================================================
-    def _detect_harmonics(
+    # -------------------------------------------------------------------------
+    # 1. BULL / BEAR FLAGS & BULLISH / BEARISH PENNANTS
+    # -------------------------------------------------------------------------
+    def _detect_flags_and_pennants(
         self,
         swings: List[Dict[str, Any]],
         df: pd.DataFrame,
         cur_price: float,
-        timeframe: str
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        patterns = []
-        n_swings = len(swings)
-        if n_swings < 5:
-            return patterns
+        patterns: List[Dict[str, Any]] = []
+        n_bars = len(df)
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        cur_bar = n_bars - 1
 
-        # Scan recent 35 swings
-        scan_count = min(35, n_swings - 4)
-        for start in range(n_swings - scan_count - 4, n_swings - 4):
-            if start < 0:
-                continue
-            X, A, B, C, D = swings[start : start + 5]
+        # Evaluate recent consolidation windows ending near cur_bar
+        for cons_end in range(max(25, n_bars - cfg["max_age"]), n_bars):
+            for cons_len in (10, 14, 18, 22):
+                cons_start = cons_end - cons_len
+                if cons_start < 12:
+                    continue
 
-            # Alternate verification: X->A->B->C->D
-            if not (X["type"] != A["type"] and A["type"] != B["type"] and B["type"] != C["type"] and C["type"] != D["type"]):
-                continue
+                # Search flagpole before cons_start (4 to 18 bars)
+                best_bull_pole = None
+                best_bear_pole = None
+                for pole_len in range(4, 19):
+                    pole_start = cons_start - pole_len
+                    if pole_start < 0:
+                        break
+                    pole_lo = float(np.min(lows[pole_start : cons_start + 1]))
+                    pole_hi = float(np.max(highs[pole_start : cons_start + 1]))
+                    gain = float(highs[cons_start] - pole_lo)
+                    drop = float(pole_hi - lows[cons_start])
+                    # Require directional pole: low near pole_start and high near cons_start (Bull)
+                    if gain >= 3.2 * atr and float(np.argmin(lows[pole_start : cons_start + 1])) <= pole_len * 0.45:
+                        if best_bull_pole is None or gain > best_bull_pole[1]:
+                            best_bull_pole = (pole_start, gain, pole_lo, float(highs[cons_start]))
+                    if drop >= 3.2 * atr and float(np.argmax(highs[pole_start : cons_start + 1])) <= pole_len * 0.45:
+                        if best_bear_pole is None or drop > best_bear_pole[1]:
+                            best_bear_pole = (pole_start, drop, pole_hi, float(lows[cons_start]))
 
-            xa = abs(A["price"] - X["price"])
-            ab = abs(B["price"] - A["price"])
-            bc = abs(C["price"] - B["price"])
-            cd = abs(D["price"] - C["price"])
+                if not best_bull_pole and not best_bear_pole:
+                    continue
 
-            if xa < 20.0 or ab < 12.0 or bc < 12.0 or cd < 15.0:
-                continue
+                # Fit upper & lower envelope of consolidation [cons_start .. cons_end]
+                xs = np.arange(cons_start, cons_end + 1, dtype=float)
+                seg_h = highs[cons_start : cons_end + 1]
+                seg_l = lows[cons_start : cons_end + 1]
+                cons_hi = float(np.max(seg_h))
+                cons_lo = float(np.min(seg_l))
+                cons_range = cons_hi - cons_lo
+                if cons_range < 1.2 * atr:
+                    continue
 
-            ab_xa = ab / xa
-            bc_ab = bc / ab
-            cd_bc = cd / bc
-            cd_xa = cd / xa
+                # Require genuine back-and-forth consolidation (>= 3 directional reversals inside flag/pennant)
+                seg_c = closes[cons_start : cons_end + 1]
+                reversals = 0
+                cur_dir = 0
+                anchor_c = float(seg_c[0])
+                step_thr = max(0.35 * atr, 0.22 * cons_range)
+                for val_c in seg_c[1:]:
+                    val_c = float(val_c)
+                    if cur_dir >= 0 and (anchor_c - val_c) >= step_thr:
+                        reversals += 1
+                        cur_dir = -1
+                        anchor_c = val_c
+                    elif cur_dir <= 0 and (val_c - anchor_c) >= step_thr:
+                        reversals += 1
+                        cur_dir = 1
+                        anchor_c = val_c
+                    elif (cur_dir == 1 and val_c > anchor_c) or (cur_dir == -1 and val_c < anchor_c):
+                        anchor_c = val_c
+                if reversals < 3:
+                    continue
 
-            # ----------------------------------------------------
-            # BULLISH HARMONICS (Buy at D, where D is a swing LOW)
-            # D["type"] == "L"
-            # ----------------------------------------------------
-            if D["type"] == "L":
-                is_butterfly = (0.70 <= ab_xa <= 0.88) and (0.35 <= bc_ab <= 0.90) and (1.20 <= cd_xa <= 2.20 or 1.40 <= cd_bc <= 2.80)
-                is_bat = (0.35 <= ab_xa <= 0.55) and (0.35 <= bc_ab <= 0.90) and (1.50 <= cd_bc <= 2.70 or 0.80 <= cd_xa <= 1.20)
-                is_gartley = (0.58 <= ab_xa <= 0.68) and (0.35 <= bc_ab <= 0.90) and (1.10 <= cd_bc <= 1.80)
+                # Upper/Lower regression through local halves
+                mid = len(xs) // 2
+                x1_h = cons_start + int(np.argmax(seg_h[:mid]))
+                x2_h = cons_start + mid + int(np.argmax(seg_h[mid:]))
+                x1_l = cons_start + int(np.argmin(seg_l[:mid]))
+                x2_l = cons_start + mid + int(np.argmin(seg_l[mid:]))
+                if x2_h <= x1_h or x2_l <= x1_l:
+                    continue
 
-                pat_name = None
-                if is_butterfly:
-                    pat_name = "Bullish Butterfly Harmonic"
-                elif is_bat:
-                    pat_name = "Bullish Bat Harmonic"
-                elif is_gartley:
-                    pat_name = "Bullish Gartley Harmonic"
+                sh = (highs[x2_h] - highs[x1_h]) / (x2_h - x1_h)
+                ih = highs[x1_h] - sh * x1_h
+                sl = (lows[x2_l] - lows[x1_l]) / (x2_l - x1_l)
+                il = lows[x1_l] - sl * x1_l
 
-                if pat_name:
-                    d_price = D["price"]
-                    entry = round(cur_price if abs(cur_price - d_price) < 40.0 else d_price, 1)
-                    target_dist = max(45.0, cd * 0.50)
-                    target = round(entry + target_dist, 1)
-                    sl_dist = max(20.0, cd * 0.20)
-                    stop = round(d_price - sl_dist, 1)
-                    rr = round(target_dist / max(1.0, sl_dist), 1)
+                upper_fn = lambda b, _s=sh, _i=ih: _s * b + _i
+                lower_fn = lambda b, _s=sl, _i=il: _s * b + _i
+                if not self._containment_ok(closes, cons_start, cons_end, upper_fn, lower_fn, atr, max_outside_ratio=0.10):
+                    continue
 
-                    status = "PRZ_REVERSAL" if cur_price >= d_price else "TESTING_TRIGGER"
-                    span_str = self._format_span(X["time_raw"], D["time_raw"])
+                drift_h = sh * cons_len
+                drift_l = sl * cons_len
+                w_start = upper_fn(cons_start) - lower_fn(cons_start)
+                w_end = upper_fn(cons_end) - lower_fn(cons_end)
+                if w_start <= 0 or w_end <= 0:
+                    continue
 
-                    drawing_shapes = [
-                        {"id": f"harm_{start}_xa", "type": "line", "time1": X["time"], "price1": X["price"], "time2": A["time"], "price2": A["price"], "color": "#38bdf8", "width": "2", "remark": f"XA Leg (₹{xa:.1f} pts)"},
-                        {"id": f"harm_{start}_ab", "type": "line", "time1": A["time"], "price1": A["price"], "time2": B["time"], "price2": B["price"], "color": "#38bdf8", "width": "2", "remark": f"AB ({ab_xa:.3f})"},
-                        {"id": f"harm_{start}_bc", "type": "line", "time1": B["time"], "price1": B["price"], "time2": C["time"], "price2": C["price"], "color": "#38bdf8", "width": "2", "remark": f"BC ({bc_ab:.3f})"},
-                        {"id": f"harm_{start}_cd", "type": "line", "time1": C["time"], "price1": C["price"], "time2": D["time"], "price2": D["price"], "color": "#22c55e", "width": "3", "remark": f"CD ({cd_bc:.2f} PRZ Reversal)"},
-                        {"id": f"harm_{start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": D["time"], "timeEnd": D["time"] + self._get_future_time_span(timeframe, 25), "color": "#22c55e", "remark": f"AI {pat_name}"}
-                    ]
+                is_parallel = abs(drift_h - drift_l) <= 0.35 * cons_range
+                is_converging = (drift_h < -0.35 * atr and drift_l > 0.35 * atr and w_end <= 0.72 * w_start)
 
-                    patterns.append({
-                        "id": f"pat_harmonic_bull_{D['bar_idx']}",
-                        "name": pat_name,
-                        "type": "harmonic",
-                        "direction": "BUY (CALL)",
-                        "timeframe": timeframe,
-                        "status": status,
-                        "entry_price": entry,
-                        "target_price": target,
-                        "stop_loss": stop,
-                        "risk_reward": f"1 : {rr}",
-                        "span_str": span_str,
-                        "end_bar_idx": D["bar_idx"],
-                        "ratios": {
-                            "AB_XA": round(ab_xa, 3),
-                            "BC_AB": round(bc_ab, 3),
-                            "CD_BC": round(cd_bc, 3),
-                            "CD_XA": round(cd_xa, 3)
-                        },
-                        "points": [
-                            {"label": "X", "time": X["time"], "price": X["price"]},
-                            {"label": "A", "time": A["time"], "price": A["price"]},
-                            {"label": "B", "time": B["time"], "price": B["price"]},
-                            {"label": "C", "time": C["time"], "price": C["price"]},
-                            {"label": "D (PRZ)", "time": D["time"], "price": D["price"]},
-                        ],
-                        "drawing_shapes": drawing_shapes
-                    })
+                if best_bull_pole:
+                    p_start, pole_gain, pole_lo, pole_hi = best_bull_pole
+                    retrace = (pole_hi - cons_lo) / max(1.0, pole_gain)
+                    if cons_range <= 0.52 * pole_gain and retrace <= 0.50:
+                        pat_name = None
+                        pat_type = None
+                        if is_parallel and drift_h <= 0.25 * atr and drift_l <= 0.25 * atr:
+                            pat_name = "Bull Flag"
+                            pat_type = "flag"
+                        elif is_converging:
+                            pat_name = "Bullish Pennant"
+                            pat_type = "pennant"
 
-            # ----------------------------------------------------
-            # BEARISH HARMONICS (Sell at D, where D is a swing HIGH)
-            # D["type"] == "H"
-            # ----------------------------------------------------
-            elif D["type"] == "H":
-                is_butterfly = (0.70 <= ab_xa <= 0.88) and (0.35 <= bc_ab <= 0.90) and (1.20 <= cd_xa <= 2.20 or 1.40 <= cd_bc <= 2.80)
-                is_bat = (0.35 <= ab_xa <= 0.55) and (0.35 <= bc_ab <= 0.90) and (1.50 <= cd_bc <= 2.70 or 0.80 <= cd_xa <= 1.20)
-                is_gartley = (0.58 <= ab_xa <= 0.68) and (0.35 <= bc_ab <= 0.90) and (1.10 <= cd_bc <= 1.80)
+                        if pat_name:
+                            bo_bar, _ = self._scan_breakout_bar(closes, cons_end + 1, n_bars, upper_fn, lower_fn, True, False)
+                            if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                                continue
+                            status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+                            ref_b = bo_bar if bo_bar is not None else cur_bar
+                            entry = round(upper_fn(ref_b), 1)
+                            target, stop, rr = self._build_trade_levels(True, entry, pole_gain * 0.75, atr, lower_fn(cons_end), target_mult=0.9, max_sl_mult=0.45)
+                            box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else cons_end])
+                            ext_b = min(n_bars - 1, cons_end + 6)
 
-                pat_name = None
-                if is_butterfly:
-                    pat_name = "Bearish Butterfly Harmonic"
-                elif is_bat:
-                    pat_name = "Bearish Bat Harmonic"
-                elif is_gartley:
-                    pat_name = "Bearish Gartley Harmonic"
+                            patterns.append({
+                                "id": f"pat_{pat_type}_bull_{cons_start}_{cons_end}",
+                                "name": pat_name,
+                                "type": pat_type,
+                                "direction": "BUY (CALL)",
+                                "timeframe": timeframe,
+                                "status": status,
+                                "entry_price": entry,
+                                "target_price": target,
+                                "stop_loss": stop,
+                                "risk_reward": f"1 : {rr}",
+                                "span_str": self._format_span(df.index[p_start], df.index[cons_end]),
+                                "end_bar_idx": cons_end,
+                                "breakout_bar_idx": bo_bar,
+                                "confidence": 88.0 if bo_bar is not None else 78.0,
+                                "points": [
+                                    {"label": "Pole Base", "time": _to_unix_sec(df.index[p_start]), "price": round(pole_lo, 2)},
+                                    {"label": "Pole Top", "time": _to_unix_sec(df.index[cons_start]), "price": round(pole_hi, 2)},
+                                    {"label": "Flag End", "time": _to_unix_sec(df.index[cons_end]), "price": round(upper_fn(cons_end), 2)},
+                                ],
+                                "drawing_shapes": [
+                                    {"id": f"{pat_type}_{cons_start}_pole", "type": "line", "time1": _to_unix_sec(df.index[p_start]), "price1": round(pole_lo, 2), "time2": _to_unix_sec(df.index[cons_start]), "price2": round(pole_hi, 2), "color": "#22c55e", "width": "3", "remark": f"{pat_name} Pole (+{pole_gain:.0f} pts)"},
+                                    {"id": f"{pat_type}_{cons_start}_up", "type": "line", "time1": _to_unix_sec(df.index[cons_start]), "price1": round(upper_fn(cons_start), 2), "time2": _to_unix_sec(df.index[ext_b]), "price2": round(upper_fn(ext_b), 2), "color": "#4ade80", "width": "2", "remark": f"{pat_name} Resistance"},
+                                    {"id": f"{pat_type}_{cons_start}_lo", "type": "line", "time1": _to_unix_sec(df.index[cons_start]), "price1": round(lower_fn(cons_start), 2), "time2": _to_unix_sec(df.index[ext_b]), "price2": round(lower_fn(ext_b), 2), "color": "#4ade80", "width": "2", "remark": f"{pat_name} Support"},
+                                    {"id": f"{pat_type}_{cons_start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": f"AI {pat_name}"},
+                                ],
+                            })
+                            return patterns
 
-                if pat_name:
-                    d_price = D["price"]
-                    entry = round(cur_price if abs(cur_price - d_price) < 40.0 else d_price, 1)
-                    target_dist = max(45.0, cd * 0.50)
-                    target = round(entry - target_dist, 1)
-                    sl_dist = max(20.0, cd * 0.20)
-                    stop = round(d_price + sl_dist, 1)
-                    rr = round(target_dist / max(1.0, sl_dist), 1)
+                if best_bear_pole:
+                    p_start, pole_drop, pole_hi, pole_lo = best_bear_pole
+                    retrace = (cons_hi - pole_lo) / max(1.0, pole_drop)
+                    if cons_range <= 0.52 * pole_drop and retrace <= 0.50:
+                        pat_name = None
+                        pat_type = None
+                        if is_parallel and drift_h >= -0.25 * atr and drift_l >= -0.25 * atr:
+                            pat_name = "Bear Flag"
+                            pat_type = "flag"
+                        elif is_converging:
+                            pat_name = "Bearish Pennant"
+                            pat_type = "pennant"
 
-                    status = "PRZ_REVERSAL" if cur_price <= d_price else "TESTING_TRIGGER"
-                    span_str = self._format_span(X["time_raw"], D["time_raw"])
+                        if pat_name:
+                            bo_bar, _ = self._scan_breakout_bar(closes, cons_end + 1, n_bars, upper_fn, lower_fn, False, True)
+                            if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                                continue
+                            status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+                            ref_b = bo_bar if bo_bar is not None else cur_bar
+                            entry = round(lower_fn(ref_b), 1)
+                            target, stop, rr = self._build_trade_levels(False, entry, pole_drop * 0.75, atr, upper_fn(cons_end), target_mult=0.9, max_sl_mult=0.45)
+                            box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else cons_end])
+                            ext_b = min(n_bars - 1, cons_end + 6)
 
-                    drawing_shapes = [
-                        {"id": f"harm_{start}_xa", "type": "line", "time1": X["time"], "price1": X["price"], "time2": A["time"], "price2": A["price"], "color": "#f59e0b", "width": "2", "remark": f"XA Leg (₹{xa:.1f} pts)"},
-                        {"id": f"harm_{start}_ab", "type": "line", "time1": A["time"], "price1": A["price"], "time2": B["time"], "price2": B["price"], "color": "#f59e0b", "width": "2", "remark": f"AB ({ab_xa:.3f})"},
-                        {"id": f"harm_{start}_bc", "type": "line", "time1": B["time"], "price1": B["price"], "time2": C["time"], "price2": C["price"], "color": "#f59e0b", "width": "2", "remark": f"BC ({bc_ab:.3f})"},
-                        {"id": f"harm_{start}_cd", "type": "line", "time1": C["time"], "price1": C["price"], "time2": D["time"], "price2": D["price"], "color": "#ef4444", "width": "3", "remark": f"CD ({cd_bc:.2f} PRZ Short)"},
-                        {"id": f"harm_{start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": D["time"], "timeEnd": D["time"] + self._get_future_time_span(timeframe, 25), "color": "#ef4444", "remark": f"AI {pat_name}"}
-                    ]
-
-                    patterns.append({
-                        "id": f"pat_harmonic_bear_{D['bar_idx']}",
-                        "name": pat_name,
-                        "type": "harmonic",
-                        "direction": "SELL (PUT)",
-                        "timeframe": timeframe,
-                        "status": status,
-                        "entry_price": entry,
-                        "target_price": target,
-                        "stop_loss": stop,
-                        "risk_reward": f"1 : {rr}",
-                        "span_str": span_str,
-                        "end_bar_idx": D["bar_idx"],
-                        "ratios": {
-                            "AB_XA": round(ab_xa, 3),
-                            "BC_AB": round(bc_ab, 3),
-                            "CD_BC": round(cd_bc, 3),
-                            "CD_XA": round(cd_xa, 3)
-                        },
-                        "points": [
-                            {"label": "X", "time": X["time"], "price": X["price"]},
-                            {"label": "A", "time": A["time"], "price": A["price"]},
-                            {"label": "B", "time": B["time"], "price": B["price"]},
-                            {"label": "C", "time": C["time"], "price": C["price"]},
-                            {"label": "D (PRZ)", "time": D["time"], "price": D["price"]},
-                        ],
-                        "drawing_shapes": drawing_shapes
-                    })
-
+                            patterns.append({
+                                "id": f"pat_{pat_type}_bear_{cons_start}_{cons_end}",
+                                "name": pat_name,
+                                "type": pat_type,
+                                "direction": "SELL (PUT)",
+                                "timeframe": timeframe,
+                                "status": status,
+                                "entry_price": entry,
+                                "target_price": target,
+                                "stop_loss": stop,
+                                "risk_reward": f"1 : {rr}",
+                                "span_str": self._format_span(df.index[p_start], df.index[cons_end]),
+                                "end_bar_idx": cons_end,
+                                "breakout_bar_idx": bo_bar,
+                                "confidence": 88.0 if bo_bar is not None else 78.0,
+                                "points": [
+                                    {"label": "Pole Top", "time": _to_unix_sec(df.index[p_start]), "price": round(pole_hi, 2)},
+                                    {"label": "Pole Base", "time": _to_unix_sec(df.index[cons_start]), "price": round(pole_lo, 2)},
+                                    {"label": "Flag End", "time": _to_unix_sec(df.index[cons_end]), "price": round(lower_fn(cons_end), 2)},
+                                ],
+                                "drawing_shapes": [
+                                    {"id": f"{pat_type}_{cons_start}_pole", "type": "line", "time1": _to_unix_sec(df.index[p_start]), "price1": round(pole_hi, 2), "time2": _to_unix_sec(df.index[cons_start]), "price2": round(pole_lo, 2), "color": "#ef4444", "width": "3", "remark": f"{pat_name} Pole (-{pole_drop:.0f} pts)"},
+                                    {"id": f"{pat_type}_{cons_start}_up", "type": "line", "time1": _to_unix_sec(df.index[cons_start]), "price1": round(upper_fn(cons_start), 2), "time2": _to_unix_sec(df.index[ext_b]), "price2": round(upper_fn(ext_b), 2), "color": "#f87171", "width": "2", "remark": f"{pat_name} Resistance"},
+                                    {"id": f"{pat_type}_{cons_start}_lo", "type": "line", "time1": _to_unix_sec(df.index[cons_start]), "price1": round(lower_fn(cons_start), 2), "time2": _to_unix_sec(df.index[ext_b]), "price2": round(lower_fn(ext_b), 2), "color": "#f87171", "width": "2", "remark": f"{pat_name} Support"},
+                                    {"id": f"{pat_type}_{cons_start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": f"AI {pat_name}"},
+                                ],
+                            })
+                            return patterns
         return patterns
 
-    # =========================================================================
-    # 2. HEAD & SHOULDERS (STANDARD & INVERSE WITH SLANTED NECKLINE)
-    # =========================================================================
+    # -------------------------------------------------------------------------
+    # 2. HEAD & SHOULDERS / INVERSE HEAD & SHOULDERS
+    # -------------------------------------------------------------------------
     def _detect_head_and_shoulders(
         self,
         swings: List[Dict[str, Any]],
         df: pd.DataFrame,
         cur_price: float,
-        timeframe: str
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        patterns = []
+        patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 5:
             return patterns
 
-        cur_bar = len(df) - 1
-        scan_count = min(35, n_swings - 4)
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        n_bars = len(df)
+        cur_bar = n_bars - 1
 
-        for start in range(n_swings - scan_count - 4, n_swings - 4):
-            if start < 0:
-                continue
+        for start in range(max(0, n_swings - 18), n_swings - 4):
             s1, s2, s3, s4, s5 = swings[start : start + 5]
+            if (cur_bar - s5["bar_idx"]) > cfg["max_age"] + 12:
+                continue
 
-            # ----------------------------------------------------
-            # STANDARD HEAD & SHOULDERS (Bearish Reversal)
-            # s1=Peak1 (LS), s2=Trough1, s3=Peak2 (Head), s4=Trough2, s5=Peak3 (RS)
-            # ----------------------------------------------------
+            # Standard Head & Shoulders (Bearish)
             if s1["type"] == "H" and s2["type"] == "L" and s3["type"] == "H" and s4["type"] == "L" and s5["type"] == "H":
                 ls, t1, head, t2, rs = s1, s2, s3, s4, s5
+                head_height = head["price"] - max(t1["price"], t2["price"])
+                if head_height < 2.2 * atr:
+                    continue
+                if head["price"] < ls["price"] + 1.0 * atr or head["price"] < rs["price"] + 1.0 * atr:
+                    continue
+                if abs(ls["price"] - rs["price"]) / head_height > 0.42:
+                    continue
+                if self._prior_move(closes, highs, lows, ls["bar_idx"], 18) < 0.3 * atr and head["price"] < float(np.max(highs[max(0, ls["bar_idx"] - 15) : ls["bar_idx"] + 1])):
+                    continue
 
-                # Head must be strictly higher than both shoulders
-                if head["price"] > ls["price"] + 15.0 and head["price"] > rs["price"] + 15.0:
-                    head_height = head["price"] - max(t1["price"], t2["price"])
-                    shoulder_diff = abs(ls["price"] - rs["price"])
+                slope = (t2["price"] - t1["price"]) / max(1, t2["bar_idx"] - t1["bar_idx"])
+                if abs(slope * (t2["bar_idx"] - t1["bar_idx"])) > 0.55 * head_height:
+                    continue
 
-                    if head_height >= 30.0 and (shoulder_diff / head_height) < 0.45:
-                        # Slanted Neckline calculation (Line connecting t1 and t2)
-                        bar_delta = max(1, t2["bar_idx"] - t1["bar_idx"])
-                        slope = (t2["price"] - t1["price"]) / bar_delta
+                neck_fn = lambda b, _t2=t2, _s=slope: _t2["price"] + _s * (b - _t2["bar_idx"])
+                # Ensure no bar inside [t1 .. rs] broke strongly below neckline
+                if any(closes[b] < neck_fn(b) - 0.5 * atr for b in range(t1["bar_idx"], rs["bar_idx"] + 1)):
+                    continue
+                # Ensure no bar after head exceeded head
+                if any(highs[b] > head["price"] + 0.3 * atr for b in range(head["bar_idx"] + 1, n_bars)):
+                    continue
 
-                        # Scan for authentic breakout bar: Candle body close below neckline + below trough t2
-                        breakout_bar = None
-                        for b_idx in range(t2["bar_idx"] + 1, len(df)):
-                            b_neck = t2["price"] + slope * (b_idx - t2["bar_idx"])
-                            if df["close"].iloc[b_idx] < b_neck and df["close"].iloc[b_idx] < t2["price"]:
-                                breakout_bar = b_idx
-                                break
+                bo_bar, _ = self._scan_breakout_bar(closes, rs["bar_idx"] + 1, n_bars, lambda b: 1e9, neck_fn, False, True)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
 
-                        if breakout_bar is not None:
-                            status = "CONFIRMED_BREAKOUT"
-                            b_time = _to_unix_sec(df.index[breakout_bar])
-                            neck_at_break = round(t2["price"] + (slope * (breakout_bar - t2["bar_idx"])), 1)
-                            entry = neck_at_break
-                            target = round(entry - (head_height * 0.90), 1)
-                            # Structural invalidation: right shoulder pullback or max 38% head depth buffer
-                            sl_dist = max(20.0, min(abs(rs["price"] - entry) + 10.0, round(head_height * 0.38, 1)))
-                            stop = round(entry + sl_dist, 1)
-                            box_time = b_time
-                        else:
-                            status = "TESTING_NECKLINE"
-                            proj_bars = cur_bar - t2["bar_idx"]
-                            neckline_cur = round(t2["price"] + (slope * proj_bars), 1)
-                            entry = neckline_cur
-                            target = round(neckline_cur - (head_height * 0.90), 1)
-                            sl_dist = max(20.0, min(abs(rs["price"] - entry) + 10.0, round(head_height * 0.38, 1)))
-                            stop = round(entry + sl_dist, 1)
-                            box_time = rs["time"]
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                ref_b = bo_bar if bo_bar is not None else cur_bar
+                entry = round(neck_fn(ref_b), 1)
+                target, stop, rr = self._build_trade_levels(False, entry, head_height, atr, rs["price"], target_mult=0.90, max_sl_mult=0.40)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else rs["bar_idx"]])
+                ext_b = min(n_bars - 1, rs["bar_idx"] + 15)
 
-                        rr = round(abs(entry - target) / max(1.0, abs(stop - entry)), 1)
-                        span_str = self._format_span(ls["time_raw"], rs["time_raw"])
+                patterns.append({
+                    "id": f"pat_hns_{rs['bar_idx']}",
+                    "name": "Head & Shoulders",
+                    "type": "head_and_shoulders",
+                    "direction": "SELL (PUT)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(ls["time_raw"], rs["time_raw"]),
+                    "end_bar_idx": rs["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 90.0 if bo_bar is not None else 76.0,
+                    "points": [
+                        {"label": "Left Shoulder", "time": ls["time"], "price": ls["price"]},
+                        {"label": "Head", "time": head["time"], "price": head["price"]},
+                        {"label": "Right Shoulder", "time": rs["time"], "price": rs["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"hns_{ls['bar_idx']}_1", "type": "line", "time1": ls["time"], "price1": ls["price"], "time2": t1["time"], "price2": t1["price"], "color": "#f87171", "width": "2", "remark": "H&S Left Shoulder"},
+                        {"id": f"hns_{ls['bar_idx']}_2", "type": "line", "time1": t1["time"], "price1": t1["price"], "time2": head["time"], "price2": head["price"], "color": "#f87171", "width": "2", "remark": "H&S Head Rise"},
+                        {"id": f"hns_{ls['bar_idx']}_3", "type": "line", "time1": head["time"], "price1": head["price"], "time2": t2["time"], "price2": t2["price"], "color": "#f87171", "width": "2", "remark": "H&S Head Drop"},
+                        {"id": f"hns_{ls['bar_idx']}_4", "type": "line", "time1": t2["time"], "price1": t2["price"], "time2": rs["time"], "price2": rs["price"], "color": "#f87171", "width": "2", "remark": "H&S Right Shoulder"},
+                        {"id": f"hns_{ls['bar_idx']}_neck", "type": "line", "time1": t1["time"], "price1": t1["price"], "time2": _to_unix_sec(df.index[ext_b]), "price2": round(neck_fn(ext_b), 2), "color": "#ef4444", "width": "3", "remark": "H&S Neckline"},
+                        {"id": f"hns_{ls['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Head & Shoulders"},
+                    ],
+                })
 
-                        ext_time = _to_unix_sec(df.index[min(len(df) - 1, t2["bar_idx"] + 20)])
-                        ext_price = round(t2["price"] + (slope * 20), 1)
-
-                        drawing_shapes = [
-                            {"id": f"hns_{ls['bar_idx']}_ls_head", "type": "line", "time1": ls["time"], "price1": ls["price"], "time2": head["time"], "price2": head["price"], "color": "#f87171", "width": "2", "remark": "H&S Left Shoulder -> Head"},
-                            {"id": f"hns_{ls['bar_idx']}_head_rs", "type": "line", "time1": head["time"], "price1": head["price"], "time2": rs["time"], "price2": rs["price"], "color": "#f87171", "width": "2", "remark": "H&S Head -> Right Shoulder"},
-                            {"id": f"hns_{ls['bar_idx']}_neckline", "type": "line", "time1": t1["time"], "price1": t1["price"], "time2": ext_time, "price2": ext_price, "color": "#ef4444", "width": "3", "remark": f"Slanted Neckline ({slope:+.1f} pts/bar)"},
-                            {"id": f"hns_{ls['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_time, "timeEnd": box_time + self._get_future_time_span(timeframe, 25), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Head & Shoulders"}
-                        ]
-
-                        patterns.append({
-                            "id": f"pat_hns_{rs['bar_idx']}",
-                            "name": "Head & Shoulders (Bearish Reversal)",
-                            "type": "head_and_shoulders",
-                            "direction": "SELL (PUT)",
-                            "timeframe": timeframe,
-                            "status": status,
-                            "entry_price": entry,
-                            "target_price": target,
-                            "stop_loss": stop,
-                            "risk_reward": f"1 : {rr}",
-                            "span_str": span_str,
-                            "end_bar_idx": rs["bar_idx"],
-                            "neckline_slope": round(slope, 3),
-                            "points": [
-                                {"label": "Left Shoulder", "time": ls["time"], "price": ls["price"]},
-                                {"label": "Trough 1", "time": t1["time"], "price": t1["price"]},
-                                {"label": "Head", "time": head["time"], "price": head["price"]},
-                                {"label": "Trough 2", "time": t2["time"], "price": t2["price"]},
-                                {"label": "Right Shoulder", "time": rs["time"], "price": rs["price"]},
-                            ],
-                            "drawing_shapes": drawing_shapes
-                        })
-
-            # ----------------------------------------------------
-            # INVERSE HEAD & SHOULDERS (Bullish Reversal)
-            # s1=Trough1 (LS), s2=Peak1, s3=Trough2 (Head), s4=Peak2, s5=Trough3 (RS)
-            # ----------------------------------------------------
+            # Inverse Head & Shoulders (Bullish)
             elif s1["type"] == "L" and s2["type"] == "H" and s3["type"] == "L" and s4["type"] == "H" and s5["type"] == "L":
                 ls, p1, head, p2, rs = s1, s2, s3, s4, s5
+                head_depth = min(p1["price"], p2["price"]) - head["price"]
+                if head_depth < 2.2 * atr:
+                    continue
+                if head["price"] > ls["price"] - 1.0 * atr or head["price"] > rs["price"] - 1.0 * atr:
+                    continue
+                if abs(ls["price"] - rs["price"]) / head_depth > 0.42:
+                    continue
+                if self._prior_move(closes, highs, lows, ls["bar_idx"], 18) > -0.3 * atr and head["price"] > float(np.min(lows[max(0, ls["bar_idx"] - 15) : ls["bar_idx"] + 1])):
+                    continue
 
-                # Head must be strictly lower than both shoulders
-                if head["price"] < ls["price"] - 15.0 and head["price"] < rs["price"] - 15.0:
-                    head_depth = min(p1["price"], p2["price"]) - head["price"]
-                    shoulder_diff = abs(ls["price"] - rs["price"])
+                slope = (p2["price"] - p1["price"]) / max(1, p2["bar_idx"] - p1["bar_idx"])
+                if abs(slope * (p2["bar_idx"] - p1["bar_idx"])) > 0.55 * head_depth:
+                    continue
 
-                    if head_depth >= 30.0 and (shoulder_diff / head_depth) < 0.45:
-                        bar_delta = max(1, p2["bar_idx"] - p1["bar_idx"])
-                        slope = (p2["price"] - p1["price"]) / bar_delta
+                neck_fn = lambda b, _p2=p2, _s=slope: _p2["price"] + _s * (b - _p2["bar_idx"])
+                if any(closes[b] > neck_fn(b) + 0.5 * atr for b in range(p1["bar_idx"], rs["bar_idx"] + 1)):
+                    continue
+                if any(lows[b] < head["price"] - 0.3 * atr for b in range(head["bar_idx"] + 1, n_bars)):
+                    continue
 
-                        # Scan for authentic breakout bar: Candle body close above neckline + above peak p2
-                        breakout_bar = None
-                        for b_idx in range(p2["bar_idx"] + 1, len(df)):
-                            b_neck = p2["price"] + slope * (b_idx - p2["bar_idx"])
-                            if df["close"].iloc[b_idx] > b_neck and df["close"].iloc[b_idx] > p2["price"]:
-                                breakout_bar = b_idx
-                                break
+                bo_bar, _ = self._scan_breakout_bar(closes, rs["bar_idx"] + 1, n_bars, neck_fn, lambda b: -1e9, True, False)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
 
-                        if breakout_bar is not None:
-                            status = "CONFIRMED_BREAKOUT"
-                            b_time = _to_unix_sec(df.index[breakout_bar])
-                            neck_at_break = round(p2["price"] + (slope * (breakout_bar - p2["bar_idx"])), 1)
-                            entry = neck_at_break
-                            target = round(entry + (head_depth * 0.90), 1)
-                            sl_dist = max(20.0, min(abs(entry - rs["price"]) + 10.0, round(head_depth * 0.38, 1)))
-                            stop = round(entry - sl_dist, 1)
-                            box_time = b_time
-                        else:
-                            status = "TESTING_NECKLINE"
-                            proj_bars = cur_bar - p2["bar_idx"]
-                            neckline_cur = round(p2["price"] + (slope * proj_bars), 1)
-                            entry = neckline_cur
-                            target = round(neckline_cur + (head_depth * 0.90), 1)
-                            sl_dist = max(20.0, min(abs(entry - rs["price"]) + 10.0, round(head_depth * 0.38, 1)))
-                            stop = round(entry - sl_dist, 1)
-                            box_time = rs["time"]
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                ref_b = bo_bar if bo_bar is not None else cur_bar
+                entry = round(neck_fn(ref_b), 1)
+                target, stop, rr = self._build_trade_levels(True, entry, head_depth, atr, rs["price"], target_mult=0.90, max_sl_mult=0.40)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else rs["bar_idx"]])
+                ext_b = min(n_bars - 1, rs["bar_idx"] + 15)
 
-                        rr = round(abs(target - entry) / max(1.0, abs(entry - stop)), 1)
-                        span_str = self._format_span(ls["time_raw"], rs["time_raw"])
-
-                        ext_time = _to_unix_sec(df.index[min(len(df) - 1, p2["bar_idx"] + 20)])
-                        ext_price = round(p2["price"] + (slope * 20), 1)
-
-                        drawing_shapes = [
-                            {"id": f"inv_hns_{ls['bar_idx']}_ls_head", "type": "line", "time1": ls["time"], "price1": ls["price"], "time2": head["time"], "price2": head["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Left Shoulder -> Head"},
-                            {"id": f"inv_hns_{ls['bar_idx']}_head_rs", "type": "line", "time1": head["time"], "price1": head["price"], "time2": rs["time"], "price2": rs["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Head -> Right Shoulder"},
-                            {"id": f"inv_hns_{ls['bar_idx']}_neckline", "type": "line", "time1": p1["time"], "price1": p1["price"], "time2": ext_time, "price2": ext_price, "color": "#22c55e", "width": "3", "remark": f"Slanted Neckline ({slope:+.1f} pts/bar)"},
-                            {"id": f"inv_hns_{ls['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_time, "timeEnd": box_time + self._get_future_time_span(timeframe, 25), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Inverse H&S"}
-                        ]
-
-                        patterns.append({
-                            "id": f"pat_inv_hns_{rs['bar_idx']}",
-                            "name": "Inverse Head & Shoulders (Bullish Reversal)",
-                            "type": "head_and_shoulders",
-                            "direction": "BUY (CALL)",
-                            "timeframe": timeframe,
-                            "status": status,
-                            "entry_price": entry,
-                            "target_price": target,
-                            "stop_loss": stop,
-                            "risk_reward": f"1 : {rr}",
-                            "span_str": span_str,
-                            "end_bar_idx": rs["bar_idx"],
-                            "neckline_slope": round(slope, 3),
-                            "points": [
-                                {"label": "Left Shoulder", "time": ls["time"], "price": ls["price"]},
-                                {"label": "Peak 1", "time": p1["time"], "price": p1["price"]},
-                                {"label": "Head", "time": head["time"], "price": head["price"]},
-                                {"label": "Peak 2", "time": p2["time"], "price": p2["price"]},
-                                {"label": "Right Shoulder", "time": rs["time"], "price": rs["price"]},
-                            ],
-                            "drawing_shapes": drawing_shapes
-                        })
-
+                patterns.append({
+                    "id": f"pat_inv_hns_{rs['bar_idx']}",
+                    "name": "Inverted Head & Shoulders",
+                    "type": "head_and_shoulders",
+                    "direction": "BUY (CALL)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(ls["time_raw"], rs["time_raw"]),
+                    "end_bar_idx": rs["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 90.0 if bo_bar is not None else 76.0,
+                    "points": [
+                        {"label": "Left Shoulder", "time": ls["time"], "price": ls["price"]},
+                        {"label": "Head", "time": head["time"], "price": head["price"]},
+                        {"label": "Right Shoulder", "time": rs["time"], "price": rs["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"ihns_{ls['bar_idx']}_1", "type": "line", "time1": ls["time"], "price1": ls["price"], "time2": p1["time"], "price2": p1["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Left Shoulder"},
+                        {"id": f"ihns_{ls['bar_idx']}_2", "type": "line", "time1": p1["time"], "price1": p1["price"], "time2": head["time"], "price2": head["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Head"},
+                        {"id": f"ihns_{ls['bar_idx']}_3", "type": "line", "time1": head["time"], "price1": head["price"], "time2": p2["time"], "price2": p2["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Head Recovery"},
+                        {"id": f"ihns_{ls['bar_idx']}_4", "type": "line", "time1": p2["time"], "price1": p2["price"], "time2": rs["time"], "price2": rs["price"], "color": "#4ade80", "width": "2", "remark": "Inv H&S Right Shoulder"},
+                        {"id": f"ihns_{ls['bar_idx']}_neck", "type": "line", "time1": p1["time"], "price1": p1["price"], "time2": _to_unix_sec(df.index[ext_b]), "price2": round(neck_fn(ext_b), 2), "color": "#22c55e", "width": "3", "remark": "Inv H&S Neckline"},
+                        {"id": f"ihns_{ls['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Inverted H&S"},
+                    ],
+                })
         return patterns
 
-    # =========================================================================
-    # 3. SLANTED TRENDLINE BREAKOUTS (TRIANGLES, WEDGES & CHANNELS)
-    # 3-Touch Rigorous Geometry + Structural Pivot Breakout Confirmation
-    # =========================================================================
-    def _detect_triangles_and_wedges(
+    # -------------------------------------------------------------------------
+    # 3. TRIPLE TOP & TRIPLE BOTTOM
+    # -------------------------------------------------------------------------
+    def _detect_triple_tops_bottoms(
         self,
         swings: List[Dict[str, Any]],
         df: pd.DataFrame,
         cur_price: float,
-        timeframe: str
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        patterns = []
-        recent_highs = [s for s in swings if s["type"] == "H"]
-        recent_lows = [s for s in swings if s["type"] == "L"]
-
-        if len(recent_highs) < 3 or len(recent_lows) < 3:
+        patterns: List[Dict[str, Any]] = []
+        n_swings = len(swings)
+        if n_swings < 5:
             return patterns
 
-        cur_bar = len(df) - 1
-        max_search = min(8, len(recent_highs))
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        n_bars = len(df)
+        cur_bar = n_bars - 1
 
-        for h_end in range(len(recent_highs) - 1, len(recent_highs) - max_search + 1, -1):
-            h1 = recent_highs[h_end - 2]
-            h2 = recent_highs[h_end - 1]
-            h3 = recent_highs[h_end]
-
-            # Matching lows that fall within the same span
-            low_cands = [l for l in recent_lows if l["bar_idx"] >= h1["bar_idx"] - 10 and l["bar_idx"] <= h3["bar_idx"] + 15]
-            if len(low_cands) < 3:
+        for start in range(max(0, n_swings - 18), n_swings - 4):
+            s1, s2, s3, s4, s5 = swings[start : start + 5]
+            if (cur_bar - s5["bar_idx"]) > cfg["max_age"] + 10:
                 continue
 
-            l1 = low_cands[0]
-            l2 = low_cands[1]
-            l3 = low_cands[-1]
+            # Bearish Triple Top: H -> L -> H -> L -> H
+            if s1["type"] == "H" and s2["type"] == "L" and s3["type"] == "H" and s4["type"] == "L" and s5["type"] == "H":
+                p1, v1, p2, v2, p3 = s1, s2, s3, s4, s5
+                top_max = max(p1["price"], p2["price"], p3["price"])
+                top_min = min(p1["price"], p2["price"], p3["price"])
+                bot_min = min(v1["price"], v2["price"])
+                height = top_min - bot_min
+                if height < 2.2 * atr:
+                    continue
+                if (top_max - top_min) > max(1.1 * atr, 0.22 * height):
+                    continue
+                if abs(v1["price"] - v2["price"]) > max(1.1 * atr, 0.28 * height):
+                    continue
+                if (p3["bar_idx"] - p1["bar_idx"]) < 14:
+                    continue
+                if self._prior_move(closes, highs, lows, p1["bar_idx"], 16) < 0.5 * atr:
+                    continue
+                if any(closes[b] > top_max + 0.45 * atr for b in range(p1["bar_idx"], n_bars)):
+                    continue
 
-            pattern_start_bar = min(h1["bar_idx"], l1["bar_idx"])
-            pattern_end_bar = max(h3["bar_idx"], l3["bar_idx"])
-            span_bars = pattern_end_bar - pattern_start_bar
-            if span_bars < 20:
+                neckline = bot_min
+                bo_bar, _ = self._scan_breakout_bar(closes, p3["bar_idx"] + 1, n_bars, lambda b: 1e9, lambda b: neckline, False, True)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
+
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                entry = round(neckline, 1)
+                target, stop, rr = self._build_trade_levels(False, entry, height, atr, top_max, target_mult=0.90, max_sl_mult=0.38)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else p3["bar_idx"]])
+                ext_t = _to_unix_sec(df.index[min(n_bars - 1, p3["bar_idx"] + 12)])
+
+                patterns.append({
+                    "id": f"pat_ttop_{p3['bar_idx']}",
+                    "name": "Bearish Triple Top",
+                    "type": "triple_top_bottom",
+                    "direction": "SELL (PUT)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(p1["time_raw"], p3["time_raw"]),
+                    "end_bar_idx": p3["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 89.0 if bo_bar is not None else 77.0,
+                    "points": [
+                        {"label": "Top 1", "time": p1["time"], "price": p1["price"]},
+                        {"label": "Top 2", "time": p2["time"], "price": p2["price"]},
+                        {"label": "Top 3", "time": p3["time"], "price": p3["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"tt_{p1['bar_idx']}_res", "type": "line", "time1": p1["time"], "price1": round(top_max, 2), "time2": ext_t, "price2": round(top_max, 2), "color": "#ef4444", "width": "2", "remark": "Triple Top Resistance"},
+                        {"id": f"tt_{p1['bar_idx']}_neck", "type": "line", "time1": v1["time"], "price1": round(neckline, 2), "time2": ext_t, "price2": round(neckline, 2), "color": "#f87171", "width": "3", "remark": f"Triple Top Support (₹{entry})"},
+                        {"id": f"tt_{p1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Bearish Triple Top"},
+                    ],
+                })
+
+            # Bullish Triple Bottom: L -> H -> L -> H -> L
+            elif s1["type"] == "L" and s2["type"] == "H" and s3["type"] == "L" and s4["type"] == "H" and s5["type"] == "L":
+                t1, p1, t2, p2, t3 = s1, s2, s3, s4, s5
+                bot_min = min(t1["price"], t2["price"], t3["price"])
+                bot_max = max(t1["price"], t2["price"], t3["price"])
+                top_max = max(p1["price"], p2["price"])
+                height = top_max - bot_max
+                if height < 2.2 * atr:
+                    continue
+                if (bot_max - bot_min) > max(1.1 * atr, 0.22 * height):
+                    continue
+                if abs(p1["price"] - p2["price"]) > max(1.1 * atr, 0.28 * height):
+                    continue
+                if (t3["bar_idx"] - t1["bar_idx"]) < 14:
+                    continue
+                if self._prior_move(closes, highs, lows, t1["bar_idx"], 16) > -0.5 * atr:
+                    continue
+                if any(closes[b] < bot_min - 0.45 * atr for b in range(t1["bar_idx"], n_bars)):
+                    continue
+
+                neckline = top_max
+                bo_bar, _ = self._scan_breakout_bar(closes, t3["bar_idx"] + 1, n_bars, lambda b: neckline, lambda b: -1e9, True, False)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
+
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                entry = round(neckline, 1)
+                target, stop, rr = self._build_trade_levels(True, entry, height, atr, bot_min, target_mult=0.90, max_sl_mult=0.38)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else t3["bar_idx"]])
+                ext_t = _to_unix_sec(df.index[min(n_bars - 1, t3["bar_idx"] + 12)])
+
+                patterns.append({
+                    "id": f"pat_tbot_{t3['bar_idx']}",
+                    "name": "Bullish Triple Bottom",
+                    "type": "triple_top_bottom",
+                    "direction": "BUY (CALL)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(t1["time_raw"], t3["time_raw"]),
+                    "end_bar_idx": t3["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 89.0 if bo_bar is not None else 77.0,
+                    "points": [
+                        {"label": "Bottom 1", "time": t1["time"], "price": t1["price"]},
+                        {"label": "Bottom 2", "time": t2["time"], "price": t2["price"]},
+                        {"label": "Bottom 3", "time": t3["time"], "price": t3["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"tb_{t1['bar_idx']}_sup", "type": "line", "time1": t1["time"], "price1": round(bot_min, 2), "time2": ext_t, "price2": round(bot_min, 2), "color": "#22c55e", "width": "2", "remark": "Triple Bottom Support"},
+                        {"id": f"tb_{t1['bar_idx']}_neck", "type": "line", "time1": p1["time"], "price1": round(neckline, 2), "time2": ext_t, "price2": round(neckline, 2), "color": "#4ade80", "width": "3", "remark": f"Triple Bottom Neckline (₹{entry})"},
+                        {"id": f"tb_{t1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Bullish Triple Bottom"},
+                    ],
+                })
+        return patterns
+
+    # -------------------------------------------------------------------------
+    # 4. DOUBLE TOP (M) & DOUBLE BOTTOM (W)
+    # -------------------------------------------------------------------------
+    def _detect_double_tops_bottoms(
+        self,
+        swings: List[Dict[str, Any]],
+        df: pd.DataFrame,
+        cur_price: float,
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        patterns: List[Dict[str, Any]] = []
+        n_swings = len(swings)
+        if n_swings < 3:
+            return patterns
+
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        n_bars = len(df)
+        cur_bar = n_bars - 1
+
+        for i in range(max(0, n_swings - 12), n_swings - 2):
+            s1, s2, s3 = swings[i : i + 3]
+            if (cur_bar - s3["bar_idx"]) > cfg["max_age"] + 8:
+                continue
+            if (s3["bar_idx"] - s1["bar_idx"]) < 8:
                 continue
 
-            # Check 3-touch linearity on Highs: line h1 -> h3
-            h_span = max(1, h3["bar_idx"] - h1["bar_idx"])
-            slope_high = (h3["price"] - h1["price"]) / h_span
-            h2_expected = h1["price"] + slope_high * (h2["bar_idx"] - h1["bar_idx"])
-            if abs(h2["price"] - h2_expected) > 12.0:
-                continue
+            # Double Top (M): H -> L -> H
+            if s1["type"] == "H" and s2["type"] == "L" and s3["type"] == "H":
+                valley_depth = min(s1["price"], s3["price"]) - s2["price"]
+                top_diff = abs(s1["price"] - s3["price"])
+                if valley_depth < 2.2 * atr:
+                    continue
+                if top_diff > min(1.0 * atr, 0.22 * valley_depth):
+                    continue
+                # Must follow prior upward push
+                if self._prior_move(closes, highs, lows, s1["bar_idx"], 15) < 0.8 * atr:
+                    continue
+                top_max = max(s1["price"], s3["price"])
+                if any(closes[b] > top_max + 0.4 * atr for b in range(s1["bar_idx"], n_bars)):
+                    continue
 
-            # Check 3-touch linearity on Lows: line l1 -> l3
-            l_span = max(1, l3["bar_idx"] - l1["bar_idx"])
-            slope_low = (l3["price"] - l1["price"]) / l_span
-            l2_expected = l1["price"] + slope_low * (l2["bar_idx"] - l1["bar_idx"])
-            if abs(l2["price"] - l2_expected) > 12.0:
-                continue
+                neckline = s2["price"]
+                bo_bar, _ = self._scan_breakout_bar(closes, s3["bar_idx"] + 1, n_bars, lambda b: 1e9, lambda b: neckline, False, True)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
 
-            base_height = abs(h1["price"] - l1["price"])
-            if base_height < 35.0:
-                continue
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                entry = round(neckline, 1)
+                target, stop, rr = self._build_trade_levels(False, entry, valley_depth, atr, top_max, target_mult=0.88, max_sl_mult=0.38)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else s3["bar_idx"]])
+                ext_t = _to_unix_sec(df.index[min(n_bars - 1, s3["bar_idx"] + 12)])
 
-            pat_name = None
-            direction = None
-            is_buy = False
+                patterns.append({
+                    "id": f"pat_dt_{s1['bar_idx']}_{s3['bar_idx']}",
+                    "name": "Double Top (M)",
+                    "type": "double_top_bottom",
+                    "direction": "SELL (PUT)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(s1["time_raw"], s3["time_raw"]),
+                    "end_bar_idx": s3["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 85.0 if bo_bar is not None else 73.0,
+                    "points": [
+                        {"label": "Peak 1", "time": s1["time"], "price": s1["price"]},
+                        {"label": "Neckline", "time": s2["time"], "price": s2["price"]},
+                        {"label": "Peak 2", "time": s3["time"], "price": s3["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"dt_{s1['bar_idx']}_res", "type": "line", "time1": s1["time"], "price1": s1["price"], "time2": s3["time"], "price2": s3["price"], "color": "#ef4444", "width": "2", "remark": "Double Top Resistance"},
+                        {"id": f"dt_{s1['bar_idx']}_neck", "type": "line", "time1": s2["time"], "price1": round(neckline, 2), "time2": ext_t, "price2": round(neckline, 2), "color": "#f87171", "width": "2", "remark": f"Neckline (₹{entry})"},
+                        {"id": f"dt_{s1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Double Top"},
+                    ],
+                })
 
-            if abs(slope_high) < 0.15 and slope_low > 0.15:
-                pat_name = "Ascending Triangle Breakout"
-                direction = "BUY (CALL)"
-                is_buy = True
-            elif abs(slope_low) < 0.15 and slope_high < -0.15:
-                pat_name = "Descending Triangle Breakdown"
-                direction = "SELL (PUT)"
-                is_buy = False
-            elif slope_high < -0.10 and slope_low > 0.10:
-                pat_name = "Symmetrical Triangle"
-            elif slope_high < -0.20 and slope_low < -0.05 and (slope_high < slope_low):
-                pat_name = "Falling Wedge (Bullish Reversal)"
-                direction = "BUY (CALL)"
-                is_buy = True
-            elif slope_high > 0.05 and slope_low > 0.20 and (slope_low > slope_high):
-                pat_name = "Rising Wedge (Bearish Reversal)"
-                direction = "SELL (PUT)"
-                is_buy = False
-            else:
-                continue
+            # Double Bottom (W): L -> H -> L
+            elif s1["type"] == "L" and s2["type"] == "H" and s3["type"] == "L":
+                peak_height = s2["price"] - max(s1["price"], s3["price"])
+                bot_diff = abs(s1["price"] - s3["price"])
+                if peak_height < 2.2 * atr:
+                    continue
+                if bot_diff > min(1.0 * atr, 0.22 * peak_height):
+                    continue
+                if self._prior_move(closes, highs, lows, s1["bar_idx"], 15) > -0.8 * atr:
+                    continue
+                bot_min = min(s1["price"], s3["price"])
+                if any(closes[b] < bot_min - 0.4 * atr for b in range(s1["bar_idx"], n_bars)):
+                    continue
 
-            breakout_bar = None
-            breakout_dir = None
+                neckline = s2["price"]
+                bo_bar, _ = self._scan_breakout_bar(closes, s3["bar_idx"] + 1, n_bars, lambda b: neckline, lambda b: -1e9, True, False)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
 
-            for b_idx in range(pattern_end_bar + 1, len(df)):
-                c_close = df["close"].iloc[b_idx]
-                res_at_b = h3["price"] + slope_high * (b_idx - h3["bar_idx"])
-                sup_at_b = l3["price"] + slope_low * (b_idx - l3["bar_idx"])
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_NECKLINE"
+                entry = round(neckline, 1)
+                target, stop, rr = self._build_trade_levels(True, entry, peak_height, atr, bot_min, target_mult=0.88, max_sl_mult=0.38)
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else s3["bar_idx"]])
+                ext_t = _to_unix_sec(df.index[min(n_bars - 1, s3["bar_idx"] + 12)])
 
-                if (direction is None or is_buy) and c_close > res_at_b and c_close > h3["price"]:
-                    breakout_bar = b_idx
-                    breakout_dir = "BUY (CALL)"
-                    is_buy = True
-                    break
-                elif (direction is None or not is_buy) and c_close < sup_at_b and c_close < l3["price"]:
-                    breakout_bar = b_idx
-                    breakout_dir = "SELL (PUT)"
-                    is_buy = False
-                    break
+                patterns.append({
+                    "id": f"pat_db_{s1['bar_idx']}_{s3['bar_idx']}",
+                    "name": "Double Bottom (W)",
+                    "type": "double_top_bottom",
+                    "direction": "BUY (CALL)",
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(s1["time_raw"], s3["time_raw"]),
+                    "end_bar_idx": s3["bar_idx"],
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 85.0 if bo_bar is not None else 73.0,
+                    "points": [
+                        {"label": "Bottom 1", "time": s1["time"], "price": s1["price"]},
+                        {"label": "Neckline", "time": s2["time"], "price": s2["price"]},
+                        {"label": "Bottom 2", "time": s3["time"], "price": s3["price"]},
+                    ],
+                    "drawing_shapes": [
+                        {"id": f"db_{s1['bar_idx']}_sup", "type": "line", "time1": s1["time"], "price1": s1["price"], "time2": s3["time"], "price2": s3["price"], "color": "#22c55e", "width": "2", "remark": "Double Bottom Support"},
+                        {"id": f"db_{s1['bar_idx']}_neck", "type": "line", "time1": s2["time"], "price1": round(neckline, 2), "time2": ext_t, "price2": round(neckline, 2), "color": "#4ade80", "width": "2", "remark": f"Neckline (₹{entry})"},
+                        {"id": f"db_{s1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Double Bottom"},
+                    ],
+                })
+        return patterns
 
-            if direction is None and breakout_dir is not None:
-                direction = breakout_dir
-            elif direction is None:
-                direction = "BUY (CALL)" if cur_price >= (h3["price"] + l3["price"]) / 2 else "SELL (PUT)"
-                is_buy = (direction == "BUY (CALL)")
+    # -------------------------------------------------------------------------
+    # 5. TRIANGLES, WEDGES, CHANNELS, EXPANDING TRIANGLES & RECTANGLES
+    # -------------------------------------------------------------------------
+    def _detect_triangles_wedges_channels_rects(
+        self,
+        swings: List[Dict[str, Any]],
+        df: pd.DataFrame,
+        cur_price: float,
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        patterns: List[Dict[str, Any]] = []
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        n_bars = len(df)
+        cur_bar = n_bars - 1
 
-            if breakout_bar is not None:
-                status = "CONFIRMED_BREAKOUT"
-                b_time = _to_unix_sec(df.index[breakout_bar])
-                if is_buy:
-                    res_at_break = round(h3["price"] + slope_high * (breakout_bar - h3["bar_idx"]), 1)
-                    entry = res_at_break
-                    target = round(entry + (base_height * 0.85), 1)
-                    stop = round(min(l3["price"], entry - max(20.0, base_height * 0.35)), 1)
+        # Need at least 5 alternating swings (e.g. 3H+2L or 2H+3L or 3H+3L)
+        if len(swings) < 5:
+            return patterns
+
+        max_win = min(len(swings), 8)
+        for end_idx in range(len(swings) - 1, 3, -1):
+            for count in (6, 5):
+                start_idx = end_idx - count + 1
+                if start_idx < 0:
+                    continue
+                sub = swings[start_idx : end_idx + 1]
+                pat_start = sub[0]["bar_idx"]
+                pat_end = sub[-1]["bar_idx"]
+                span = pat_end - pat_start
+                if span < 14 or (cur_bar - pat_end) > cfg["max_age"] + 6:
+                    continue
+
+                hi_pts = [s for s in sub if s["type"] == "H"]
+                lo_pts = [s for s in sub if s["type"] == "L"]
+                if len(hi_pts) < 2 or len(lo_pts) < 2:
+                    continue
+                if len(hi_pts) + len(lo_pts) < 5:
+                    continue
+
+                sh, ih, res_h = self._line_fit(hi_pts)
+                sl, il, res_l = self._line_fit(lo_pts)
+
+                # Line fit strictness: residuals must be small vs ATR
+                if res_h > 0.65 * atr or res_l > 0.65 * atr:
+                    continue
+
+                upper_fn = lambda b, _s=sh, _i=ih: _s * b + _i
+                lower_fn = lambda b, _s=sl, _i=il: _s * b + _i
+                if not self._containment_ok(closes, pat_start, pat_end, upper_fn, lower_fn, atr):
+                    continue
+
+                w_start = upper_fn(pat_start) - lower_fn(pat_start)
+                w_end = upper_fn(pat_end) - lower_fn(pat_end)
+                avg_height = 0.5 * (w_start + w_end)
+                if avg_height < 2.2 * atr:
+                    continue
+
+                drift_h = sh * span
+                drift_l = sl * span
+                flat_thresh = max(0.50 * atr, 0.14 * avg_height)
+                slope_thresh = max(0.65 * atr, 0.18 * avg_height)
+                prior = self._prior_move(closes, highs, lows, pat_start, 18)
+
+                pat_name = None
+                pat_type = None
+                direction = None
+
+                # Classify cleanly with dimensionless slope ratios
+                h_flat = abs(drift_h) <= flat_thresh
+                l_flat = abs(drift_l) <= flat_thresh
+                h_up = drift_h > slope_thresh
+                h_down = drift_h < -slope_thresh
+                l_up = drift_l > slope_thresh
+                l_down = drift_l < -slope_thresh
+                converging = (w_end <= 0.78 * w_start)
+                diverging = (w_end >= 1.32 * w_start)
+                parallel = (not converging) and (not diverging) and abs(drift_h - drift_l) <= max(0.55 * atr, 0.28 * avg_height)
+
+                if h_flat and l_flat and parallel:
+                    # Rectangle (Bullish / Bearish Rectangle)
+                    bo_bar, bo_dir = self._scan_breakout_bar(closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True)
+                    if bo_dir == "BUY (CALL)" or (bo_dir is None and prior >= 0):
+                        pat_name, pat_type, direction = "Bullish Rectangle", "rectangle", "BUY (CALL)"
+                    else:
+                        pat_name, pat_type, direction = "Bearish Rectangle", "rectangle", "SELL (PUT)"
+                elif h_flat and l_up and converging:
+                    pat_name, pat_type, direction = "Ascending Triangle", "triangle", "BUY (CALL)"
+                elif l_flat and h_down and converging:
+                    pat_name, pat_type, direction = "Descending Triangle", "triangle", "SELL (PUT)"
+                elif h_down and l_up and converging:
+                    bo_bar, bo_dir = self._scan_breakout_bar(closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True)
+                    direction = bo_dir if bo_dir else ("BUY (CALL)" if prior >= 0 else "SELL (PUT)")
+                    pat_name = "Bullish Symmetrical Triangle" if "BUY" in direction else "Bearish Symmetrical Triangle"
+                    pat_type = "triangle"
+                elif h_down and drift_l < -flat_thresh and converging and (drift_h < drift_l):
+                    pat_name, pat_type, direction = "Bullish Falling Wedge", "wedge", "BUY (CALL)"
+                elif l_up and drift_h > flat_thresh and converging and (drift_l > drift_h):
+                    pat_name, pat_type, direction = "Bearish Rising Wedge", "wedge", "SELL (PUT)"
+                elif h_up and l_down and diverging:
+                    bo_bar, bo_dir = self._scan_breakout_bar(closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True)
+                    direction = bo_dir if bo_dir else ("SELL (PUT)" if prior >= 0 else "BUY (CALL)")
+                    pat_name = "Bullish Expanding Triangle" if "BUY" in direction else "Bearish Expanding Triangle"
+                    pat_type = "triangle"
+                elif parallel and ((h_up and l_up) or (h_down and l_down)):
+                    # Parallel Channel: descending channel favors Bullish Channel breakout; ascending favors Bearish breakdown unless breakout confirms
+                    bo_bar, bo_dir = self._scan_breakout_bar(closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True)
+                    if bo_dir:
+                        direction = bo_dir
+                    else:
+                        direction = "BUY (CALL)" if h_down else "SELL (PUT)"
+                    pat_name = "Bullish Channel" if "BUY" in direction else "Bearish Channel"
+                    pat_type = "channel"
                 else:
-                    sup_at_break = round(l3["price"] + slope_low * (breakout_bar - l3["bar_idx"]), 1)
-                    entry = sup_at_break
-                    target = round(entry - (base_height * 0.85), 1)
-                    stop = round(max(h3["price"], entry + max(20.0, base_height * 0.35)), 1)
-                box_time = b_time
-            else:
-                status = "TESTING_TRIGGER"
-                res_cur = round(h3["price"] + slope_high * (cur_bar - h3["bar_idx"]), 1)
-                sup_cur = round(l3["price"] + slope_low * (cur_bar - l3["bar_idx"]), 1)
-                if is_buy:
-                    entry = res_cur
-                    target = round(entry + (base_height * 0.85), 1)
-                    stop = round(min(l3["price"], entry - max(20.0, base_height * 0.35)), 1)
-                else:
-                    entry = sup_cur
-                    target = round(entry - (base_height * 0.85), 1)
-                    stop = round(max(h3["price"], entry + max(20.0, base_height * 0.35)), 1)
-                box_time = _to_unix_sec(df.index[pattern_end_bar])
+                    continue
 
-            rr_val = round(abs(target - entry) / max(1.0, abs(stop - entry)), 1)
-            span_str = self._format_span(df.index[pattern_start_bar], df.index[pattern_end_bar])
+                is_buy = ("BUY" in direction)
+                bo_bar, _ = self._scan_breakout_bar(closes, pat_end + 1, n_bars, upper_fn, lower_fn, is_buy, not is_buy)
+                if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                    continue
 
-            ext_bars = min(len(df) - 1, pattern_end_bar + 25)
-            ext_time = _to_unix_sec(df.index[ext_bars])
-            ext_res = round(h3["price"] + slope_high * (ext_bars - h3["bar_idx"]), 1)
-            ext_sup = round(l3["price"] + slope_low * (ext_bars - l3["bar_idx"]), 1)
+                status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+                ref_b = bo_bar if bo_bar is not None else cur_bar
+                entry = round(upper_fn(ref_b) if is_buy else lower_fn(ref_b), 1)
+                opp = lower_fn(pat_end) if is_buy else upper_fn(pat_end)
+                target, stop, rr = self._build_trade_levels(is_buy, entry, max(w_start, avg_height), atr, opp, target_mult=0.85, max_sl_mult=0.40)
 
-            pat_uid = f"pat_tri_{h1['bar_idx']}_{l1['bar_idx']}"
-            drawing_shapes = [
-                {"id": f"tri_{h1['bar_idx']}_res", "type": "line", "time1": h1["time"], "price1": h1["price"], "time2": ext_time, "price2": ext_res, "color": "#ef4444" if not is_buy else "#f59e0b", "width": "2", "remark": f"Slanted Resistance ({slope_high:+.1f} pts/bar)"},
-                {"id": f"tri_{l1['bar_idx']}_sup", "type": "line", "time1": l1["time"], "price1": l1["price"], "time2": ext_time, "price2": ext_sup, "color": "#22c55e" if is_buy else "#38bdf8", "width": "2", "remark": f"Slanted Support ({slope_low:+.1f} pts/bar)"},
-                {"id": f"tri_{h1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_time, "timeEnd": box_time + self._get_future_time_span(timeframe, 20), "color": "#22c55e" if is_buy else "#ef4444", "direction": direction, "remark": f"AI {pat_name}"}
-            ]
+                box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else pat_end])
+                ext_b = min(n_bars - 1, pat_end + 12)
+                ext_t = _to_unix_sec(df.index[ext_b])
+                t_start = _to_unix_sec(df.index[pat_start])
+                line_col = "#22c55e" if is_buy else "#ef4444"
+
+                patterns.append({
+                    "id": f"pat_{pat_type}_{pat_start}_{pat_end}",
+                    "name": pat_name,
+                    "type": pat_type,
+                    "direction": direction,
+                    "timeframe": timeframe,
+                    "status": status,
+                    "entry_price": entry,
+                    "target_price": target,
+                    "stop_loss": stop,
+                    "risk_reward": f"1 : {rr}",
+                    "span_str": self._format_span(df.index[pat_start], df.index[pat_end]),
+                    "end_bar_idx": pat_end,
+                    "breakout_bar_idx": bo_bar,
+                    "confidence": 86.0 if bo_bar is not None else 75.0,
+                    "points": [{"label": f"Pivot {k+1}", "time": s["time"], "price": s["price"]} for k, s in enumerate(sub)],
+                    "drawing_shapes": [
+                        {"id": f"{pat_type}_{pat_start}_up", "type": "line", "time1": t_start, "price1": round(upper_fn(pat_start), 2), "time2": ext_t, "price2": round(upper_fn(ext_b), 2), "color": "#f59e0b" if is_buy else line_col, "width": "2", "remark": f"{pat_name} Upper"},
+                        {"id": f"{pat_type}_{pat_start}_lo", "type": "line", "time1": t_start, "price1": round(lower_fn(pat_start), 2), "time2": ext_t, "price2": round(lower_fn(ext_b), 2), "color": line_col if is_buy else "#38bdf8", "width": "2", "remark": f"{pat_name} Lower"},
+                        {"id": f"{pat_type}_{pat_start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": line_col, "direction": direction, "remark": f"AI {pat_name}"},
+                    ],
+                })
+                return patterns
+
+        return patterns
+
+    # -------------------------------------------------------------------------
+    # 6. DIAMOND TOP (BEARISH) & DIAMOND BOTTOM (BULLISH)
+    # -------------------------------------------------------------------------
+    def _detect_diamond_patterns(
+        self,
+        swings: List[Dict[str, Any]],
+        df: pd.DataFrame,
+        cur_price: float,
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        patterns: List[Dict[str, Any]] = []
+        if len(swings) < 6:
+            return patterns
+
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        n_bars = len(df)
+        cur_bar = n_bars - 1
+
+        for start in range(max(0, len(swings) - 10), len(swings) - 5):
+            sub = swings[start : start + 6]
+            pat_start, pat_end = sub[0]["bar_idx"], sub[-1]["bar_idx"]
+            if (cur_bar - pat_end) > cfg["max_age"] + 6 or (pat_end - pat_start) < 20:
+                continue
+
+            hi_pts = [s for s in sub if s["type"] == "H"]
+            lo_pts = [s for s in sub if s["type"] == "L"]
+            if len(hi_pts) != 3 or len(lo_pts) != 3:
+                continue
+
+            # Expanding then contracting: middle high > outer highs AND middle low < outer lows
+            h1, h2, h3 = hi_pts
+            l1, l2, l3 = lo_pts
+            mid_height = h2["price"] - l2["price"]
+            left_h = abs(h1["price"] - l1["price"])
+            right_h = abs(h3["price"] - l3["price"])
+
+            if mid_height < 3.0 * atr:
+                continue
+            if not (h2["price"] > h1["price"] + 0.5 * atr and h2["price"] > h3["price"] + 0.5 * atr):
+                continue
+            if not (l2["price"] < l1["price"] - 0.5 * atr and l2["price"] < l3["price"] - 0.5 * atr):
+                continue
+            if mid_height < 1.35 * left_h or mid_height < 1.35 * right_h:
+                continue
+
+            prior = self._prior_move(closes, highs, lows, pat_start, 18)
+            is_top = prior >= 0
+            direction = "SELL (PUT)" if is_top else "BUY (CALL)"
+            pat_name = "Bearish Diamond Top" if is_top else "Bullish Diamond Bottom"
+
+            right_upper = h3["price"]
+            right_lower = l3["price"]
+            bo_bar, _ = self._scan_breakout_bar(
+                closes, pat_end + 1, n_bars,
+                lambda b, u=right_upper: u, lambda b, l=right_lower: l,
+                not is_top, is_top
+            )
+            if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                continue
+
+            status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+            entry = round(right_lower if is_top else right_upper, 1)
+            opp = right_upper if is_top else right_lower
+            target, stop, rr = self._build_trade_levels(not is_top, entry, mid_height, atr, opp, target_mult=0.80, max_sl_mult=0.40)
+            box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else pat_end])
+            col = "#ef4444" if is_top else "#22c55e"
 
             patterns.append({
-                "id": pat_uid,
+                "id": f"pat_diamond_{pat_start}_{pat_end}",
                 "name": pat_name,
-                "type": "triangle",
+                "type": "diamond",
                 "direction": direction,
                 "timeframe": timeframe,
                 "status": status,
                 "entry_price": entry,
                 "target_price": target,
                 "stop_loss": stop,
-                "risk_reward": f"1 : {rr_val}",
-                "span_str": span_str,
-                "end_bar_idx": pattern_end_bar,
-                "points": [
-                    {"label": "Resistance High 1", "time": h1["time"], "price": h1["price"]},
-                    {"label": "Resistance High 2", "time": h2["time"], "price": h2["price"]},
-                    {"label": "Resistance High 3", "time": h3["time"], "price": h3["price"]},
-                    {"label": "Support Low 1", "time": l1["time"], "price": l1["price"]},
-                    {"label": "Support Low 2", "time": l2["time"], "price": l2["price"]},
-                    {"label": "Support Low 3", "time": l3["time"], "price": l3["price"]},
+                "risk_reward": f"1 : {rr}",
+                "span_str": self._format_span(df.index[pat_start], df.index[pat_end]),
+                "end_bar_idx": pat_end,
+                "breakout_bar_idx": bo_bar,
+                "confidence": 84.0 if bo_bar is not None else 74.0,
+                "points": [{"label": f"D{k+1}", "time": s["time"], "price": s["price"]} for k, s in enumerate(sub)],
+                "drawing_shapes": [
+                    {"id": f"dia_{pat_start}_1", "type": "line", "time1": h1["time"], "price1": h1["price"], "time2": h2["time"], "price2": h2["price"], "color": col, "width": "2", "remark": f"{pat_name} Top-Left"},
+                    {"id": f"dia_{pat_start}_2", "type": "line", "time1": h2["time"], "price1": h2["price"], "time2": h3["time"], "price2": h3["price"], "color": col, "width": "2", "remark": f"{pat_name} Top-Right"},
+                    {"id": f"dia_{pat_start}_3", "type": "line", "time1": l1["time"], "price1": l1["price"], "time2": l2["time"], "price2": l2["price"], "color": col, "width": "2", "remark": f"{pat_name} Bot-Left"},
+                    {"id": f"dia_{pat_start}_4", "type": "line", "time1": l2["time"], "price1": l2["price"], "time2": l3["time"], "price2": l3["price"], "color": col, "width": "2", "remark": f"{pat_name} Bot-Right"},
+                    {"id": f"dia_{pat_start}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": col, "direction": direction, "remark": f"AI {pat_name}"},
                 ],
-                "drawing_shapes": drawing_shapes
             })
-            break
-
+            return patterns
         return patterns
 
-    # =========================================================================
-    # 4. DOUBLE TOPS (M) & DOUBLE BOTTOMS (W)
-    # =========================================================================
-    def _detect_double_tops_bottoms(
+    # -------------------------------------------------------------------------
+    # 7. CUP & HANDLE / INVERTED CUP & HANDLE
+    # -------------------------------------------------------------------------
+    def _detect_cup_and_handle(
         self,
-        swings: List[Dict[str, Any]],
         df: pd.DataFrame,
         cur_price: float,
-        timeframe: str
+        atr: float,
+        timeframe: str,
+        cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        patterns = []
-        n_swings = len(swings)
-        if n_swings < 3:
+        patterns: List[Dict[str, Any]] = []
+        n_bars = len(df)
+        if n_bars < 35:
             return patterns
 
-        scan_count = min(15, n_swings - 2)
-        for i in range(n_swings - scan_count - 2, n_swings - 2):
-            if i < 0:
-                continue
-            s1, s2, s3 = swings[i : i + 3]
+        closes = df["close"].values.astype(float)
+        highs = df["high"].values.astype(float)
+        lows = df["low"].values.astype(float)
+        cur_bar = n_bars - 1
 
-            # Double Top (M-Pattern)
-            if s1["type"] == "H" and s2["type"] == "L" and s3["type"] == "H":
-                top_diff = abs(s1["price"] - s3["price"])
-                valley_depth = min(s1["price"], s3["price"]) - s2["price"]
-                if valley_depth >= 30.0 and (top_diff / valley_depth) < 0.25:
-                    neckline = s2["price"]
+        for handle_end in range(max(30, n_bars - cfg["max_age"]), n_bars):
+            for handle_len in (5, 8, 12):
+                r_rim_idx = handle_end - handle_len
+                if r_rim_idx < 22:
+                    continue
+                for cup_len in (20, 30, 42):
+                    l_rim_idx = r_rim_idx - cup_len
+                    if l_rim_idx < 2:
+                        continue
 
-                    breakout_bar = None
-                    for b_idx in range(s3["bar_idx"] + 1, len(df)):
-                        if df["close"].iloc[b_idx] < neckline:
-                            breakout_bar = b_idx
-                            break
+                    # --- BULLISH CUP & HANDLE ---
+                    l_rim = float(highs[l_rim_idx])
+                    r_rim = float(highs[r_rim_idx])
+                    cup_lows = lows[l_rim_idx + 2 : r_rim_idx - 1]
+                    cup_closes = closes[l_rim_idx + 1 : r_rim_idx]
+                    if len(cup_lows) < 12:
+                        continue
+                    cup_bot = float(np.min(cup_lows))
+                    rim_min = min(l_rim, r_rim)
+                    rim_max = max(l_rim, r_rim)
+                    depth = rim_min - cup_bot
 
-                    if breakout_bar is not None:
-                        status = "CONFIRMED_BREAKOUT"
-                        b_time = _to_unix_sec(df.index[breakout_bar])
-                        entry = round(neckline, 1)
-                        target = round(neckline - (valley_depth * 0.85), 1)
-                        sl_dist = max(20.0, min(abs(max(s1["price"], s3["price"]) - entry) + 5.0, round(valley_depth * 0.35, 1)))
-                        stop = round(entry + sl_dist, 1)
-                        box_time = b_time
-                    else:
-                        status = "TESTING_NECKLINE"
-                        entry = round(neckline, 1)
-                        target = round(neckline - (valley_depth * 0.85), 1)
-                        sl_dist = max(20.0, round(valley_depth * 0.35, 1))
-                        stop = round(entry + sl_dist, 1)
-                        box_time = s3["time"]
+                    if depth >= 3.0 * atr and abs(l_rim - r_rim) <= 0.22 * depth:
+                        # No bar inside cup rises above rim
+                        if float(np.max(closes[l_rim_idx + 1 : r_rim_idx])) <= rim_max + 0.35 * atr:
+                            # U-shape check: middle third average sits in lower 48% AND smooth rounded bowl (not sharp H&S V-peak)
+                            third = max(3, len(cup_closes) // 3)
+                            mid_avg = float(np.mean(cup_closes[third : len(cup_closes) - third]))
+                            bowl_frac = float(np.mean((cup_closes - cup_bot) <= 0.35 * depth))
+                            if (mid_avg - cup_bot) <= 0.45 * depth and bowl_frac >= 0.32:
+                                # Handle stays in upper half of cup
+                                handle_lo = float(np.min(lows[r_rim_idx : handle_end + 1]))
+                                handle_hi = float(np.max(highs[r_rim_idx + 1 : handle_end + 1]))
+                                if handle_lo >= rim_min - 0.45 * depth and handle_hi <= rim_max + 0.35 * atr and (rim_min - handle_lo) >= 0.7 * atr:
+                                    bo_bar, _ = self._scan_breakout_bar(closes, handle_end + 1, n_bars, lambda b, r=rim_max: r, lambda b: -1e9, True, False)
+                                    if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                                        continue
+                                    status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+                                    entry = round(rim_max, 1)
+                                    target, stop, rr = self._build_trade_levels(True, entry, depth, atr, handle_lo, target_mult=0.88, max_sl_mult=0.45)
+                                    box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else handle_end])
+                                    bot_idx = l_rim_idx + 2 + int(np.argmin(cup_lows))
+                                    mid_l_idx = (l_rim_idx + bot_idx) // 2
+                                    mid_r_idx = (bot_idx + r_rim_idx) // 2
 
-                    rr = round(abs(entry - target) / max(1.0, abs(stop - entry)), 1)
-                    span_str = self._format_span(s1["time_raw"], s3["time_raw"])
+                                    patterns.append({
+                                        "id": f"pat_cup_{l_rim_idx}_{handle_end}",
+                                        "name": "Cup and Handle",
+                                        "type": "cup_and_handle",
+                                        "direction": "BUY (CALL)",
+                                        "timeframe": timeframe,
+                                        "status": status,
+                                        "entry_price": entry,
+                                        "target_price": target,
+                                        "stop_loss": stop,
+                                        "risk_reward": f"1 : {rr}",
+                                        "span_str": self._format_span(df.index[l_rim_idx], df.index[handle_end]),
+                                        "end_bar_idx": handle_end,
+                                        "breakout_bar_idx": bo_bar,
+                                        "confidence": 87.0 if bo_bar is not None else 76.0,
+                                        "points": [
+                                            {"label": "Left Rim", "time": _to_unix_sec(df.index[l_rim_idx]), "price": l_rim},
+                                            {"label": "Cup Bottom", "time": _to_unix_sec(df.index[bot_idx]), "price": cup_bot},
+                                            {"label": "Right Rim", "time": _to_unix_sec(df.index[r_rim_idx]), "price": r_rim},
+                                        ],
+                                        "drawing_shapes": [
+                                            {"id": f"cup_{l_rim_idx}_rim", "type": "line", "time1": _to_unix_sec(df.index[l_rim_idx]), "price1": round(rim_max, 2), "time2": _to_unix_sec(df.index[handle_end]), "price2": round(rim_max, 2), "color": "#4ade80", "width": "2", "remark": "Cup & Handle Rim Breakout"},
+                                            {"id": f"cup_{l_rim_idx}_u1", "type": "line", "time1": _to_unix_sec(df.index[l_rim_idx]), "price1": round(l_rim, 2), "time2": _to_unix_sec(df.index[mid_l_idx]), "price2": round(float(lows[mid_l_idx]), 2), "color": "#22c55e", "width": "2", "remark": "Cup Left Curve"},
+                                            {"id": f"cup_{l_rim_idx}_u2", "type": "line", "time1": _to_unix_sec(df.index[mid_l_idx]), "price1": round(float(lows[mid_l_idx]), 2), "time2": _to_unix_sec(df.index[bot_idx]), "price2": round(cup_bot, 2), "color": "#22c55e", "width": "2", "remark": "Cup Base"},
+                                            {"id": f"cup_{l_rim_idx}_u3", "type": "line", "time1": _to_unix_sec(df.index[bot_idx]), "price1": round(cup_bot, 2), "time2": _to_unix_sec(df.index[mid_r_idx]), "price2": round(float(lows[mid_r_idx]), 2), "color": "#22c55e", "width": "2", "remark": "Cup Recovery"},
+                                            {"id": f"cup_{l_rim_idx}_u4", "type": "line", "time1": _to_unix_sec(df.index[mid_r_idx]), "price1": round(float(lows[mid_r_idx]), 2), "time2": _to_unix_sec(df.index[r_rim_idx]), "price2": round(r_rim, 2), "color": "#22c55e", "width": "2", "remark": "Cup Right Rim"},
+                                            {"id": f"cup_{l_rim_idx}_hdl", "type": "line", "time1": _to_unix_sec(df.index[r_rim_idx]), "price1": round(r_rim, 2), "time2": _to_unix_sec(df.index[handle_end]), "price2": round(handle_lo, 2), "color": "#38bdf8", "width": "2", "remark": "Handle Pullback"},
+                                            {"id": f"cup_{l_rim_idx}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Cup and Handle"},
+                                        ],
+                                    })
+                                    return patterns
 
-                    drawing_shapes = [
-                        {"id": f"dt_{s1['bar_idx']}_line", "type": "line", "time1": s1["time"], "price1": s1["price"], "time2": s3["time"], "price2": s3["price"], "color": "#ef4444", "width": "2", "remark": "Double Top Resistance"},
-                        {"id": f"dt_{s1['bar_idx']}_neck", "type": "line", "time1": s2["time"], "price1": s2["price"], "time2": s3["time"] + self._get_future_time_span(timeframe, 15), "price2": s2["price"], "color": "#f87171", "width": "2", "remark": f"Neckline (₹{neckline})"},
-                        {"id": f"dt_{s1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_time, "timeEnd": box_time + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Double Top Breakdown"}
-                    ]
+                    # --- BEARISH INVERTED CUP & HANDLE ---
+                    l_bot = float(lows[l_rim_idx])
+                    r_bot = float(lows[r_rim_idx])
+                    cup_highs = highs[l_rim_idx + 2 : r_rim_idx - 1]
+                    if len(cup_highs) < 12:
+                        continue
+                    cup_top = float(np.max(cup_highs))
+                    floor_max = max(l_bot, r_bot)
+                    floor_min = min(l_bot, r_bot)
+                    dome_h = cup_top - floor_max
 
-                    patterns.append({
-                        "id": f"pat_dt_{s1['bar_idx']}",
-                        "name": "Double Top (M-Pattern Breakdown)",
-                        "type": "double_top_bottom",
-                        "direction": "SELL (PUT)",
-                        "timeframe": timeframe,
-                        "status": status,
-                        "entry_price": entry,
-                        "target_price": target,
-                        "stop_loss": stop,
-                        "risk_reward": f"1 : {rr}",
-                        "span_str": span_str,
-                        "end_bar_idx": s3["bar_idx"],
-                        "points": [
-                            {"label": "Peak 1", "time": s1["time"], "price": s1["price"]},
-                            {"label": "Valley Neckline", "time": s2["time"], "price": s2["price"]},
-                            {"label": "Peak 2", "time": s3["time"], "price": s3["price"]},
-                        ],
-                        "drawing_shapes": drawing_shapes
-                    })
+                    if dome_h >= 3.0 * atr and abs(l_bot - r_bot) <= 0.22 * dome_h:
+                        if float(np.min(closes[l_rim_idx + 1 : r_rim_idx])) >= floor_min - 0.35 * atr:
+                            third = max(3, len(cup_closes) // 3)
+                            mid_avg = float(np.mean(cup_closes[third : len(cup_closes) - third]))
+                            dome_frac = float(np.mean((cup_top - cup_closes) <= 0.35 * dome_h))
+                            if (cup_top - mid_avg) <= 0.45 * dome_h and dome_frac >= 0.32:
+                                handle_hi = float(np.max(highs[r_rim_idx : handle_end + 1]))
+                                handle_lo = float(np.min(lows[r_rim_idx + 1 : handle_end + 1]))
+                                if handle_hi <= floor_max + 0.45 * dome_h and handle_lo >= floor_min - 0.35 * atr and (handle_hi - floor_max) >= 0.7 * atr:
+                                    bo_bar, _ = self._scan_breakout_bar(closes, handle_end + 1, n_bars, lambda b: 1e9, lambda b, f=floor_min: f, False, True)
+                                    if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
+                                        continue
+                                    status = "CONFIRMED_BREAKOUT" if bo_bar is not None else "TESTING_TRIGGER"
+                                    entry = round(floor_min, 1)
+                                    target, stop, rr = self._build_trade_levels(False, entry, dome_h, atr, handle_hi, target_mult=0.88, max_sl_mult=0.45)
+                                    box_t = _to_unix_sec(df.index[bo_bar if bo_bar is not None else handle_end])
+                                    top_idx = l_rim_idx + 2 + int(np.argmax(cup_highs))
+                                    mid_l_idx = (l_rim_idx + top_idx) // 2
+                                    mid_r_idx = (top_idx + r_rim_idx) // 2
 
-            # Double Bottom (W-Pattern)
-            elif s1["type"] == "L" and s2["type"] == "H" and s3["type"] == "L":
-                bottom_diff = abs(s1["price"] - s3["price"])
-                peak_height = s2["price"] - max(s1["price"], s3["price"])
-                if peak_height >= 30.0 and (bottom_diff / peak_height) < 0.25:
-                    neckline = s2["price"]
-
-                    breakout_bar = None
-                    for b_idx in range(s3["bar_idx"] + 1, len(df)):
-                        if df["close"].iloc[b_idx] > neckline:
-                            breakout_bar = b_idx
-                            break
-
-                    if breakout_bar is not None:
-                        status = "CONFIRMED_BREAKOUT"
-                        b_time = _to_unix_sec(df.index[breakout_bar])
-                        entry = round(neckline, 1)
-                        target = round(neckline + (peak_height * 0.85), 1)
-                        sl_dist = max(20.0, min(abs(entry - min(s1["price"], s3["price"])) + 5.0, round(peak_height * 0.35, 1)))
-                        stop = round(entry - sl_dist, 1)
-                        box_time = b_time
-                    else:
-                        status = "TESTING_NECKLINE"
-                        entry = round(neckline, 1)
-                        target = round(neckline + (peak_height * 0.85), 1)
-                        sl_dist = max(20.0, round(peak_height * 0.35, 1))
-                        stop = round(entry - sl_dist, 1)
-                        box_time = s3["time"]
-
-                    rr = round(abs(target - entry) / max(1.0, abs(entry - stop)), 1)
-                    span_str = self._format_span(s1["time_raw"], s3["time_raw"])
-
-                    drawing_shapes = [
-                        {"id": f"db_{s1['bar_idx']}_line", "type": "line", "time1": s1["time"], "price1": s1["price"], "time2": s3["time"], "price2": s3["price"], "color": "#22c55e", "width": "2", "remark": "Double Bottom Support"},
-                        {"id": f"db_{s1['bar_idx']}_neck", "type": "line", "time1": s2["time"], "price1": s2["price"], "time2": s3["time"] + self._get_future_time_span(timeframe, 15), "price2": s2["price"], "color": "#4ade80", "width": "2", "remark": f"Neckline (₹{neckline})"},
-                        {"id": f"db_{s1['bar_idx']}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_time, "timeEnd": box_time + self._get_future_time_span(timeframe, 20), "color": "#22c55e", "direction": "BUY (CALL)", "remark": "AI Double Bottom Breakout"}
-                    ]
-
-                    patterns.append({
-                        "id": f"pat_db_{s1['bar_idx']}",
-                        "name": "Double Bottom (W-Pattern Breakout)",
-                        "type": "double_top_bottom",
-                        "direction": "BUY (CALL)",
-                        "timeframe": timeframe,
-                        "status": status,
-                        "entry_price": entry,
-                        "target_price": target,
-                        "stop_loss": stop,
-                        "risk_reward": f"1 : {rr}",
-                        "span_str": span_str,
-                        "end_bar_idx": s3["bar_idx"],
-                        "points": [
-                            {"label": "Trough 1", "time": s1["time"], "price": s1["price"]},
-                            {"label": "Peak Neckline", "time": s2["time"], "price": s2["price"]},
-                            {"label": "Trough 2", "time": s3["time"], "price": s3["price"]},
-                        ],
-                        "drawing_shapes": drawing_shapes
-                    })
+                                    patterns.append({
+                                        "id": f"pat_icup_{l_rim_idx}_{handle_end}",
+                                        "name": "Inverted Cup and Handle",
+                                        "type": "cup_and_handle",
+                                        "direction": "SELL (PUT)",
+                                        "timeframe": timeframe,
+                                        "status": status,
+                                        "entry_price": entry,
+                                        "target_price": target,
+                                        "stop_loss": stop,
+                                        "risk_reward": f"1 : {rr}",
+                                        "span_str": self._format_span(df.index[l_rim_idx], df.index[handle_end]),
+                                        "end_bar_idx": handle_end,
+                                        "breakout_bar_idx": bo_bar,
+                                        "confidence": 87.0 if bo_bar is not None else 76.0,
+                                        "points": [
+                                            {"label": "Left Floor", "time": _to_unix_sec(df.index[l_rim_idx]), "price": l_bot},
+                                            {"label": "Dome Top", "time": _to_unix_sec(df.index[top_idx]), "price": cup_top},
+                                            {"label": "Right Floor", "time": _to_unix_sec(df.index[r_rim_idx]), "price": r_bot},
+                                        ],
+                                        "drawing_shapes": [
+                                            {"id": f"icup_{l_rim_idx}_rim", "type": "line", "time1": _to_unix_sec(df.index[l_rim_idx]), "price1": round(floor_min, 2), "time2": _to_unix_sec(df.index[handle_end]), "price2": round(floor_min, 2), "color": "#f87171", "width": "2", "remark": "Inv Cup Neckline"},
+                                            {"id": f"icup_{l_rim_idx}_u1", "type": "line", "time1": _to_unix_sec(df.index[l_rim_idx]), "price1": round(l_bot, 2), "time2": _to_unix_sec(df.index[mid_l_idx]), "price2": round(float(highs[mid_l_idx]), 2), "color": "#ef4444", "width": "2", "remark": "Dome Left"},
+                                            {"id": f"icup_{l_rim_idx}_u2", "type": "line", "time1": _to_unix_sec(df.index[mid_l_idx]), "price1": round(float(highs[mid_l_idx]), 2), "time2": _to_unix_sec(df.index[top_idx]), "price2": round(cup_top, 2), "color": "#ef4444", "width": "2", "remark": "Dome Peak"},
+                                            {"id": f"icup_{l_rim_idx}_u3", "type": "line", "time1": _to_unix_sec(df.index[top_idx]), "price1": round(cup_top, 2), "time2": _to_unix_sec(df.index[mid_r_idx]), "price2": round(float(highs[mid_r_idx]), 2), "color": "#ef4444", "width": "2", "remark": "Dome Right"},
+                                            {"id": f"icup_{l_rim_idx}_u4", "type": "line", "time1": _to_unix_sec(df.index[mid_r_idx]), "price1": round(float(highs[mid_r_idx]), 2), "time2": _to_unix_sec(df.index[r_rim_idx]), "price2": round(r_bot, 2), "color": "#ef4444", "width": "2", "remark": "Dome Floor"},
+                                            {"id": f"icup_{l_rim_idx}_hdl", "type": "line", "time1": _to_unix_sec(df.index[r_rim_idx]), "price1": round(r_bot, 2), "time2": _to_unix_sec(df.index[handle_end]), "price2": round(handle_hi, 2), "color": "#f59e0b", "width": "2", "remark": "Handle Bounce"},
+                                            {"id": f"icup_{l_rim_idx}_box", "type": "target_sl", "entry": entry, "target": target, "stop": stop, "timeStart": box_t, "timeEnd": box_t + self._get_future_time_span(timeframe, 20), "color": "#ef4444", "direction": "SELL (PUT)", "remark": "AI Inverted Cup & Handle"},
+                                        ],
+                                    })
+                                    return patterns
 
         return patterns
 
-    # =========================================================================
-    # HELPER FORMATTING UTILITIES
-    # =========================================================================
+    # -------------------------------------------------------------------------
+    # HELPER FORMATTING & MULTI-TIMEFRAME SCANNER
+    # -------------------------------------------------------------------------
     def _format_span(self, start_t: Any, end_t: Any) -> str:
-        """Formats multi-day span human readable string."""
         try:
             d1 = pd.to_datetime(start_t)
             d2 = pd.to_datetime(end_t)
             days = abs((d2.date() - d1.date()).days)
-            d1_str = d1.strftime("%d-%b")
-            d2_str = d2.strftime("%d-%b")
             if days <= 0:
-                return f"Intraday ({d1_str})"
-            return f"{days + 1} trading days ({d1_str} to {d2_str})"
+                return f"Intraday ({d1.strftime('%d-%b')})"
+            return f"{days + 1} trading days ({d1.strftime('%d-%b')} to {d2.strftime('%d-%b')})"
         except Exception:
             return "Multi-Day Span"
 
@@ -978,24 +1498,20 @@ class PatternDetector:
             return 3600 * num_bars
         if "15m" in tf:
             return 900 * num_bars
-        return 300 * num_bars  # 5m
+        return 300 * num_bars
 
     def scan_all_timeframes(
         self,
         engine_obj: Any,
-        cur_price: Optional[float] = None
+        cur_price: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """
-        Scans all 4 timeframes (5m, 15m, 1h, 1d) concurrently.
-        Returns active natural patterns, breakout alerts, and aggregated shapes.
-        Strictly zero forced patterns: returns None if natural structure is not present.
-        """
+        """Scans 5m, 15m, 1h, and 1d concurrently and returns only genuine active patterns."""
         cur_p = float(cur_price or getattr(engine_obj, "latest_price", 22750.0) or 22750.0)
         timeframes = ["5m", "15m", "1h", "1d"]
-        results = {}
-        all_shapes = []
+        results: Dict[str, Any] = {}
+        all_shapes: List[Dict[str, Any]] = []
         breakout_count = 0
-        breakout_alerts = []
+        breakout_alerts: List[str] = []
 
         for tf in timeframes:
             try:
@@ -1013,16 +1529,14 @@ class PatternDetector:
                         breakout_count += 1
                         breakout_alerts.append(f"{tf.upper()}: {primary['name']} ({primary['direction']})")
 
-                    # Add timeframe prefix to remarks for multi-timeframe chart overlay
                     shapes_with_tf = []
                     for s in primary.get("drawing_shapes", []):
                         sc = dict(s)
                         sc["timeframe"] = tf
-                        if "remark" in sc and sc["remark"]:
-                            if not sc["remark"].startswith(f"[{tf.upper()}]"):
-                                sc["remark"] = f"[{tf.upper()}] {sc['remark']}"
+                        if sc.get("remark") and not sc["remark"].startswith(f"[{tf.upper()}]"):
+                            sc["remark"] = f"[{tf.upper()}] {sc['remark']}"
                         shapes_with_tf.append(sc)
-                    
+
                     primary["drawing_shapes"] = shapes_with_tf
                     all_shapes.extend(shapes_with_tf)
 
@@ -1033,7 +1547,7 @@ class PatternDetector:
                         "active_patterns": pats,
                         "other_patterns_count": max(0, len(pats) - 1),
                         "status": primary.get("status"),
-                        "is_breakout": is_bo
+                        "is_breakout": is_bo,
                     }
                 else:
                     results[tf] = {
@@ -1043,7 +1557,7 @@ class PatternDetector:
                         "active_patterns": [],
                         "message": "Rangebound Consolidation (No Natural Pattern)",
                         "status": "CONSOLIDATION",
-                        "is_breakout": False
+                        "is_breakout": False,
                     }
             except Exception as e:
                 logger.debug("Error scanning timeframe %s: %s", tf, e)
@@ -1054,7 +1568,7 @@ class PatternDetector:
                     "active_patterns": [],
                     "message": "Consolidation",
                     "status": "CONSOLIDATION",
-                    "is_breakout": False
+                    "is_breakout": False,
                 }
 
         total_active = sum(1 for v in results.values() if v.get("has_pattern"))
@@ -1067,12 +1581,12 @@ class PatternDetector:
             "breakout_alerts": breakout_alerts,
             "timeframes": results,
             "all_drawing_shapes": all_shapes,
-            "timestamp": datetime.now(IST).strftime("%H:%M:%S")
+            "timestamp": datetime.now(IST).strftime("%H:%M:%S"),
         }
 
 
-# Global Singleton instance
 _detector_instance: Optional[PatternDetector] = None
+
 
 def get_pattern_detector() -> PatternDetector:
     global _detector_instance

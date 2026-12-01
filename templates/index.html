@@ -8837,8 +8837,10 @@ function showIndicatorLineActionPill(ind, point) {
 
                 if (prim && prim.name && !prim.name.includes('Rangebound')) {
                     const isBuy = prim.direction && prim.direction.includes('BUY');
-                    const isBreakout = prim.status === 'BREAKOUT';
-                    const isTriggered = prim.status === 'TRIGGERED';
+                    const pStat = String(prim.status || '').toUpperCase();
+                    const isBreakout = (pStat === 'CONFIRMED_BREAKOUT' || pStat === 'BREAKOUT');
+                    const isTriggered = (pStat === 'TRIGGERED' || pStat === 'TESTING_TRIGGER');
+                    const isNeckline = (pStat === 'TESTING_NECKLINE');
                     const isPlotted = activePlottedPatterns.has(prim.id);
 
                     const borderCol = isBreakout ? '#ef4444' : (isBuy ? '#22c55e' : '#f59e0b');
@@ -8848,8 +8850,10 @@ function showIndicatorLineActionPill(ind, point) {
                     if (isBreakout) {
                         statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.25); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); animation: pulseDot 1.2s infinite ease-in-out;">⚡ BREAKOUT CONFIRMED</span>`;
                     } else if (isTriggered) {
-                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(34, 197, 94, 0.25); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.5);">🎯 TRIGGERED</span>`;
-                    } else if (prim.status === 'POTENTIAL_PRZ') {
+                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.45);">🎯 TESTING TRIGGER</span>`;
+                    } else if (isNeckline) {
+                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45);">🔍 TESTING NECKLINE</span>`;
+                    } else if (pStat === 'POTENTIAL_PRZ' || pStat === 'PRZ_REVERSAL') {
                         statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4);">⏳ AT PRZ FLOOR</span>`;
                     } else {
                         statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);">📐 FORMING</span>`;
