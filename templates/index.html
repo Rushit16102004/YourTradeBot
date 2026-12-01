@@ -1944,12 +1944,14 @@
 
                 if (Array.isArray(sigSource)) {
                     const seenTimes = new Set();
+                    const tfSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
                     sigSource.forEach(s => {
                         if (!s || !s.time) return;
                         let timeVal = Number(s.time);
+                        let matchedCandle = (activeCandlesMap && activeCandlesMap.has(timeVal)) ? activeCandlesMap.get(timeVal) : null;
                         
-                        // Timeframe boundary alignment: Snap signal to nearest active candle if exact match missing
-                        if (activeCandles && activeCandles.length > 0 && activeCandlesMap && !activeCandlesMap.has(timeVal)) {
+                        // Timeframe boundary alignment: Snap ONLY within the same candle bar window (never across sessions!)
+                        if (activeCandles && activeCandles.length > 0 && !matchedCandle) {
                             let closestCandle = null;
                             let minDiff = Infinity;
                             for (let c of activeCandles) {
@@ -1960,8 +1962,20 @@
                                 }
                                 if (diff === 0) break;
                             }
-                            if (closestCandle && minDiff <= 86400) {
+                            if (closestCandle && minDiff < tfSec) {
                                 timeVal = closestCandle.time;
+                                matchedCandle = closestCandle;
+                            } else {
+                                return; // Skip off-session/orphan signal not anchored to any displayed candle
+                            }
+                        }
+
+                        // Sanity check: Ensure signal price actually belongs near the matched candle's range
+                        if (matchedCandle && s.price != null && Number(s.price) > 0) {
+                            const barSpan = Math.max(85, (matchedCandle.high - matchedCandle.low) * 2.5);
+                            const sp = Number(s.price);
+                            if (sp > matchedCandle.high + barSpan || sp < matchedCandle.low - barSpan) {
+                                return;
                             }
                         }
 
@@ -3689,10 +3703,10 @@
                 const lastC = activeCandles[lastIdx];
 
                 if (lastC && lastC.time === live.time) {
-                    // Update current forming candle in-place
+                    // Update current forming candle in-place with authoritative server OHLCV + indicators
                     lastC.open = live.open;
-                    lastC.high = Math.max(lastC.high, live.high);
-                    lastC.low = Math.min(lastC.low, live.low);
+                    lastC.high = live.high;
+                    lastC.low = live.low;
                     lastC.close = live.close;
                     lastC.volume = live.volume;
                     lastC.volume_ma = live.volume_ma;
@@ -3703,7 +3717,7 @@
                     lastC.z = live.z;
                     lastC.slope = live.slope;
 
-                    // 1s Live Price Tick: Update ONLY the forming candlestick price action
+                    // 1s Live Price Tick: Update forming candle & ALL active indicators in real time!
                     candleSeries.update({
                         time: lastC.time,
                         open: lastC.open,
@@ -3712,42 +3726,22 @@
                         close: lastC.close,
                     });
                     if (activeCandlesMap) activeCandlesMap.set(lastC.time, lastC);
+                    updateLiveIndicatorsRealtime(lastC, false);
                     updateYAxisCandleTimerPosition();
                     scheduleRenderDrawings();
-
-                    // Dynamic live forming volume bar update
-                    if (Array.isArray(dynamicIndicators) && live.volume != null && live.volume > 0) {
-                        dynamicIndicators.forEach(ind => {
-                            if (ind.type === 'volume' && ind.visible && ind.series) {
-                                const bullCol = ind.bullColor || '#22c55e';
-                                const bearCol = ind.bearColor || '#ef4444';
-                                const bullRgba = hexToRgba(bullCol, 0.5);
-                                const bearRgba = hexToRgba(bearCol, 0.5);
-                                ind.series.update({
-                                    time: lastC.time,
-                                    value: Number(live.volume),
-                                    color: (lastC.close >= lastC.open) ? bullRgba : bearRgba
-                                });
-                                if (ind.seriesMa && live.volume_ma != null) {
-                                    ind.seriesMa.update({
-                                        time: lastC.time,
-                                        value: Math.round(Number(live.volume_ma))
-                                    });
-                                }
-                            }
-                        });
-                    }
 
                     // Real-time OHLCV legend update on every 1-second live tick
                     if (!isCrosshairHovering) {
                         updateOHLCVLegend(lastC);
                         updateIndicatorPointerValues(null);
                     }
-
-                    // ⚠️ LOCKED ON CANDLE CLOSE: Indicators do NOT update every 1 second while candle forms!
-                    // All indicator values (VWAP, Bands, SMA) only update after the 5m candle officially closes.
                 } else if (lastC && live.time > lastC.time) {
-                    // A new 5-minute candle has officially started!
+                    const dtSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
+                    const prevIstDay = new Date((lastC.time + 19800) * 1000).toISOString().slice(0, 10);
+                    const liveIstDay = new Date((live.time + 19800) * 1000).toISOString().slice(0, 10);
+                    const hasMissedIntradayBars = (currentTimeframe !== '1d') && (prevIstDay === liveIstDay) && ((live.time - lastC.time) > dtSec * 1.15);
+
+                    // A new candle has started!
                     const newBar = {
                         time: live.time,
                         open: live.open,
@@ -3780,36 +3774,9 @@
                     updateFutureWhitespaceSeries();
                     updateYAxisCandleTimerPosition();
 
-                    // 🎯 5-MINUTE CANDLE CLOSE COMMIT: Update indicator lines ONLY on candle close!
-                    if (smaSeries && live.mean != null) smaSeries.update({ time: lastC.time, value: live.mean });
-                    if (vwapSeries && live.vwap != null) vwapSeries.update({ time: lastC.time, value: live.vwap });
-                    if (vwapUpper2Series && live.vwap_upper_2 != null) vwapUpper2Series.update({ time: lastC.time, value: live.vwap_upper_2 });
-                    if (vwapLower2Series && live.vwap_lower_2 != null) vwapLower2Series.update({ time: lastC.time, value: live.vwap_lower_2 });
-
-                    if (Array.isArray(dynamicIndicators)) {
-                        dynamicIndicators.forEach(ind => {
-                            if (ind.type === 'volume' && ind.visible && ind.series) {
-                                const bullCol = ind.bullColor || '#22c55e';
-                                const bearCol = ind.bearColor || '#ef4444';
-                                const bullRgba = hexToRgba(bullCol, 0.5);
-                                const bearRgba = hexToRgba(bearCol, 0.5);
-                                const vVal = Number(newBar.volume) || 0;
-                                if (vVal > 0) {
-                                    ind.series.update({
-                                        time: newBar.time,
-                                        value: vVal,
-                                        color: (newBar.close >= newBar.open) ? bullRgba : bearRgba
-                                    });
-                                }
-                                if (ind.seriesMa && live.volume_ma != null) {
-                                    ind.seriesMa.update({
-                                        time: newBar.time,
-                                        value: Math.round(Number(live.volume_ma))
-                                    });
-                                }
-                            }
-                        });
-                    }
+                    // Immediately update SMA, VWAP, Bands, Overlays, Dynamic Indicators & Oscillators on new candle!
+                    updateLiveIndicatorsRealtime(newBar, true);
+                    lastRenderedCandlesCount = activeCandles.length;
 
                     if (typeof updateIndicatorPointerValues === 'function') updateIndicatorPointerValues(null);
                     if (!isCrosshairHovering) updateOHLCVLegend(newBar);
@@ -3819,6 +3786,17 @@
 
                     if (isSREnabled) {
                         fetchSRLevels();
+                    }
+                    if (hasMissedIntradayBars) {
+                        // Tab was backgrounded/throttled and missed closed candle(s): backfill full series cleanly
+                        fetchData(false);
+                    } else {
+                        // Refresh closed-bar signals, indicators & BoS/CHoCH shortly after backend finishes bar close sync
+                        setTimeout(() => {
+                            if (!document.hidden && !isFetchingData) {
+                                fetchData(false);
+                            }
+                        }, 2500);
                     }
                 }
             } catch (err) {
@@ -3953,44 +3931,361 @@
                     updateIndicatorPointerValues(null);
                 }
             } else {
-                // Smooth Tick / New Candle Update (does NOT touch timeScale, does NOT disturb zoom or pan!)
-                const lastCandle = activeCandles[activeCandles.length - 1];
-                if (lastCandle) {
-                    candleSeries.update(lastCandle);
-                    activeCandlesMap.set(lastCandle.time, lastCandle);
-                }
-                updateFutureWhitespaceSeries();
+                // Smooth Tick / Backfill Update (preserves user zoom & pan even if tab was backgrounded!)
+                const candlesChangedCount = (activeCandles.length !== lastRenderedCandlesCount);
+                if (candlesChangedCount) {
+                    const prevRange = chart.timeScale().getVisibleLogicalRange();
+                    const prevCount = lastRenderedCandlesCount || activeCandles.length;
+                    const deltaBars = activeCandles.length - prevCount;
 
-                // If a new candle was added, dynamically update indicators without resetting view or zoom!
-                if (activeCandles.length !== lastRenderedCandlesCount) {
+                    candleSeries.setData(activeCandles);
+                    updateFutureWhitespaceSeries();
+                    smaSeries.setData(sortedSma);
+                    if (vwapSeries) vwapSeries.setData(sortedVwap);
+                    if (vwapUpper2Series) vwapUpper2Series.setData(sortedVwapUpper);
+                    if (vwapLower2Series) vwapLower2Series.setData(sortedVwapLower);
+
                     lastRenderedCandlesCount = activeCandles.length;
                     renderAdvancedIndicators();
                     rebuildAllDynamicIndicatorSeries();
-                    if (isSREnabled) {
-                        fetchSRLevels();
+
+                    if (prevRange && prevRange.from != null && prevRange.to != null) {
+                        try {
+                            const wasNearLiveEdge = (prevRange.to >= prevCount - 5);
+                            chart.timeScale().setVisibleLogicalRange({
+                                from: prevRange.from + (wasNearLiveEdge ? deltaBars : 0),
+                                to: prevRange.to + (wasNearLiveEdge ? deltaBars : 0)
+                            });
+                        } catch (e) {}
                     }
+
+                    if (isSREnabled) fetchSRLevels();
+                    fetchMarketStructureData();
                     scheduleRenderDrawings();
+                } else {
+                    const lastCandle = activeCandles[activeCandles.length - 1];
+                    if (lastCandle) {
+                        candleSeries.update(lastCandle);
+                        activeCandlesMap.set(lastCandle.time, lastCandle);
+                    }
+                    updateFutureWhitespaceSeries();
+
+                    const lastSma = sortedSma[sortedSma.length - 1];
+                    if (lastSma && smaSeries) {
+                        smaSeries.update(lastSma);
+                        smaSeries.lastValue = lastSma.value;
+                    }
+
+                    const lastVwap = sortedVwap[sortedVwap.length - 1];
+                    if (lastVwap && vwapSeries) vwapSeries.update(lastVwap);
+
+                    const lastVu = sortedVwapUpper[sortedVwapUpper.length - 1];
+                    if (lastVu && vwapUpper2Series) vwapUpper2Series.update(lastVu);
+
+                    const lastVl = sortedVwapLower[sortedVwapLower.length - 1];
+                    if (lastVl && vwapLower2Series) vwapLower2Series.update(lastVl);
+
+                    if (lastCandle) {
+                        updateLiveIndicatorsRealtime(lastCandle, false);
+                    }
                 }
 
-                const lastSma = sortedSma[sortedSma.length - 1];
-                if (lastSma && smaSeries) smaSeries.update(lastSma);
-
-                const lastVwap = sortedVwap[sortedVwap.length - 1];
-                if (lastVwap && vwapSeries) vwapSeries.update(lastVwap);
-
-                const lastVu = sortedVwapUpper[sortedVwapUpper.length - 1];
-                if (lastVu && vwapUpper2Series) vwapUpper2Series.update(lastVu);
-
-                const lastVl = sortedVwapLower[sortedVwapLower.length - 1];
-                if (lastVl && vwapLower2Series) vwapLower2Series.update(lastVl);
-
-                // Update signal markers if signal list is supplied
+                // Update signal markers cleanly
                 if (data.signals && data.signals.length > 0) {
                     renderSignalMarkers(data.signals);
                 }
             }
+            sanitizeStaleAutoPatterns();
+            if (activeCandles && activeCandles.length > 0 && !isCrosshairHovering) {
+                const latestBar = activeCandles[activeCandles.length - 1];
+                updateOHLCVLegend(latestBar);
+                updateIndicatorPointerValues(null);
+            }
             checkLatestCandleVisibility();
             updateYAxisCandleTimerPosition();
+        }
+
+        // Purge any stale cached auto-pattern shapes whose anchors don't match pure session candles (e.g. off-hours settlement spikes)
+        function sanitizeStaleAutoPatterns() {
+            try {
+                if (!Array.isArray(drawings) || drawings.length === 0 || !activeCandles || activeCandles.length === 0) return;
+                const badPatternIds = new Set();
+                const firstTime = activeCandles[0].time;
+                const lastTime = activeCandles[activeCandles.length - 1].time;
+
+                drawings.forEach(s => {
+                    if (!s || !s.isAutoPattern) return;
+                    const patTf = String(s.patternTimeframe || s.timeframe || '5m').toLowerCase();
+                    if (s.type === 'line' && patTf !== '1d') {
+                        const pts = [
+                            { t: Number(s.time1), p: Number(s.price1) },
+                            { t: Number(s.time2), p: Number(s.price2) }
+                        ];
+                        pts.forEach(pt => {
+                            if (!pt.t || !isFinite(pt.p)) return;
+                            const istDate = new Date((pt.t + 19800) * 1000);
+                            const istMin = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+                            // If a 5m/15m line endpoint points into post-15:10 IST settlement hours, purge it
+                            if ((patTf === '5m' || patTf === '15m') && (istMin > 15 * 60 + 10 || istMin < 9 * 60 + 15)) {
+                                if (s.patternId) badPatternIds.add(s.patternId);
+                            }
+                            // For H&S / Double / Triple vertices on matching timeframe, verify vertex matches actual candle envelope
+                            const rmk = String(s.remark || '');
+                            const isSwingVertex = patTf === currentTimeframe && (rmk.includes('H&S ') || rmk.includes('Double ') || rmk.includes('Triple ')) && !rmk.includes('Neckline');
+                            if (isSwingVertex && pt.t >= firstTime && pt.t <= lastTime) {
+                                let lo = Infinity, hi = -Infinity, foundNear = false;
+                                for (let i = 0; i < activeCandles.length; i++) {
+                                    const c = activeCandles[i];
+                                    if (Math.abs(c.time - pt.t) <= 900) {
+                                        foundNear = true;
+                                        if (c.low < lo) lo = c.low;
+                                        if (c.high > hi) hi = c.high;
+                                    }
+                                }
+                                if (foundNear && (pt.p > hi + 35 || pt.p < lo - 35)) {
+                                    if (s.patternId) badPatternIds.add(s.patternId);
+                                }
+                            }
+                        });
+                    }
+                });
+
+                if (badPatternIds.size > 0) {
+                    drawings = drawings.filter(s => !(s && s.isAutoPattern && badPatternIds.has(s.patternId)));
+                    badPatternIds.forEach(pid => {
+                        if (typeof activePlottedPatterns !== 'undefined') activePlottedPatterns.delete(pid);
+                    });
+                    if (typeof saveDrawings === 'function') saveDrawings();
+                    scheduleRenderDrawings();
+                }
+            } catch (e) {}
+        }
+
+        // Fast Real-Time Indicator Engine (updates SMA, VWAP, Bands, Overlays, Dynamic Indicators & Oscillators on every tick/bar)
+        function updateLiveIndicatorsRealtime(targetBar, isNewBar) {
+            if (!targetBar || !activeCandles || activeCandles.length === 0 || !chart) return;
+            try {
+                // 1. Built-in SMA(20), Session VWAP & ±2σ Bands
+                if (smaSeries) {
+                    let smaVal = targetBar.mean;
+                    if (smaVal == null && activeCandles.length >= 20) {
+                        const smaArr = calculateSMA(activeCandles.slice(-25), 20);
+                        if (smaArr.length > 0) smaVal = smaArr[smaArr.length - 1].value;
+                    }
+                    if (smaVal != null && !isNaN(smaVal)) {
+                        const v = Number(smaVal);
+                        smaSeries.update({ time: targetBar.time, value: v });
+                        smaSeries.lastValue = v;
+                    }
+                }
+                if (vwapSeries && targetBar.vwap != null) {
+                    vwapSeries.update({ time: targetBar.time, value: Number(targetBar.vwap) });
+                }
+                if (vwapUpper2Series && targetBar.vwap_upper_2 != null) {
+                    vwapUpper2Series.update({ time: targetBar.time, value: Number(targetBar.vwap_upper_2) });
+                }
+                if (vwapLower2Series && targetBar.vwap_lower_2 != null) {
+                    vwapLower2Series.update({ time: targetBar.time, value: Number(targetBar.vwap_lower_2) });
+                }
+
+                // 2. Built-in Overlays (EMA 9/20/50, SMA 200, BB)
+                if (typeof indConfig !== 'undefined') {
+                    if (ema9Series && indConfig.ema9_enabled) {
+                        const d = calculateEMA(activeCandles, indConfig.ema9_len || 9);
+                        if (d.length > 0) {
+                            const last = d[d.length - 1];
+                            ema9Series.update(last);
+                            ema9Series.lastValue = last.value;
+                        }
+                    }
+                    if (ema20Series && indConfig.ema20_enabled) {
+                        const d = calculateEMA(activeCandles, indConfig.ema20_len || 20);
+                        if (d.length > 0) {
+                            const last = d[d.length - 1];
+                            ema20Series.update(last);
+                            ema20Series.lastValue = last.value;
+                        }
+                    }
+                    if (ema50Series && indConfig.ema50_enabled) {
+                        const d = calculateEMA(activeCandles, indConfig.ema50_len || 50);
+                        if (d.length > 0) {
+                            const last = d[d.length - 1];
+                            ema50Series.update(last);
+                            ema50Series.lastValue = last.value;
+                        }
+                    }
+                    if (sma200Series && indConfig.sma200_enabled) {
+                        const len = indConfig.sma200_len || 200;
+                        const d = calculateSMA(activeCandles.slice(-(len + 10)), len);
+                        if (d.length > 0) {
+                            const last = d[d.length - 1];
+                            sma200Series.update(last);
+                            sma200Series.lastValue = last.value;
+                        }
+                    }
+                    if (bbUpperSeries && bbMiddleSeries && bbLowerSeries && indConfig.bb_enabled) {
+                        const per = indConfig.bb_period || 20;
+                        const bb = calculateBollingerBands(activeCandles.slice(-(per + 10)), per, indConfig.bb_std || 2.0);
+                        if (bb.middle.length > 0) {
+                            bbUpperSeries.update(bb.upper[bb.upper.length - 1]);
+                            bbMiddleSeries.update(bb.middle[bb.middle.length - 1]);
+                            bbLowerSeries.update(bb.lower[bb.lower.length - 1]);
+                        }
+                    }
+                }
+
+                // 3. Dynamic Indicators (SMA, EMA, BB, Keltner, Donchian, Supertrend, SAR, AVWAP, Volume, %B)
+                if (Array.isArray(dynamicIndicators)) {
+                    dynamicIndicators.forEach(ind => {
+                        if (!ind || !ind.visible) return;
+                        const type = String(ind.type || '').toLowerCase();
+                        if (type === 'sma' && ind.series) {
+                            const len = ind.length || 20;
+                            const d = calculateSMA(activeCandles.slice(-(len + 10)), len);
+                            if (d.length > 0) {
+                                const last = d[d.length - 1];
+                                ind.series.update(last);
+                                ind.lastValue = last.value;
+                            }
+                        } else if (type === 'ema' && ind.series) {
+                            const len = ind.length || 14;
+                            const d = calculateEMA(activeCandles, len);
+                            if (d.length > 0) {
+                                const last = d[d.length - 1];
+                                ind.series.update(last);
+                                ind.lastValue = last.value;
+                            }
+                        } else if (type === 'bb' && ind.series && ind.seriesUpper && ind.seriesLower) {
+                            const per = ind.period || 20;
+                            const bb = calculateBollingerBands(activeCandles.slice(-(per + 10)), per, ind.std || 2.0);
+                            if (bb.middle.length > 0) {
+                                const m = bb.middle[bb.middle.length - 1];
+                                ind.seriesUpper.update(bb.upper[bb.upper.length - 1]);
+                                ind.series.update(m);
+                                ind.seriesLower.update(bb.lower[bb.lower.length - 1]);
+                                ind.lastValue = m.value;
+                            }
+                        } else if (type === 'supertrend' && ind.series) {
+                            const st = calculateSupertrend(activeCandles.slice(-200), ind.period || 10, ind.multiplier || 3.0);
+                            if (st.line.length > 0) {
+                                const last = st.line[st.line.length - 1];
+                                ind.series.update(last);
+                                ind.lastValue = last.value;
+                            }
+                        } else if (type === 'sar' && ind.series) {
+                            const sar = calculateSAR(activeCandles.slice(-200), ind.step || 0.02, ind.maxStep || 0.2);
+                            if (sar.length > 0) {
+                                const last = sar[sar.length - 1];
+                                ind.series.update(last);
+                                ind.lastValue = last.value;
+                            }
+                        } else if (type === 'keltner' && ind.series && ind.seriesUpper && ind.seriesLower && typeof calculateKeltner === 'function') {
+                            const kc = calculateKeltner(activeCandles.slice(-200), ind.period || 20, ind.mult || 1.5);
+                            if (kc.middle.length > 0) {
+                                ind.seriesUpper.update(kc.upper[kc.upper.length - 1]);
+                                ind.series.update(kc.middle[kc.middle.length - 1]);
+                                ind.seriesLower.update(kc.lower[kc.lower.length - 1]);
+                            }
+                        } else if (type === 'donchian' && ind.series && ind.seriesUpper && ind.seriesLower && typeof calculateDonchian === 'function') {
+                            const dc = calculateDonchian(activeCandles.slice(-((ind.period || 20) + 10)), ind.period || 20);
+                            if (dc.middle.length > 0) {
+                                ind.seriesUpper.update(dc.upper[dc.upper.length - 1]);
+                                ind.series.update(dc.middle[dc.middle.length - 1]);
+                                ind.seriesLower.update(dc.lower[dc.lower.length - 1]);
+                            }
+                        } else if (type === 'avwap' && ind.series && typeof calculateAnchoredVWAP === 'function') {
+                            const av = calculateAnchoredVWAP(activeCandles);
+                            if (av.length > 0) {
+                                const last = av[av.length - 1];
+                                ind.series.update(last);
+                                ind.lastValue = last.value;
+                            }
+                        } else if (type === 'pct_b' && ind.series && typeof calculateBollingerPctB === 'function') {
+                            const per = ind.period || 20;
+                            const pct = calculateBollingerPctB(activeCandles.slice(-(per + 10)), per, 2.0);
+                            if (pct.length > 0) ind.series.update(pct[pct.length - 1]);
+                        } else if (type === 'volume' && ind.series) {
+                            const vVal = Number(targetBar.volume) || 0;
+                            if (vVal > 0) {
+                                const bullCol = ind.bullColor || '#22c55e';
+                                const bearCol = ind.bearColor || '#ef4444';
+                                ind.series.update({
+                                    time: targetBar.time,
+                                    value: vVal,
+                                    color: (targetBar.close >= targetBar.open) ? hexToRgba(bullCol, 0.5) : hexToRgba(bearCol, 0.5)
+                                });
+                            }
+                            if (ind.seriesMa && targetBar.volume_ma != null) {
+                                const maVal = Math.round(Number(targetBar.volume_ma));
+                                ind.seriesMa.update({ time: targetBar.time, value: maVal });
+                                ind.lastMaValue = maVal;
+                            }
+                        }
+                    });
+                }
+
+                // 4. Active Sub-Chart Oscillator (RSI, StochRSI, MACD, ATR, ADX)
+                if (typeof anyOscillatorEnabled === 'function' && anyOscillatorEnabled() && subChart && typeof indConfig !== 'undefined') {
+                    const activeOsc = indConfig.active_oscillator;
+                    if (activeOsc === 'rsi' && rsiSeries) {
+                        const d = calculateRSI(activeCandles, indConfig.rsi_len || 14);
+                        if (d.length > 0) {
+                            const last = d[d.length - 1];
+                            rsiSeries.update(last);
+                            if (rsiObLine) rsiObLine.update({ time: last.time, value: indConfig.rsi_ob || 70 });
+                            if (rsiOsLine) rsiOsLine.update({ time: last.time, value: indConfig.rsi_os || 30 });
+                            lastCalculatedRSI = last.value;
+                        }
+                    } else if (activeOsc === 'stochrsi' && stochKSeries && stochDSeries) {
+                        const sData = calculateStochRSI(activeCandles, indConfig.stoch_rsi_len || indConfig.rsi_len || 14, indConfig.stoch_len || 14, indConfig.stoch_k || 3, indConfig.stoch_d || 3);
+                        if (sData.k.length > 0) {
+                            const lk = sData.k[sData.k.length - 1];
+                            stochKSeries.update(lk);
+                            const ld = sData.d.length > 0 ? sData.d[sData.d.length - 1] : null;
+                            if (ld) stochDSeries.update(ld);
+                            if (stochObLine) stochObLine.update({ time: lk.time, value: 80 });
+                            if (stochOsLine) stochOsLine.update({ time: lk.time, value: 20 });
+                            lastCalculatedStochRSI = { k: lk.value, d: ld ? ld.value : 0 };
+                        }
+                    } else if (activeOsc === 'macd' && macdLineSeries && macdSignalSeries && macdHistSeries) {
+                        const md = calculateMACD(activeCandles, indConfig.macd_fast || 12, indConfig.macd_slow || 26, indConfig.macd_signal || 9);
+                        if (md.macd.length > 0) {
+                            const lm = md.macd[md.macd.length - 1];
+                            const ls = md.signal[md.signal.length - 1];
+                            const lh = md.hist[md.hist.length - 1];
+                            macdLineSeries.update(lm);
+                            if (ls) macdSignalSeries.update(ls);
+                            if (lh) macdHistSeries.update(lh);
+                            if (macdZeroLine) macdZeroLine.update({ time: lm.time, value: 0 });
+                            lastCalculatedMACD = { macd: lm.value, signal: ls ? ls.value : 0, hist: lh ? lh.value : 0 };
+                        }
+                    } else if (activeOsc === 'atr' && atrSeries) {
+                        const ad = calculateATR(activeCandles, indConfig.atr_len || 14);
+                        if (ad.length > 0) {
+                            const last = ad[ad.length - 1];
+                            atrSeries.update(last);
+                            lastCalculatedATR = last.value;
+                        }
+                    } else if (activeOsc === 'adx' && adxSeries && plusDISeries && minusDISeries) {
+                        const ax = calculateADX(activeCandles, indConfig.adx_len || 14);
+                        if (ax.adx.length > 0) {
+                            const la = ax.adx[ax.adx.length - 1];
+                            const lp = ax.plusDI[ax.plusDI.length - 1];
+                            const lm = ax.minusDI[ax.minusDI.length - 1];
+                            adxSeries.update(la);
+                            if (lp) plusDISeries.update(lp);
+                            if (lm) minusDISeries.update(lm);
+                            if (adxThreshLine) adxThreshLine.update({ time: la.time, value: 25 });
+                            lastCalculatedADX = { adx: la.value, plusDI: lp ? lp.value : 0, minusDI: lm ? lm.value : 0 };
+                        }
+                    }
+                    if (!isCrosshairHovering && typeof updateSubPaneLiveVals === 'function') {
+                        updateSubPaneLiveVals(null);
+                    }
+                }
+            } catch (e) {
+                console.debug("Live indicator update note:", e);
+            }
         }
 
         // Dedicated Zoom Controls (+, -, Reset)
@@ -13755,9 +14050,43 @@ function showIndicatorLineActionPill(ind, point) {
             }
         }
             // 6. Ultra-Fast Live Candle Tick & Indicators stream every 1s (~250 bytes tick update)
+            let lastVisibilityResyncMs = Date.now();
             setInterval(() => {
-                fetchLiveCandle();
+                if (!document.hidden) {
+                    const nowMs = Date.now();
+                    if (nowMs - lastVisibilityResyncMs > 8000) {
+                        lastVisibilityResyncMs = nowMs;
+                        fetchData(false);
+                        fetchMacroMetrics();
+                        fetchDetectedPatterns();
+                        return;
+                    }
+                    lastVisibilityResyncMs = nowMs;
+                    fetchLiveCandle();
+                }
             }, 1000);
+
+            // 6.1 Automatic Full Catch-Up Sync whenever returning from inactive/backgrounded tab or window blur
+            function handleTabResumeCatchup() {
+                if (document.hidden) return;
+                const nowMs = Date.now();
+                if (nowMs - lastVisibilityResyncMs > 3000) {
+                    lastVisibilityResyncMs = nowMs;
+                    fetchData(false);
+                    fetchMacroMetrics();
+                    fetchDetectedPatterns();
+                } else {
+                    fetchLiveCandle();
+                }
+            }
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    handleTabResumeCatchup();
+                }
+            });
+            window.addEventListener('focus', () => {
+                handleTabResumeCatchup();
+            });
 
             // 7. Slow-moving Macro Metrics (VIX, PCR, Total OI) & Chart Patterns updated every 10s!
             fetchMacroMetrics();

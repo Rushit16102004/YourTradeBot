@@ -643,15 +643,33 @@ async def get_market_data(
         "exit_reason": state.exit_reason if state else None,
     }
 
-    # Format confirmed signal history
+    # Format confirmed signal history (exclude any off-session >15:10 IST timestamps on intraday charts)
+    is_intraday_tf = timeframe.lower() not in ("1d", "d")
+    valid_candle_times = {c["time"] for c in candles} if candles else set()
     signals = []
     for s in history:
         ts = s.get("timestamp")
         ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if hasattr(ts, "strftime") else str(ts)
         try:
-            sig_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else int(pd.to_datetime(ts).timestamp())
+            ts_dt = pd.to_datetime(ts)
+            if ts_dt.tzinfo is None:
+                ts_dt_ist = ts_dt.tz_localize("Asia/Kolkata")
+            else:
+                ts_dt_ist = ts_dt.tz_convert("Asia/Kolkata")
+            if is_intraday_tf and (
+                ts_dt_ist.hour < 9
+                or (ts_dt_ist.hour == 9 and ts_dt_ist.minute < 15)
+                or ts_dt_ist.hour > 15
+                or (ts_dt_ist.hour == 15 and ts_dt_ist.minute > 10)
+            ):
+                continue
+            sig_sec = int(ts_dt_ist.timestamp())
         except Exception:
             sig_sec = 0
+        if sig_sec <= 0:
+            continue
+        if is_intraday_tf and timeframe.lower() in ("5m", "5 min") and valid_candle_times and sig_sec not in valid_candle_times:
+            continue
         signals.append({
             "time": sig_sec,
             "timestamp": ts_str,
@@ -3735,8 +3753,6 @@ async def get_market_structure_endpoint(
         from indicators.market_structure import MarketStructureEngine
         tf_key = str(timeframe or "all").lower()
         now_ts = time.time()
-        if tf_key in _ms_cache and (now_ts - _ms_cache_time.get(tf_key, 0)) < 15.0:
-            return JSONResponse(content=_ms_cache[tf_key])
 
         if timeframe and str(timeframe).lower() != "all":
             tf_clean = str(timeframe).lower()
@@ -3748,10 +3764,17 @@ async def get_market_structure_endpoint(
                 base_5m = engine.latest_df_5m if not engine.latest_df_5m.empty else engine.cache_mgr.get_candles(symbol="NIFTY 50", timeframe="5m")
                 if base_5m is not None and not base_5m.empty:
                     df_tf = engine.cache_mgr.resample_timeframe(base_5m, tf_clean)
+            last_bar_sig = f"{len(df_tf)}_{df_tf.index[-1]}_{round(float(df_tf['close'].iloc[-1]), 2)}" if df_tf is not None and not df_tf.empty else "empty"
+            cache_id = f"{tf_key}_{last_bar_sig}"
+            if cache_id in _ms_cache and (now_ts - _ms_cache_time.get(cache_id, 0)) < 15.0:
+                return JSONResponse(content=_ms_cache[cache_id])
             res = MarketStructureEngine.analyze_structure_timeframe(df_tf, timeframe=tf_clean)
             resp_content = {"status": "ok", "data": res}
-            _ms_cache[tf_key] = resp_content
-            _ms_cache_time[tf_key] = now_ts
+            if len(_ms_cache) > 20:
+                _ms_cache.clear()
+                _ms_cache_time.clear()
+            _ms_cache[cache_id] = resp_content
+            _ms_cache_time[cache_id] = now_ts
 
             # Sync active structure into RAG memory in background thread
             def _bg_sync_ms(structs):
@@ -3764,6 +3787,8 @@ async def get_market_structure_endpoint(
             threading.Thread(target=_bg_sync_ms, args=(res.get("active_structures", []),), daemon=True).start()
             return JSONResponse(content=resp_content)
         else:
+            if "all" in _ms_cache and (now_ts - _ms_cache_time.get("all", 0)) < 15.0:
+                return JSONResponse(content=_ms_cache["all"])
             res = MarketStructureEngine.scan_all_timeframes(engine)
             # Collect and flatten active structures across all timeframes
             all_active = []

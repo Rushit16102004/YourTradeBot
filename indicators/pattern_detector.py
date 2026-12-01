@@ -293,6 +293,12 @@ class PatternDetector:
         cur_price: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """Detects all active classical chart patterns from the user's 4 reference sets."""
+        if df is not None and not df.empty:
+            try:
+                from temp_storage.cache_manager import sanitize_intraday_df
+                df = sanitize_intraday_df(df, timeframe)
+            except Exception:
+                pass
         if df is None or df.empty or len(df) < 30:
             return []
 

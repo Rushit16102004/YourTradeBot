@@ -14,12 +14,14 @@ import time
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 
+import numpy as np
 import pandas as pd
 import pytz
 
 from candle_aggregator import FiveMinuteCandleAggregator as CandleAggregator
 from config import SmartAPIConfig, StrategyConfig, TelegramConfig
 from data_cache import CandleCacheManager
+from temp_storage.cache_manager import sanitize_intraday_df
 from indicators import compute_all_indicators
 from parity_check import generate_sample_candles
 from engine.signal_manager import LiveSignalManager
@@ -289,7 +291,10 @@ class BackgroundTradingEngine:
             sess = get_market_session_info(now_ist)
             if sess["is_pre_market"]:
                 self.pre_market_price = ltp
-                # Pre-Market: Don't corrupt yesterday's closed 15:30 candle on latest_df_5m
+                # Pre-Market: Don't corrupt yesterday's closed candle on latest_df_5m
+                return
+            # Strictly stop creating/mutating intraday candles after 15:10 IST to match UI & avoid settlement spikes
+            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 10):
                 return
             if not self.latest_df_5m.empty:
                 last_idx = self.latest_df_5m.index[-1]
@@ -348,28 +353,43 @@ class BackgroundTradingEngine:
             try:
                 df_len = len(self.latest_df_5m)
                 if df_len >= 20:
-                    window_slice = self.latest_df_5m["close"].iloc[-20:]
+                    window_slice = self.latest_df_5m["close"].iloc[-20:].astype(float)
                     sma_val = round(float(window_slice.mean()), 2)
-                    stdev_val = float(window_slice.std())
+                    stdev_val = float(window_slice.std(ddof=0))
                     self.latest_df_5m.at[last_idx, "mean"] = sma_val
                     self.latest_df_5m.at[last_idx, "std"] = round(stdev_val, 2)
                     if stdev_val > 0:
                         self.latest_df_5m.at[last_idx, "z"] = round(float((ltp - sma_val) / stdev_val), 4)
 
-                    # Compute intraday VWAP for current day
+                    # Linear regression slope matching calculate_linreg_slope(20)
+                    y_arr = window_slice.values
+                    x_arr = np.arange(len(y_arr), dtype=float)
+                    x_mean = (len(y_arr) - 1) / 2.0
+                    denom = float(np.sum((x_arr - x_mean) ** 2))
+                    if denom > 0:
+                        slope_val = float(np.dot(y_arr, (x_arr - x_mean) / denom))
+                        self.latest_df_5m.at[last_idx, "slope"] = round(slope_val, 6)
+
+                    # Compute intraday VWAP & volume-weighted ±2σ bands matching calculate_session_vwap_with_bands
                     today_mask = self.latest_df_5m.index.normalize() == pd.to_datetime(last_idx).normalize()
                     today_df = self.latest_df_5m[today_mask]
                     if not today_df.empty:
+                        tp_series = (today_df["high"] + today_df["low"] + today_df["close"]) / 3.0
                         if "volume" in today_df.columns and today_df["volume"].sum() > 0:
-                            typ_price = (today_df["high"] + today_df["low"] + today_df["close"]) / 3.0
-                            cum_pv = (typ_price * today_df["volume"]).sum()
-                            cum_v = today_df["volume"].sum()
-                            vwap_now = cum_pv / cum_v if cum_v > 0 else ltp
+                            vol_series = today_df["volume"].replace(0, 1.0)
+                            cum_v = float(vol_series.sum())
+                            vwap_now = float((tp_series * vol_series).sum() / max(cum_v, 1e-9))
+                            vwap_var = float((vol_series * ((tp_series - vwap_now) ** 2)).sum() / max(cum_v, 1e-9))
+                            vwap_std = float(np.sqrt(max(vwap_var, 0.0)))
                         else:
-                            vwap_now = (today_df["high"] + today_df["low"] + today_df["close"]).mean()
-                        self.latest_df_5m.at[last_idx, "vwap"] = round(float(vwap_now), 2)
-                        self.latest_df_5m.at[last_idx, "vwap_upper_2"] = round(float(vwap_now + 2.0 * stdev_val), 2)
-                        self.latest_df_5m.at[last_idx, "vwap_lower_2"] = round(float(vwap_now - 2.0 * stdev_val), 2)
+                            vwap_now = float(tp_series.mean())
+                            vwap_std = float(tp_series.std(ddof=0)) if len(tp_series) > 1 else 0.0
+                        self.latest_df_5m.at[last_idx, "vwap"] = round(vwap_now, 2)
+                        self.latest_df_5m.at[last_idx, "vwap_std"] = round(vwap_std, 2)
+                        self.latest_df_5m.at[last_idx, "vwap_upper_1"] = round(vwap_now + vwap_std, 2)
+                        self.latest_df_5m.at[last_idx, "vwap_lower_1"] = round(vwap_now - vwap_std, 2)
+                        self.latest_df_5m.at[last_idx, "vwap_upper_2"] = round(vwap_now + 2.0 * vwap_std, 2)
+                        self.latest_df_5m.at[last_idx, "vwap_lower_2"] = round(vwap_now - 2.0 * vwap_std, 2)
             except Exception as ex_ind:
                 logger.debug("Fast tick indicator update note: %s", ex_ind)
 
@@ -382,6 +402,8 @@ class BackgroundTradingEngine:
             now_ist = datetime.now(IST)
         sess = get_market_session_info(now_ist)
         if sess["is_pre_market"] or sess["phase"] == "CLOSED":
+            return
+        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 10):
             return
 
         with self.state_lock:
@@ -594,8 +616,7 @@ class BackgroundTradingEngine:
                 refreshed_df = generate_sample_candles(6750, base_price=cur_anchor)
 
             if refreshed_df is not None and not refreshed_df.empty:
-                times = refreshed_df.index.strftime("%H:%M")
-                refreshed_df = refreshed_df[(times >= "09:15") & (times <= "15:30")].copy()
+                refreshed_df = sanitize_intraday_df(refreshed_df, "5m")
                 # Retain last 90 trading days (~4 calendar months)
                 unique_days = sorted(refreshed_df.index.normalize().unique())[-90:]
                 refreshed_df = refreshed_df[refreshed_df.index.normalize().isin(unique_days)].copy()
@@ -609,7 +630,7 @@ class BackgroundTradingEngine:
                 # Store in RAM cache memory (1st Priority) and save CSV
                 self.cache_mgr.set_candles(refreshed_df, self.api_cfg.symbol, "5m", persist_csv=True)
 
-            df_temp = self.aggregator.get_dataframe(include_forming=False)
+            df_temp = sanitize_intraday_df(self.aggregator.get_dataframe(include_forming=False), "5m")
             try:
                 df_temp = get_volume_aggregator().merge_volume_into_candles(df_temp)
             except Exception as e:
@@ -718,12 +739,13 @@ class BackgroundTradingEngine:
 
             sess = get_market_session_info(datetime.now(IST))
             with self.state_lock:
-                # If a live forming candle is already present in self.latest_df_5m, preserve it!
+                # If a live forming candle within <= 15:10 IST is already present in self.latest_df_5m, preserve it!
                 if not self.latest_df_5m.empty and not df_ind.empty:
-                    last_live_idx = self.latest_df_5m.index[-1]
-                    if last_live_idx > df_ind.index[-1]:
+                    last_live_idx = pd.to_datetime(self.latest_df_5m.index[-1])
+                    if (last_live_idx.hour < 15 or (last_live_idx.hour == 15 and last_live_idx.minute <= 10)) and last_live_idx > df_ind.index[-1]:
                         forming_row = self.latest_df_5m.iloc[-1].copy()
                         df_ind.loc[last_live_idx] = forming_row
+                df_ind = sanitize_intraday_df(df_ind, "5m")
                 self.latest_df_5m = df_ind
                 # In pre-market, preserve live discovered price, do not overwrite with yesterday close
                 if not sess["is_pre_market"] or (not self.latest_price or self.latest_price < 1000.0):
@@ -1116,6 +1138,9 @@ class BackgroundTradingEngine:
         self.ensure_forming_candle()
         with self.state_lock:
             base_df = self.latest_df_5m.copy() if not self.latest_df_5m.empty else pd.DataFrame()
+        if not base_df.empty:
+            base_df = sanitize_intraday_df(base_df, "5m")
+        with self.state_lock:
             cur_price = self.latest_price
             cur_state = self.sig_mgr.current_state
             cur_history = list(self.sig_mgr.signal_history)

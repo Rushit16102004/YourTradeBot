@@ -228,7 +228,7 @@ class AngelSmartApiClient:
                     df["timestamp"] = pd.to_datetime(df["timestamp"])
                     df.set_index("timestamp", inplace=True)
                     times = df.index.strftime("%H:%M")
-                    df = df[(times >= "09:15") & (times <= "15:30")].copy()
+                    df = df[(times >= "09:15") & (times <= "15:10")].copy()
                     unique_days = sorted(df.index.normalize().unique())[-days:]
                     df = df[df.index.normalize().isin(unique_days)].copy()
                     logger.info("Loaded %d historical %s candles directly from Angel One SmartAPI", len(df), smart_interval)
@@ -256,9 +256,9 @@ class AngelSmartApiClient:
                 else:
                     df_real.index = df_real.index.tz_convert("Asia/Kolkata")
 
-                # Filter regular trading hours (09:15 to 15:30)
+                # Filter regular trading hours strictly up to 15:10 IST to avoid settlement spikes
                 times = df_real.index.strftime("%H:%M")
-                df_real = df_real[(times >= "09:15") & (times <= "15:30")].copy()
+                df_real = df_real[(times >= "09:15") & (times <= "15:10")].copy()
 
                 # If 4 months (>60 trading days) requested, check if cache or 1h data has older history
                 if days > 60:

@@ -26,6 +26,77 @@ LEGACY_CACHE_DIR = os.path.join(PROJECT_ROOT, "data_cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 
+def sanitize_intraday_df(df: Optional[pd.DataFrame], timeframe: str = "5m") -> Optional[pd.DataFrame]:
+    """
+    Enforces pure authentic NSE session candles:
+    1. Normalizes timestamps to IST and deduplicates.
+    2. For intraday timeframes, restricts bars strictly to 09:15-15:10 IST so
+       post-15:10 closing/settlement adjustment bars never leak into indicators,
+       signals, Market Structure (BOS/CHoCH), patterns, or 1h/1d resamples.
+    3. Drops broken OHLC rows (<=0 or high < low) and isolated single-bar bad
+       feed spikes (>3.5% away from both adjacent bars that stay within 0.6%).
+    """
+    if df is None or df.empty:
+        return df
+
+    clean = df.copy()
+    if not isinstance(clean.index, pd.DatetimeIndex):
+        if "timestamp" in clean.columns:
+            clean["timestamp"] = pd.to_datetime(clean["timestamp"])
+            clean.set_index("timestamp", inplace=True)
+        else:
+            clean.index = pd.to_datetime(clean.index)
+
+    if clean.index.tz is None:
+        clean.index = clean.index.tz_localize(IST)
+    else:
+        clean.index = clean.index.tz_convert(IST)
+
+    clean = clean.sort_index()
+    clean = clean[~clean.index.duplicated(keep="last")]
+
+    tf_clean = str(timeframe or "5m").lower().strip()
+    if tf_clean not in ("1d", "d"):
+        valid_mask = (
+            ((clean.index.hour > 9) | ((clean.index.hour == 9) & (clean.index.minute >= 15)))
+            & ((clean.index.hour < 15) | ((clean.index.hour == 15) & (clean.index.minute <= 10)))
+        )
+        clean = clean.loc[valid_mask]
+
+    if clean.empty:
+        return clean
+
+    for col in ("open", "high", "low", "close"):
+        if col in clean.columns:
+            clean = clean[pd.to_numeric(clean[col], errors="coerce").notna()]
+            clean = clean[clean[col].astype(float) > 0]
+
+    if all(c in clean.columns for c in ("high", "low")):
+        clean = clean[clean["high"].astype(float) >= clean["low"].astype(float)]
+
+    # Guard against isolated single-bar feed glitch spikes (>3.5% jump & instant snapback)
+    if len(clean) >= 3 and all(c in clean.columns for c in ("high", "low", "close")):
+        closes = clean["close"].astype(float).values
+        highs = clean["high"].astype(float).values
+        lows = clean["low"].astype(float).values
+        keep = [True] * len(clean)
+        for i in range(1, len(clean) - 1):
+            prev_c = closes[i - 1]
+            next_c = closes[i + 1]
+            if prev_c > 0 and next_c > 0:
+                neighbor_diff = abs(next_c - prev_c) / prev_c
+                mid_ref = 0.5 * (prev_c + next_c)
+                if neighbor_diff < 0.008 and mid_ref > 0:
+                    hi_dev = (highs[i] - mid_ref) / mid_ref
+                    lo_dev = (mid_ref - lows[i]) / mid_ref
+                    if hi_dev > 0.035 or lo_dev > 0.035:
+                        keep[i] = False
+        if not all(keep):
+            clean = clean.iloc[keep]
+
+    return clean
+
+
 class CandleCacheManager:
     """Singleton Memory Cache Manager."""
 
@@ -85,15 +156,9 @@ class CandleCacheManager:
         if os.path.exists(csv_file):
             try:
                 df_csv = pd.read_csv(csv_file, parse_dates=["timestamp"], index_col="timestamp")
-                if df_csv.index.tz is None:
-                    df_csv.index = df_csv.index.tz_localize(IST)
-                else:
-                    df_csv.index = df_csv.index.tz_convert(IST)
-
-                # Filter out erratic settlement / post-market candles strictly after 15:10 IST
-                if timeframe.lower() not in ("1d", "d"):
-                    valid_mask = ~((df_csv.index.hour > 15) | ((df_csv.index.hour == 15) & (df_csv.index.minute > 10)))
-                    df_csv = df_csv.loc[valid_mask]
+                df_csv = sanitize_intraday_df(df_csv, timeframe)
+                if df_csv is None or df_csv.empty:
+                    return None
 
                 # Store in RAM cache for subsequent instant access
                 with self._cache_lock:
@@ -111,22 +176,9 @@ class CandleCacheManager:
             return
 
         key = (symbol, timeframe.lower())
-        df_clean = df.copy()
-
-        # Ensure index is datetime with IST timezone
-        if not isinstance(df_clean.index, pd.DatetimeIndex) and "timestamp" in df_clean.columns:
-            df_clean["timestamp"] = pd.to_datetime(df_clean["timestamp"])
-            df_clean.set_index("timestamp", inplace=True)
-
-        if df_clean.index.tz is None:
-            df_clean.index = df_clean.index.tz_localize(IST)
-        else:
-            df_clean.index = df_clean.index.tz_convert(IST)
-
-        # Filter out erratic settlement / post-market candles strictly after 15:10 IST
-        if timeframe.lower() not in ("1d", "d"):
-            valid_mask = ~((df_clean.index.hour > 15) | ((df_clean.index.hour == 15) & (df_clean.index.minute > 10)))
-            df_clean = df_clean.loc[valid_mask]
+        df_clean = sanitize_intraday_df(df, timeframe)
+        if df_clean is None or df_clean.empty:
+            return
 
         # 1st Priority: Instant Update to In-Memory RAM Cache
         with self._cache_lock:
@@ -221,9 +273,13 @@ class CandleCacheManager:
         if df is None or df.empty:
             return df
 
+        df_base = sanitize_intraday_df(df, "5m")
+        if df_base is None or df_base.empty:
+            return df_base
+
         tf = str(timeframe).lower().strip()
         if tf in ("5m", "5min"):
-            return df.copy()
+            return df_base.copy()
 
         rule_map = {
             "1m": "1min",
@@ -245,15 +301,15 @@ class CandleCacheManager:
             "low": "min",
             "close": "last",
         }
-        if "volume" in df.columns:
+        if "volume" in df_base.columns:
             agg_rules["volume"] = "sum"
 
         try:
-            res = df.resample(rule, closed="left", label="left").agg(agg_rules).dropna(subset=["close"])
+            res = df_base.resample(rule, closed="left", label="left").agg(agg_rules).dropna(subset=["close"])
             return res
         except Exception as e:
             logger.warning("Error resampling timeframe %s: %s", timeframe, e)
-            return df.copy()
+            return df_base.copy()
 
     def clear(self):
         with self._cache_lock:

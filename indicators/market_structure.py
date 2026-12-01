@@ -63,6 +63,12 @@ class MarketStructureEngine:
         6. Equal Highs / Lows (EQH / EQL).
         """
         tf_clean = str(timeframe or "5m").lower()
+        if df is not None and not df.empty:
+            try:
+                from temp_storage.cache_manager import sanitize_intraday_df
+                df = sanitize_intraday_df(df, tf_clean)
+            except Exception:
+                pass
         if df is None or len(df) < 15:
             return {
                 "timeframe": tf_clean,
