@@ -375,6 +375,12 @@ class PatternDetector:
                 if target_hit or sl_hit:
                     continue
 
+                # If breakout bar closed out earlier, but live cur_price slipped back inside the trigger, downgrade to TESTING_TRIGGER
+                entry_p = p.get("entry_price", cur_price)
+                if p.get("status") == "CONFIRMED_BREAKOUT":
+                    if (is_buy and cur_price < entry_p - 0.35 * cur_atr) or ((not is_buy) and cur_price > entry_p + 0.35 * cur_atr):
+                        p["status"] = "TESTING_TRIGGER"
+
             dedup_key = (p["name"], p["direction"], round(p["entry_price"], 0))
             if dedup_key in seen_keys:
                 continue
