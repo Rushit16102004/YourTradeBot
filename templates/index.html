@@ -174,15 +174,9 @@
                             <span class="macro-sep hide-on-mobile">•</span>
                             <span class="macro-item hide-on-mobile">OI <b id="macro-oi-val">--</b></span>
                         </div>
-                        <!-- 🎯 Daily CPR Intelligence Badge (Calculated before 9:15 AM from Yesterday H, L, C) -->
-                        <div id="cpr-metrics-badge" class="macro-metrics-badge cpr-metrics-badge" onclick="toggleDynamicType('cpr')" style="cursor: pointer; border-color: rgba(234, 179, 8, 0.38); background: rgba(66, 32, 6, 0.32);" title="Central Pivot Range (CPR) calculated before 09:15 AM from Yesterday's High (H), Low (L), Close (C). Click to toggle CPR lines on chart.">
-                            <span class="macro-item" style="color: #eab308;">CPR <b id="cpr-pivot-val" style="color: #fde047;">--</b></span>
-                            <span class="macro-sep">•</span>
-                            <span class="macro-item" style="color: #38bdf8;">TC <b id="cpr-tc-val">--</b></span>
-                            <span class="macro-sep">•</span>
-                            <span class="macro-item" style="color: #c084fc;">BC <b id="cpr-bc-val">--</b></span>
-                            <span class="macro-sep">•</span>
-                            <span class="macro-item" style="color: #94a3b8;">W <b id="cpr-width-val" style="color: #f8fafc;">--</b></span>
+                        <!-- 🎯 Daily CPR Width Badge (Calculated before 9:15 AM from Yesterday H, L, C) -->
+                        <div id="cpr-metrics-badge" class="macro-metrics-badge cpr-metrics-badge" onclick="toggleDynamicType('cpr')" style="cursor: pointer; border-color: rgba(234, 179, 8, 0.38); background: rgba(66, 32, 6, 0.32);" title="CPR Width = |TC - BC| (Calculated before 09:15 AM from Yesterday's High, Low, Close). Click to toggle CPR lines on chart.">
+                            <span class="macro-item" style="color: #eab308;">CPR Width <b id="cpr-width-val" style="color: #fde047;">--</b></span>
                         </div>
                         <!-- ⚡ Heavyweight Fuel Mini-Ticker (Top 5 Stocks Net Impact - Updates every 10s) -->
                         <div id="heavyweights-badge" class="macro-metrics-badge" title="Top 5 Heavyweights Point Contribution to NIFTY 50" style="border-color: rgba(99, 102, 241, 0.35); background: rgba(30, 27, 75, 0.4);">
@@ -13637,14 +13631,11 @@ function showIndicatorLineActionPill(ind, point) {
 
 
         // ========================================================
-        // 🎯 DAILY CPR TOP-LINE UPDATER (Pivot, BC, TC, Width)
+        // 🎯 DAILY CPR WIDTH TOP-LINE UPDATER
         // ========================================================
         function updateCPRBadge(cpr) {
             if (!cpr || !cpr.pivot || Number(cpr.pivot) <= 0) return;
             window.latestServerCPR = cpr;
-            const pEl = document.getElementById('cpr-pivot-val');
-            const tcEl = document.getElementById('cpr-tc-val');
-            const bcEl = document.getElementById('cpr-bc-val');
             const wEl = document.getElementById('cpr-width-val');
             const badge = document.getElementById('cpr-metrics-badge');
 
@@ -13653,20 +13644,14 @@ function showIndicatorLineActionPill(ind, point) {
             const bc = Number(cpr.bc);
             const w = cpr.width != null ? Number(cpr.width) : Math.abs(tc - bc);
 
-            if (pEl) pEl.textContent = p.toFixed(2);
-            if (tcEl) tcEl.textContent = tc.toFixed(2);
-            if (bcEl) bcEl.textContent = bc.toFixed(2);
             if (wEl) {
                 wEl.textContent = w.toFixed(2);
-                wEl.style.color = w <= 35.0 ? '#34d399' : '#fbbf24';
+                wEl.style.color = w <= 35.0 ? '#34d399' : '#fde047';
             }
             if (badge) {
-                const ph = cpr.prev_high != null ? Number(cpr.prev_high).toFixed(2) : '--';
-                const pl = cpr.prev_low != null ? Number(cpr.prev_low).toFixed(2) : '--';
-                const pc = cpr.prev_close != null ? Number(cpr.prev_close).toFixed(2) : '--';
                 const refD = cpr.ref_date || 'Yesterday';
                 const cType = cpr.cpr_type === 'NARROW_TRENDING' ? 'Narrow (Trending)' : 'Wide (Rangebound)';
-                badge.title = `🎯 Central Pivot Range (CPR) — Calculated pre-09:15 AM from ${refD}:\n• Yesterday H: ₹${ph} | L: ₹${pl} | C: ₹${pc}\n• Pivot = (H + L + C) / 3 = ₹${p.toFixed(2)}\n• BC = (H + L) / 2 = ₹${bc.toFixed(2)}\n• TC = (Pivot - BC) + Pivot = ₹${tc.toFixed(2)}\n• CPR Width = |TC - BC| = ${w.toFixed(2)} pts [${cType}]\n👆 Click to toggle CPR lines on chart`;
+                badge.title = `🎯 CPR Width = |TC - BC| = ${w.toFixed(2)} pts [${cType}]\nCalculated pre-09:15 AM from ${refD}\n👆 Click to toggle CPR lines on chart`;
             }
         }
 
