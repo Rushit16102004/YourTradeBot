@@ -293,7 +293,7 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
     if use_daily_lock:
         with _CPR_LOCK:
             locked = _load_daily_cpr_lock(today_str)
-            if locked and locked.get("full_session"):
+            if locked:
                 return locked
 
     if df is None or df.empty:
