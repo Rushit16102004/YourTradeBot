@@ -1169,6 +1169,8 @@ async def get_support_resistance_levels(
         clean_period = "1_2m"
     elif p_lower in ("4m", "4month", "4months", "4_month"):
         clean_period = "4m"
+    elif p_lower in ("3m", "3month", "3months", "3_month"):
+        clean_period = "3m"
     elif p_lower in ("2m", "2month", "2months", "2_month"):
         clean_period = "2m"
     elif p_lower in ("1m", "1month", "1months", "1_month"):
@@ -1203,12 +1205,16 @@ async def get_support_resistance_levels(
             },
             "levels": active_levels,
             "levels_2m": periods_data.get("2m", []),
+            "levels_3m": periods_data.get("3m", []),
             "levels_4m": periods_data.get("4m", []),
             "levels_1_2m": periods_data.get("1_2m", []),
             "levels_1_2_3m": periods_data.get("1_2_3m", []),
             "levels_all": periods_data.get("all", []),
             "levels_1m": periods_data.get("1m", []),
+            "levels_local": periods_data.get("local", []),
+            "count_1m": len(periods_data.get("1m", [])),
             "count_2m": len(periods_data.get("2m", [])),
+            "count_3m": len(periods_data.get("3m", [])),
             "count_4m": len(periods_data.get("4m", [])),
             "count_1_2m": len(periods_data.get("1_2m", [])),
             "count_1_2_3m": len(periods_data.get("1_2_3m", [])),

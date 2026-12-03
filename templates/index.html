@@ -715,17 +715,37 @@
                         </label>
                     </div>
 
+                    <div class="dropdown-toggle-row" onclick="toggleLocalSRLevels()">
+                        <div class="ind-info">
+                            <span class="ind-color-dot" style="background: #94a3b8; color: #94a3b8; border: 1px dashed #e2e8f0;"></span>
+                            <div>
+                                <div class="ind-name">Local S&R Lines (Recent 10D)</div>
+                                <div class="ind-sub">Dashed Tactical S&R • ±1–2.5 pt Zone</div>
+                            </div>
+                        </div>
+                        <label class="modern-switch-wrap" onclick="event.stopPropagation()">
+                            <input type="checkbox" id="chk-sr-local" checked onchange="toggleLocalSRLevels()">
+                            <span class="modern-switch-slider"></span>
+                        </label>
+                    </div>
+
                     <div class="dropdown-divider"></div>
                     <div class="dropdown-header">Multi-Month Calculation Basis</div>
 
                     <div class="sr-period-selector-grid">
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-2m" onclick="setSRPeriod('2m')" title="2 Months (Last 45 Days): Intermediate institutional S&R levels">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1m" onclick="setSRPeriod('1m')" title="1 Month (Last 20 Trading Days): Short-term monthly swing S&R levels">
+                            1M <span class="sr-sub-txt">1 Month</span>
+                        </button>
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-2m" onclick="setSRPeriod('2m')" title="2 Months (Last 45 Trading Days): Intermediate institutional S&R levels">
                             2M <span class="sr-sub-txt">2 Month</span>
                         </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-4m" onclick="setSRPeriod('4m')" title="4 Months (Last 90 Days): Major macro institutional barriers">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-3m" onclick="setSRPeriod('3m')" title="3 Months (Last 65 Trading Days): Quarterly swing S&R levels">
+                            3M <span class="sr-sub-txt">3 Month</span>
+                        </button>
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-4m" onclick="setSRPeriod('4m')" title="4 Months (Last 90 Trading Days): Major macro institutional barriers">
                             4M <span class="sr-sub-txt">4 Month</span>
                         </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1-2m" onclick="setSRPeriod('1_2m')" title="1&2 Month Confluence: High-impact swing & macro barrier overlap">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1-2m" onclick="setSRPeriod('1_2m')" title="1&2 Month Confluence: Overlap between 1M and 2M S&R barriers">
                             1&2M <span class="sr-sub-txt">1&2 Month</span>
                         </button>
                         <button class="sr-dropdown-period-btn" id="btn-sr-period-1-2-3m" onclick="setSRPeriod('1_2_3m')" title="1,2,3 Month Confluence: Triple-horizon multi-month confluence">
@@ -2088,11 +2108,41 @@
             }
         }
 
-        // Auto Support & Resistance levels from rolling 2M, 4M, 1&2M, 1,2,3M, and All 4M datasets (100% Free in Guest Mode)
+        // Auto Support & Resistance levels from rolling 1M, 2M, 3M, 4M, 1&2M, 1,2,3M, and All 4M datasets
         let isSREnabled = false;
-        let currentSRPeriod = 'all'; // '2m', '4m', '1_2m', '1_2_3m', 'all'
-        let srLevelsData = { '2m': [], '4m': [], '1_2m': [], '1_2_3m': [], 'all': [], 'combined': [], '1m': [] };
+        let isLocalSREnabled = true;
+        let currentSRPeriod = 'all'; // '1m', '2m', '3m', '4m', '1_2m', '1_2_3m', 'all'
+        let srLevelsData = { '1m': [], '2m': [], '3m': [], '4m': [], '1_2m': [], '1_2_3m': [], 'all': [], 'combined': [], 'local': [] };
         let latestMarketStructureData = null;
+
+        function getActiveFilteredSRLevels() {
+            let raw;
+            if (currentTimeframe !== '5m') {
+                raw = srLevelsData[currentTimeframe] || [];
+            } else {
+                const key = currentSRPeriod === 'combined' ? 'all' : currentSRPeriod;
+                raw = Array.isArray(srLevelsData[key]) ? srLevelsData[key] : [];
+            }
+            if (!Array.isArray(raw)) return [];
+            return isLocalSREnabled ? raw : raw.filter(l => !(l && (l.is_local || (l.role && l.role.toLowerCase().includes('local')))));
+        }
+
+        async function toggleLocalSRLevels() {
+            isLocalSREnabled = !isLocalSREnabled;
+            if (isLocalSREnabled && !isSREnabled) {
+                isSREnabled = true;
+            }
+            if (typeof trackVisitorAction === 'function') {
+                trackVisitorAction('local_sr_toggle', isLocalSREnabled ? 'Enabled Local S&R' : 'Disabled Local S&R');
+            }
+            updateSRButtonUI();
+            if (isSREnabled && (!srLevelsData[currentSRPeriod] || srLevelsData[currentSRPeriod].length === 0)) {
+                await fetchSRLevels();
+            } else {
+                scheduleRenderDrawings();
+            }
+            saveCurrentUserPreferences();
+        }
 
         async function fetchMarketStructureData() {
             try {
@@ -2168,21 +2218,27 @@
         function updateSRButtonUI() {
             const btn = document.getElementById('btn-sr-toggle');
             const toolBtn = document.getElementById('tool-sr-toggle');
+            const btn1m = document.getElementById('btn-sr-period-1m');
             const btn2m = document.getElementById('btn-sr-period-2m');
+            const btn3m = document.getElementById('btn-sr-period-3m');
             const btn4m = document.getElementById('btn-sr-period-4m');
             const btn1_2m = document.getElementById('btn-sr-period-1-2m');
             const btn1_2_3m = document.getElementById('btn-sr-period-1-2-3m');
             const btnAll = document.getElementById('btn-sr-period-all');
             const chkSr = document.getElementById('chk-sr-master');
+            const chkLocalSr = document.getElementById('chk-sr-local');
             const chkSt = document.getElementById('chk-structure-master');
             const srDropLabel = document.getElementById('sr-dropdown-label');
             const srDropBtn = document.getElementById('btn-sr-dropdown');
             const infoTip = document.getElementById('sr-dropdown-info');
 
             if (chkSr) chkSr.checked = isSREnabled;
+            if (chkLocalSr) chkLocalSr.checked = isLocalSREnabled;
             if (chkSt) chkSt.checked = isStructureEnabled;
 
+            if (btn1m) btn1m.classList.toggle('active', currentSRPeriod === '1m');
             if (btn2m) btn2m.classList.toggle('active', currentSRPeriod === '2m');
+            if (btn3m) btn3m.classList.toggle('active', currentSRPeriod === '3m');
             if (btn4m) btn4m.classList.toggle('active', currentSRPeriod === '4m');
             if (btn1_2m) btn1_2m.classList.toggle('active', currentSRPeriod === '1_2m' || currentSRPeriod === '1m+2m');
             if (btn1_2_3m) btn1_2_3m.classList.toggle('active', currentSRPeriod === '1_2_3m');
@@ -2194,41 +2250,56 @@
             });
 
             const periodLabelMap = {
+                '1m': '1M',
                 '2m': '2M',
+                '3m': '3M',
                 '4m': '4M',
                 '1_2m': '1&2M',
                 '1m+2m': '1&2M',
                 '1_2_3m': '1,2,3M',
                 'all': 'All 4M',
-                'combined': 'All 4M',
-                '1m': '1M'
+                'combined': 'All 4M'
             };
             const periodLabel = periodLabelMap[currentSRPeriod] || 'All 4M';
             const tfUpper = (currentTimeframe || '5m').toUpperCase();
             const activeSRLabel = currentTimeframe === '5m' ? periodLabel : tfUpper;
 
+            const activeList = getActiveFilteredSRLevels();
+            const majorCnt = activeList.filter(l => !(l.is_local || (l.role && l.role.toLowerCase().includes('local')))).length;
+            const localCnt = activeList.length - majorCnt;
+            const suppCount = activeList.filter(l => l.is_support === true || (l.role && l.role.toLowerCase().includes('support'))).length;
+            const resCount = Math.max(0, activeList.length - suppCount);
+            const countSummary = activeList.length > 0
+                ? `<div style="margin-top:4px; color:#93c5fd; font-size:10.5px;">Showing <b>${majorCnt}</b> Major${isLocalSREnabled ? ` + <b>${localCnt}</b> Local` : ' (Local OFF)'} • ${suppCount} Support / ${resCount} Resistance</div>`
+                : '';
+
             if (infoTip) {
                 if (currentTimeframe !== '5m') {
-                    infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe dynamic key levels calculated directly on ${tfUpper} candles.`;
+                    infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe levels computed directly on ${tfUpper} candles.${countSummary}`;
+                } else if (currentSRPeriod === '1m') {
+                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Pure 1M swing S&R barriers (±2.5 pt tolerance).${countSummary}`;
                 } else if (currentSRPeriod === '2m') {
-                    infoTip.innerHTML = '📊 <b>2 Month Intermediate:</b> 45-day institutional swing pivots and barrier levels.';
+                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Intermediate 2M institutional pivots & flip zones.${countSummary}`;
+                } else if (currentSRPeriod === '3m') {
+                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Quarterly structural supply/demand levels.${countSummary}`;
                 } else if (currentSRPeriod === '4m') {
-                    infoTip.innerHTML = '🏛️ <b>4 Month Macro:</b> Long-term major supply/demand zones and multi-month flip barriers.';
+                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Long-term macro institutional barriers.${countSummary}`;
                 } else if (currentSRPeriod === '1_2m' || currentSRPeriod === '1m+2m') {
-                    infoTip.innerHTML = '⚔️ <b>1&2 Month Confluence:</b> High-probability overlap between 1-month swing and 2-month institutional levels.';
+                    infoTip.innerHTML = `⚔️ <b>1&2 Month Confluence:</b> Only levels aligned across BOTH 1M and 2M (±4 pt overlap).${countSummary}`;
                 } else if (currentSRPeriod === '1_2_3m') {
-                    infoTip.innerHTML = '🛡️ <b>1,2,3 Month Confluence:</b> Multi-horizon barriers aligned across 1, 2, and 3 months.';
+                    infoTip.innerHTML = `🛡️ <b>1,2,3 Month Confluence:</b> Multi-horizon barriers aligned across 1M, 2M & 3M.${countSummary}`;
                 } else {
-                    infoTip.innerHTML = '👑 <b>All Month (1,2,3,4) Confluence:</b> Maximum institutional barrier confluence across all 4 months.';
+                    infoTip.innerHTML = `👑 <b>All Month (1,2,3,4) Confluence:</b> Strongest barriers overlapping across 4 months.${countSummary}`;
                 }
             }
 
             if (srDropLabel) {
                 const srActive = isSREnabled;
+                const localTag = isLocalSREnabled ? '' : ' • NoLocal';
                 if (srActive && isStructureEnabled) {
-                    srDropLabel.innerHTML = `🛡️ S&R (${activeSRLabel}) • ⚡ BoS: <b>ON</b>`;
+                    srDropLabel.innerHTML = `🛡️ S&R (${activeSRLabel}${localTag}) • ⚡ BoS: <b>ON</b>`;
                 } else if (srActive) {
-                    srDropLabel.innerHTML = `🛡️ S&R (${activeSRLabel}): <b>ON</b>`;
+                    srDropLabel.innerHTML = `🛡️ S&R (${activeSRLabel}${localTag}): <b>ON</b>`;
                 } else if (isStructureEnabled) {
                     srDropLabel.innerHTML = `⚡ BoS/CHoCH (${currentStructureTimeframe.toUpperCase()}): <b>ON</b>`;
                 } else {
@@ -2241,10 +2312,8 @@
 
             if (btn) {
                 btn.classList.toggle('active-sr', isSREnabled);
-                const suppCount = lastSRMeta ? (lastSRMeta.count_support ?? 4) : 4;
-                const resCount = lastSRMeta ? (lastSRMeta.count_resistance ?? 4) : 4;
                 btn.innerHTML = isSREnabled ? `🛡️ S&R (${activeSRLabel} • Live): <b>ON</b>` : `🛡️ S&R (${activeSRLabel} • 24H Live): OFF`;
-                btn.title = `24H Live S&R (${activeSRLabel}): ${suppCount} Support, ${resCount} Resistance | Projected forward`;
+                btn.title = `24H Live S&R (${activeSRLabel}): ${suppCount} Support, ${resCount} Resistance`;
                 btn.style.opacity = '1';
             }
 
@@ -2265,6 +2334,7 @@
                             srLevelsData[tf] = Array.isArray(data.levels) ? data.levels : [];
                         } else {
                             if (Array.isArray(data.levels_2m)) srLevelsData['2m'] = data.levels_2m;
+                            if (Array.isArray(data.levels_3m)) srLevelsData['3m'] = data.levels_3m;
                             if (Array.isArray(data.levels_4m)) srLevelsData['4m'] = data.levels_4m;
                             if (Array.isArray(data.levels_1_2m)) srLevelsData['1_2m'] = data.levels_1_2m;
                             if (Array.isArray(data.levels_1_2_3m)) srLevelsData['1_2_3m'] = data.levels_1_2_3m;
@@ -2273,6 +2343,7 @@
                                 srLevelsData['combined'] = data.levels_all;
                             }
                             if (Array.isArray(data.levels_1m)) srLevelsData['1m'] = data.levels_1m;
+                            if (Array.isArray(data.levels_local)) srLevelsData['local'] = data.levels_local;
                             if (Array.isArray(data.levels)) {
                                 srLevelsData[data.period || currentSRPeriod] = data.levels;
                             }
@@ -9535,13 +9606,13 @@ function showIndicatorLineActionPill(ind, point) {
 
             // 1. Support & Resistance Levels (All Timeframes: 5m, 15m, 1h, 1d)
             if (isSREnabled) {
-                const levels = (currentTimeframe !== '5m')
-                    ? (srLevelsData[currentTimeframe] || [])
-                    : (srLevelsData[currentSRPeriod] || srLevelsData['all'] || srLevelsData['combined'] || srLevelsData['2m'] || srLevelsData['4m'] || []);
+                const levels = getActiveFilteredSRLevels();
+                const usedSRLabelYs = [];
                 if (Array.isArray(levels) && levels.length > 0) {
                     levels.forEach(lvl => {
                 const bounces = parseInt(lvl.bounces) || 1;
-                const isLocal = lvl.is_local || (lvl.role && lvl.role.toLowerCase().includes('local'));
+                const isLocal = !!(lvl.is_local || (lvl.role && lvl.role.toLowerCase().includes('local')));
+                if (!isLocalSREnabled && isLocal) return;
 
                 let strokeOpacity = 0.55;
                 let strokeWidth = 1.6;
@@ -9707,6 +9778,43 @@ function showIndicatorLineActionPill(ind, point) {
                     line.style.pointerEvents = 'all';
                     if (filterGlow !== 'none') line.setAttribute('filter', filterGlow);
                     g.appendChild(line);
+
+                    // Clean right-side duration & bounce badge so each period/local line is clearly identified
+                    if (!usedSRLabelYs.some(prevY => Math.abs(prevY - y) < 16)) {
+                        usedSRLabelYs.push(y);
+                        const originBadge = isLocal
+                            ? 'LOCAL'
+                            : (lvl.origin || (currentTimeframe === '5m' ? (currentSRPeriod === 'all' ? '4M' : currentSRPeriod.toUpperCase()) : currentTimeframe.toUpperCase()));
+                        const pillText = `${originBadge} • ${bounces}x ₹${p.toFixed(1)}`;
+                        const pillW = Math.max(82, pillText.length * 5.7 + 12);
+                        const pillH = 15;
+                        const pillX = Math.max(4, Math.min(maxUsableWidth - pillW - 4, Math.max(startX + 4, endX - pillW - 6)));
+                        const pillY = Math.max(2, Math.min(maxUsableHeight - pillH - 2, y - pillH / 2));
+
+                        const srPill = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                        srPill.setAttribute('x', pillX);
+                        srPill.setAttribute('y', pillY);
+                        srPill.setAttribute('width', pillW);
+                        srPill.setAttribute('height', pillH);
+                        srPill.setAttribute('rx', '3');
+                        srPill.setAttribute('fill', 'rgba(7, 10, 19, 0.88)');
+                        srPill.setAttribute('stroke', srCol);
+                        srPill.setAttribute('stroke-opacity', isLocal ? '0.6' : '0.85');
+                        srPill.setAttribute('stroke-width', '0.9');
+                        srPill.style.pointerEvents = 'all';
+                        g.appendChild(srPill);
+
+                        const srPillTxt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                        srPillTxt.setAttribute('x', pillX + pillW / 2);
+                        srPillTxt.setAttribute('y', pillY + 10.5);
+                        srPillTxt.setAttribute('text-anchor', 'middle');
+                        srPillTxt.setAttribute('fill', isLocal ? '#cbd5e1' : srCol);
+                        srPillTxt.setAttribute('font-size', '9');
+                        srPillTxt.setAttribute('font-weight', '700');
+                        srPillTxt.style.pointerEvents = 'none';
+                        srPillTxt.textContent = pillText;
+                        g.appendChild(srPillTxt);
+                    }
 
                     // Cursor-tracking S&R Line info tooltip (Priority 4: S&R Line/Zone)
                     const lineText = `⚡ ${roleText}: ₹${p.toFixed(1)} (${bounces}x)`;
@@ -16524,6 +16632,7 @@ function showIndicatorLineActionPill(ind, point) {
             isSMAEnabled = false;
             isSignalsEnabled = false;
             isSREnabled = false;
+            isLocalSREnabled = true;
             isStructureEnabled = false;
             currentSRPeriod = 'all';
             currentStructureTimeframe = 'all';
@@ -16606,6 +16715,7 @@ function showIndicatorLineActionPill(ind, point) {
                 sma: isSMAEnabled,
                 signals: isSignalsEnabled,
                 sr_enabled: isSREnabled,
+                local_sr_enabled: isLocalSREnabled,
                 sr_period: currentSRPeriod,
                 structure_enabled: isStructureEnabled,
                 structure_tf: currentStructureTimeframe,
@@ -16673,6 +16783,7 @@ function showIndicatorLineActionPill(ind, point) {
                 isSMAEnabled = !!prefs.sma;
                 isSignalsEnabled = !!prefs.signals;
                 isSREnabled = (prefs.sr_enabled !== undefined) ? !!prefs.sr_enabled : false;
+                isLocalSREnabled = (prefs.local_sr_enabled !== undefined) ? !!prefs.local_sr_enabled : true;
                 if (prefs.sr_period) currentSRPeriod = prefs.sr_period;
                 isStructureEnabled = (prefs.structure_enabled !== undefined) ? !!prefs.structure_enabled : false;
                 if (prefs.structure_tf) currentStructureTimeframe = prefs.structure_tf;

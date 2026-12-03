@@ -167,8 +167,8 @@ def _collect_pivots_and_enrich_clusters(
                 "high_bounces": 1 if p["type"] == "high" else 0,
             })
 
-    # Wick/rejection confirmation within ±wick_tol using O(1) price-bucket lookup (1-2+ pt variance counts as same level)
-    wick_tol = max(2.5, min(line_tolerance * 0.85, 12.0 if line_tolerance >= 15.0 else 4.2))
+    # Wick/rejection confirmation within ±wick_tol using O(1) price-bucket lookup (strict ±1-2.2pt on 5m)
+    wick_tol = max(1.5, min(line_tolerance * 0.85, 12.0 if line_tolerance >= 15.0 else 2.2))
     min_bar_sep = max(3, swing_window)
     bucket_step = max(2.0, wick_tol)
     wick_buckets: Dict[int, List[tuple[int, float, str]]] = {}
@@ -228,26 +228,27 @@ def _collect_pivots_and_enrich_clusters(
 def detect_support_resistance(
     df: pd.DataFrame,
     swing_window: int = 4,
-    line_tolerance: float = 5.0,
-    rect_tolerance: float = 12.0,
+    line_tolerance: float = 2.5,
+    rect_tolerance: float = 8.0,
     line_min_bounces: int = 2,
     rect_min_bounces: int = 6,
-    line_max_spread: float = 12.0,
+    line_max_spread: float = 5.0,
     max_lines: int = 12,
     max_rects: int = 3,
-    min_price_gap: float = 14.0,
+    min_price_gap: float = 12.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
     max_support: int = 6,
     max_resistance: int = 6,
+    origin_tag: str = "",
 ) -> List[Dict[str, Any]]:
     """
     Scans historical candles for genuine Support & Resistance lines & flip zones:
-    - Minimum touch threshold: >= 2 bounces (`line_min_bounces=2`) with +/- 5.0 pt clustering
-      (spread <= 12.0 pts), including real-time trailing pivots and ±1-4 pt wick rejections.
+    - Minimum touch threshold: >= 2 bounces (`line_min_bounces=2`) with tight +/- 2.5 pt clustering
+      (spread <= 5.0 pts), including real-time trailing pivots and ±1-2.2 pt wick rejections.
     - Rectangles for Major Flips (>= 6x bounces).
     - Balanced ranking prioritizing both bounce strength and proximity to live price.
-    - Clean spacing (`min_price_gap >= 14` pts) with up to 6 Supports & 6 Resistances.
+    - Clean spacing (`min_price_gap >= 12` pts) with up to 6 Supports & 6 Resistances.
     """
     if df is None or len(df) < swing_window * 3:
         return []
@@ -304,8 +305,11 @@ def detect_support_resistance(
                 "color": "#ffffff",
                 "width": w,
                 "opacity": stroke_op,
-                "remark": f"Strong {role} ({bounces}x) ₹{avg_p:.2f}",
+                "remark": f"{(origin_tag + ' • ') if origin_tag else ''}{role} ({bounces}x) ₹{avg_p:.2f}",
                 "is_sr_auto": True,
+                "is_local": False,
+                "origin": origin_tag or "Major",
+                "timeframe_tag": origin_tag or "Major",
                 "role": role,
                 "is_support": is_support,
                 "category": "support" if is_support else "resistance",
@@ -440,8 +444,11 @@ def detect_support_resistance(
                 "width": w,
                 "opacity": stroke_op,
                 "fill_opacity": fill_op,
-                "remark": f"{role} ({bounces}x) {remark_detail} ₹{min_p:.1f} - ₹{max_p:.1f}",
+                "remark": f"{(origin_tag + ' • ') if origin_tag else ''}{role} ({bounces}x) {remark_detail} ₹{min_p:.1f} - ₹{max_p:.1f}",
                 "is_sr_auto": True,
+                "is_local": False,
+                "origin": origin_tag or "Major",
+                "timeframe_tag": origin_tag or "Major",
                 "is_support": is_support,
                 "category": "support" if is_support else "resistance",
                 "role": role,
@@ -503,12 +510,12 @@ def detect_local_support_resistance(
     major_levels: List[Dict[str, Any]],
     days_back: int = 10,
     swing_window: int = 2,
-    line_tolerance: float = 5.0,
-    line_max_spread: float = 12.0,
+    line_tolerance: float = 2.5,
+    line_max_spread: float = 5.0,
     min_bounces: int = 2,
     max_local: int = 8,
-    min_price_gap: float = 12.0,
-    major_clash_gap: float = 12.0,
+    min_price_gap: float = 10.0,
+    major_clash_gap: float = 10.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
@@ -577,6 +584,8 @@ def detect_local_support_resistance(
                 "remark": f"{role} ({bounces}x) ₹{avg_p:.2f}",
                 "is_sr_auto": True,
                 "is_local": True,
+                "origin": "LOCAL",
+                "timeframe_tag": "LOCAL",
                 "role": role,
                 "is_support": is_support,
                 "category": "support" if is_support else "resistance",
@@ -833,18 +842,20 @@ def combine_sr_levels(
 
 def combine_multi_period_sr(
     periods_with_tags: List[tuple[str, List[Dict[str, Any]]]],
-    price_tolerance: float = 8.0,
+    price_tolerance: float = 4.0,
     current_price: Optional[float] = None,
     max_support: int = 6,
     max_resistance: int = 6,
     max_rects: int = 3,
     max_total: int = 18,
     confluence_title: str = "Multi-Month Confluence",
+    require_min_tags: int = 2,
 ) -> List[Dict[str, Any]]:
     """
     Combines Support & Resistance levels across multiple rolling monthly horizons (e.g. 1M, 2M, 3M, 4M).
-    Clusters levels within price_tolerance (default 8.0 points) with matching polarity.
-    Boosts bounce counts, elevates line widths/thickness, and generates prominent confluence labels.
+    Clusters levels within tight price_tolerance (default 4.0 points) with matching polarity.
+    Prioritizes genuine multi-horizon overlap (tag_count >= require_min_tags) so switching durations
+    and confluences displays genuinely distinct, authentic institutional S&R levels.
     """
     raw_items = []
     for tag, lvls in periods_with_tags:
@@ -923,7 +934,9 @@ def combine_multi_period_sr(
                     "fill_opacity": 0.16,
                     "remark": f"{role_label} Zone ({comb_bounces}x) ₹{min_p:.1f} - ₹{max_p:.1f}",
                     "is_sr_auto": True,
+                    "is_local": all_local,
                     "is_confluence": is_confluence,
+                    "tag_count": len(tags),
                     "origin": "+".join(tags),
                     "timeframe_tag": "+".join(tags),
                     "role": f"{role_label} Zone",
@@ -954,8 +967,9 @@ def combine_multi_period_sr(
                     "is_sr_auto": True,
                     "is_local": all_local,
                     "is_confluence": is_confluence,
-                    "origin": "Local S&R" if all_local else "+".join(tags),
-                    "timeframe_tag": "Local S&R" if all_local else "+".join(tags),
+                    "tag_count": len(tags),
+                    "origin": "LOCAL" if all_local else "+".join(tags),
+                    "timeframe_tag": "LOCAL" if all_local else "+".join(tags),
                     "role": role_label,
                     "is_support": is_support,
                     "category": "support" if is_support else "resistance",
@@ -976,22 +990,20 @@ def combine_multi_period_sr(
         else:
             in_active = 1
             dist_pen = 0.0
-        eff_score = (2.0 if x.get("is_confluence") else 0.0) + x.get("bounces", 0) - dist_pen
-        return (in_active, eff_score, 1 if x.get("is_local") else 0, x.get("bounces", 0))
+        t_cnt = int(x.get("tag_count", 1))
+        meets_conf = 1 if t_cnt >= require_min_tags else 0
+        eff_score = (t_cnt * 2.5) + x.get("bounces", 0) - dist_pen
+        return (in_active, meets_conf, t_cnt, eff_score, x.get("bounces", 0))
 
     merged_supp.sort(key=_side_rank, reverse=True)
     merged_res.sort(key=_side_rank, reverse=True)
 
-    # Guarantee local lines near live price aren't starved out by distant multi-month levels
-    local_supp = [x for x in merged_supp if x.get("is_local")]
-    major_supp = [x for x in merged_supp if not x.get("is_local")]
-    local_res = [x for x in merged_res if x.get("is_local")]
-    major_res = [x for x in merged_res if not x.get("is_local")]
+    # Filter strictly to true multi-period confluences when enough exist (>= 2 per side)
+    conf_supp = [x for x in merged_supp if int(x.get("tag_count", 1)) >= require_min_tags]
+    conf_res = [x for x in merged_res if int(x.get("tag_count", 1)) >= require_min_tags]
 
-    final_supp = major_supp[:max(1, max_support - min(2, len(local_supp)))] + local_supp
-    final_supp = final_supp[:max_support]
-    final_res = major_res[:max(1, max_resistance - min(2, len(local_res)))] + local_res
-    final_res = final_res[:max_resistance]
+    final_supp = conf_supp[:max_support] if len(conf_supp) >= 2 else (conf_supp + [x for x in merged_supp if x not in conf_supp][:max(0, 3 - len(conf_supp))])[:max_support]
+    final_res = conf_res[:max_resistance] if len(conf_res) >= 2 else (conf_res + [x for x in merged_res if x not in conf_res][:max(0, 3 - len(conf_res))])[:max_resistance]
     all_final = final_supp + final_res
 
     rects = [x for x in all_final if x.get("type") == "rect"]
@@ -1055,6 +1067,7 @@ def calculate_sr_periods(
         max_rects=max_rects,
         rect_min_bounces=rect_min_bounces,
         future_candles=future_candles,
+        origin_tag="1M",
     )
 
     # 2 Months (last 45 trading days)
@@ -1068,6 +1081,7 @@ def calculate_sr_periods(
         max_rects=max_rects,
         rect_min_bounces=rect_min_bounces,
         future_candles=future_candles,
+        origin_tag="2M",
     )
 
     # 3 Months (last 65 trading days)
@@ -1081,6 +1095,7 @@ def calculate_sr_periods(
         max_rects=max_rects,
         rect_min_bounces=rect_min_bounces,
         future_candles=future_candles,
+        origin_tag="3M",
     )
 
     # 4 Months (last 90 trading days / full 4-month history)
@@ -1094,84 +1109,74 @@ def calculate_sr_periods(
         max_rects=max_rects,
         rect_min_bounces=rect_min_bounces,
         future_candles=future_candles,
+        origin_tag="4M",
     )
 
-    # Local S&R (last 10 trading days, real-time 2-bar window & ±1-5pt wick tolerance)
+    # Local S&R (last 10 trading days, real-time 2-bar window & strict ±1-2.5pt tolerance)
     if include_local and max_local > 0:
-        local_1m = detect_local_support_resistance(
-            df_5m, major_1m, days_back=days_back, max_local=max_local, future_candles=future_candles, current_price=cur_p
-        )
-        local_2m = detect_local_support_resistance(
-            df_5m, major_2m, days_back=days_back, max_local=max_local, future_candles=future_candles, current_price=cur_p
-        )
-        local_4m = detect_local_support_resistance(
-            df_5m, major_4m, days_back=days_back, max_local=max_local, future_candles=future_candles, current_price=cur_p
+        local_pool = detect_local_support_resistance(
+            df_5m, [], days_back=days_back, max_local=max_local + 4, future_candles=future_candles, current_price=cur_p
         )
     else:
-        local_1m = []
-        local_2m = []
-        local_4m = []
+        local_pool = []
 
-    def _cap_total(levels: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        if len(levels) <= max_total:
-            return levels
-        rects = [l for l in levels if l.get("type") == "rect"]
-        locals_lvl = [l for l in levels if l.get("type") != "rect" and l.get("is_local")]
-        majors_lvl = [l for l in levels if l.get("type") != "rect" and not l.get("is_local")]
-        if len(rects) >= max_total:
-            return rects[:max_total]
-        if cur_p is not None:
-            majors_lvl.sort(key=lambda s: (-(s.get("bounces", 0) - min(abs(s.get("avg_price", cur_p) - cur_p) / 220.0, 2.5)), abs(s.get("avg_price", cur_p) - cur_p)))
-            locals_lvl.sort(key=lambda s: (-(s.get("bounces", 0) - min(abs(s.get("avg_price", cur_p) - cur_p) / 180.0, 2.0)), abs(s.get("avg_price", cur_p) - cur_p)))
-        else:
-            majors_lvl.sort(key=lambda s: -s.get("bounces", 0))
-            locals_lvl.sort(key=lambda s: -s.get("bounces", 0))
-        remaining = max_total - len(rects)
-        kept_locals = locals_lvl[:min(len(locals_lvl), max_local, max(2, remaining // 2))]
-        kept_majors = majors_lvl[:max(0, remaining - len(kept_locals))]
-        return rects + kept_majors + kept_locals
+    def _attach_local(majors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not include_local or not local_pool:
+            return list(majors)
+        non_clash = [
+            copy.deepcopy(loc)
+            for loc in local_pool
+            if not any(abs(loc["avg_price"] - m["avg_price"]) < 10.0 for m in majors)
+        ][:max_local]
+        return list(majors) + non_clash
 
-    levels_1m = _cap_total(major_1m + local_1m)
-    levels_2m = _cap_total(major_2m + local_2m)
-    levels_3m = _cap_total(major_3m + local_2m)
-    levels_4m = _cap_total(major_4m + local_4m)
+    local_1m = _attach_local(major_1m)[len(major_1m):]
+    local_2m = _attach_local(major_2m)[len(major_2m):]
 
-    # Multi-Month Confluences:
-    # 1&2 Month Confluence
-    levels_1_2m = combine_multi_period_sr(
-        [("1M", levels_1m), ("2M", levels_2m)],
-        price_tolerance=8.0,
+    levels_1m = _attach_local(major_1m)
+    levels_2m = _attach_local(major_2m)
+    levels_3m = _attach_local(major_3m)
+    levels_4m = _attach_local(major_4m)
+
+    # Pure Multi-Month Confluences computed STRICTLY on Major levels (not diluted by Local lines)
+    conf_1_2m = combine_multi_period_sr(
+        [("1M", major_1m), ("2M", major_2m)],
+        price_tolerance=4.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
         max_rects=max_rects,
         max_total=max_total,
-        confluence_title="1M+2M Confluence"
+        confluence_title="1M+2M Confluence",
+        require_min_tags=2,
     )
+    levels_1_2m = _attach_local(conf_1_2m)
 
-    # 1,2,3 Month Confluence
-    levels_1_2_3m = combine_multi_period_sr(
-        [("1M", levels_1m), ("2M", levels_2m), ("3M", levels_3m)],
-        price_tolerance=8.0,
+    conf_1_2_3m = combine_multi_period_sr(
+        [("1M", major_1m), ("2M", major_2m), ("3M", major_3m)],
+        price_tolerance=4.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
         max_rects=max_rects,
         max_total=max_total,
-        confluence_title="1,2,3M Confluence"
+        confluence_title="1,2,3M Confluence",
+        require_min_tags=2,
     )
+    levels_1_2_3m = _attach_local(conf_1_2_3m)
 
-    # All Month (1,2,3,4) Confluence
-    levels_all = combine_multi_period_sr(
-        [("1M", levels_1m), ("2M", levels_2m), ("3M", levels_3m), ("4M", levels_4m)],
-        price_tolerance=8.0,
+    conf_all = combine_multi_period_sr(
+        [("1M", major_1m), ("2M", major_2m), ("3M", major_3m), ("4M", major_4m)],
+        price_tolerance=4.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
         max_rects=max_rects,
         max_total=max_total,
-        confluence_title="All-Month (1,2,3,4) Confluence"
+        confluence_title="All-Month (1,2,3,4) Confluence",
+        require_min_tags=2,
     )
+    levels_all = _attach_local(conf_all)
 
     return {
         "1m": levels_1m,
@@ -1181,13 +1186,14 @@ def calculate_sr_periods(
         "1_2m": levels_1_2m,
         "1_2_3m": levels_1_2_3m,
         "all": levels_all,
-        "combined": levels_all,  # default confluence
+        "combined": levels_all,
         "major_1m": major_1m,
         "major_2m": major_2m,
         "major_3m": major_3m,
         "major_4m": major_4m,
         "local_1m": local_1m,
         "local_2m": local_2m,
+        "local": local_pool[:max_local],
     }
 
 
@@ -1263,7 +1269,7 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v3_active_range_2x"
+            cached_data.get("algo_version") == "v4_tol2_5_period_pure"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
@@ -1294,7 +1300,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v3_active_range_2x",
+        "algo_version": "v4_tol2_5_period_pure",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
@@ -1365,65 +1371,69 @@ def calculate_timeframe_sr(
     if tf in ("1d", "d", "daily"):
         params = {
             "swing_window": 2,
-            "line_tolerance": 50.0,
-            "line_max_spread": 100.0,
+            "line_tolerance": 25.0,
+            "line_max_spread": 50.0,
             "line_min_bounces": 1,
-            "min_price_gap": 40.0,
+            "min_price_gap": 35.0,
             "future_candles": 20,
+            "origin_tag": "1D",
         }
         local_params = None
     elif tf in ("1h", "60m", "1hr", "hourly"):
         params = {
             "swing_window": 2,
-            "line_tolerance": 25.0,
-            "line_max_spread": 50.0,
+            "line_tolerance": 12.0,
+            "line_max_spread": 24.0,
             "line_min_bounces": 2,
-            "min_price_gap": 32.0,
+            "min_price_gap": 24.0,
             "future_candles": 35,
+            "origin_tag": "1H",
         }
         local_params = {
             "days_back": 15,
             "swing_window": 2,
-            "line_tolerance": 20.0,
-            "line_max_spread": 40.0,
-            "min_price_gap": 24.0,
-            "major_clash_gap": 24.0,
+            "line_tolerance": 10.0,
+            "line_max_spread": 20.0,
+            "min_price_gap": 18.0,
+            "major_clash_gap": 18.0,
             "future_candles": 35,
         }
     elif tf in ("15m", "15min"):
         params = {
             "swing_window": 3,
-            "line_tolerance": 10.0,
-            "line_max_spread": 22.0,
+            "line_tolerance": 6.0,
+            "line_max_spread": 12.0,
             "line_min_bounces": 2,
-            "min_price_gap": 20.0,
+            "min_price_gap": 16.0,
             "future_candles": 60,
+            "origin_tag": "15M",
         }
         local_params = {
             "days_back": 10,
             "swing_window": 2,
-            "line_tolerance": 8.0,
-            "line_max_spread": 16.0,
-            "min_price_gap": 14.0,
-            "major_clash_gap": 14.0,
+            "line_tolerance": 5.0,
+            "line_max_spread": 10.0,
+            "min_price_gap": 12.0,
+            "major_clash_gap": 12.0,
             "future_candles": 60,
         }
     else:  # default 5m
         params = {
             "swing_window": 4,
-            "line_tolerance": 5.0,
-            "line_max_spread": 12.0,
+            "line_tolerance": 2.5,
+            "line_max_spread": 5.0,
             "line_min_bounces": 2,
-            "min_price_gap": 14.0,
+            "min_price_gap": 12.0,
             "future_candles": 100,
+            "origin_tag": "5M",
         }
         local_params = {
             "days_back": 10,
             "swing_window": 2,
-            "line_tolerance": 5.0,
-            "line_max_spread": 12.0,
-            "min_price_gap": 12.0,
-            "major_clash_gap": 12.0,
+            "line_tolerance": 2.5,
+            "line_max_spread": 5.0,
+            "min_price_gap": 10.0,
+            "major_clash_gap": 10.0,
             "future_candles": 100,
         }
 
