@@ -317,10 +317,24 @@ def detect_support_resistance(
     support_cands = [l for l in candidate_lines if l.get("is_support")]
     resistance_cands = [l for l in candidate_lines if not l.get("is_support")]
 
-    # Sort each side balancing bounce count and proximity to live price so near levels aren't hidden by distant ones
+    # Sort each side: prioritize levels in the active trading range (within ~600 pts of live price) + bounce count
     if cur_p is not None:
-        support_cands.sort(key=lambda s: (-(s["bounces"] - min(abs(s["avg_price"] - cur_p) / 220.0, 2.5)), abs(s["avg_price"] - cur_p)))
-        resistance_cands.sort(key=lambda r: (-(r["bounces"] - min(abs(r["avg_price"] - cur_p) / 220.0, 2.5)), abs(r["avg_price"] - cur_p)))
+        support_cands.sort(
+            key=lambda s: (
+                1 if abs(s["avg_price"] - cur_p) <= 600.0 else 0,
+                s["bounces"] - min(abs(s["avg_price"] - cur_p) / 120.0, 10.0),
+                -abs(s["avg_price"] - cur_p),
+            ),
+            reverse=True,
+        )
+        resistance_cands.sort(
+            key=lambda r: (
+                1 if abs(r["avg_price"] - cur_p) <= 600.0 else 0,
+                r["bounces"] - min(abs(r["avg_price"] - cur_p) / 120.0, 10.0),
+                -abs(r["avg_price"] - cur_p),
+            ),
+            reverse=True,
+        )
     else:
         support_cands.sort(key=lambda s: -s["bounces"])
         resistance_cands.sort(key=lambda r: -r["bounces"])
@@ -385,10 +399,13 @@ def detect_support_resistance(
             min_p = round(c["min_price"], 2)
             max_p = round(c["max_price"], 2)
             avg_p = round(c["avg_price"], 2)
-            is_support = c["low_bounces"] >= c["high_bounces"]
+            if cur_p is not None:
+                is_support = avg_p < cur_p
+            else:
+                is_support = c["low_bounces"] >= c["high_bounces"]
             role = "Support Zone" if is_support else "Resistance Zone"
             if c["low_bounces"] > 0 and c["high_bounces"] > 0:
-                role = "S/R Flip Zone"
+                role = f"S/R Flip ({'Support' if is_support else 'Resistance'})"
 
             # Dynamic Visibility & Thickness Scaling for S&R Zones (4x to 8x+)
             t_factor = min(max((bounces - 2) / 6.0, 0.0), 1.0)
@@ -425,6 +442,8 @@ def detect_support_resistance(
                 "fill_opacity": fill_op,
                 "remark": f"{role} ({bounces}x) {remark_detail} ₹{min_p:.1f} - ₹{max_p:.1f}",
                 "is_sr_auto": True,
+                "is_support": is_support,
+                "category": "support" if is_support else "resistance",
                 "role": role,
                 "bounces": bounces,
                 "min_price": min_p,
@@ -441,7 +460,16 @@ def detect_support_resistance(
                 "lower_width": round(w * 1.15, 1) if stronger_line == "lower" else round(max(1.5, w * 0.75), 1),
             })
 
-    candidate_rects.sort(key=lambda s: s["bounces"], reverse=True)
+    if cur_p is not None:
+        candidate_rects.sort(
+            key=lambda s: (
+                1 if abs(s["avg_price"] - cur_p) <= 750.0 else 0,
+                s["bounces"] - min(abs(s["avg_price"] - cur_p) / 140.0, 10.0),
+            ),
+            reverse=True,
+        )
+    else:
+        candidate_rects.sort(key=lambda s: s["bounces"], reverse=True)
 
     # 4. Filter Rectangles with >= 7x flips:
     # Major >=7x flip zones are given priority as rectangles.
@@ -941,9 +969,15 @@ def combine_multi_period_sr(
     merged_res = _cluster_side(resistances, is_support=False)
 
     def _side_rank(x: Dict[str, Any]) -> tuple:
-        dist_pen = min(abs(x.get("avg_price", current_price) - current_price) / 220.0, 2.5) if current_price is not None else 0.0
+        if current_price is not None:
+            dist = abs(x.get("avg_price", current_price) - current_price)
+            in_active = 1 if dist <= 650.0 else 0
+            dist_pen = min(dist / 120.0, 12.0)
+        else:
+            in_active = 1
+            dist_pen = 0.0
         eff_score = (2.0 if x.get("is_confluence") else 0.0) + x.get("bounces", 0) - dist_pen
-        return (eff_score, 1 if x.get("is_local") else 0, x.get("bounces", 0))
+        return (in_active, eff_score, 1 if x.get("is_local") else 0, x.get("bounces", 0))
 
     merged_supp.sort(key=_side_rank, reverse=True)
     merged_res.sort(key=_side_rank, reverse=True)
@@ -1229,7 +1263,7 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v2_2x_local8_tol5"
+            cached_data.get("algo_version") == "v3_active_range_2x"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
@@ -1260,7 +1294,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v2_2x_local8_tol5",
+        "algo_version": "v3_active_range_2x",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
