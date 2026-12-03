@@ -9529,7 +9529,8 @@ function showIndicatorLineActionPill(ind, point) {
             const maxUsableHeight = Math.max(100, chartHeight - 28);
             const lastCandle = (activeCandles && activeCandles.length > 0) ? activeCandles[activeCandles.length - 1] : null;
             const lastTime = lastCandle ? lastCandle.time : 0;
-            const forwardTime = lastTime + (100 * 300); // Projected +100 candles forward
+            const dtSecSR = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
+            const forwardTime = lastTime + (100 * dtSecSR); // Projected +100 candles forward
             const forwardX = Math.min(maxUsableWidth, Math.max(maxUsableWidth - 50, timeToX(forwardTime) || maxUsableWidth));
 
             // 1. Support & Resistance Levels (All Timeframes: 5m, 15m, 1h, 1d)
@@ -9542,17 +9543,17 @@ function showIndicatorLineActionPill(ind, point) {
                 const bounces = parseInt(lvl.bounces) || 1;
                 const isLocal = lvl.is_local || (lvl.role && lvl.role.toLowerCase().includes('local'));
 
-                let strokeOpacity = 0.45;
-                let strokeWidth = 1.5;
+                let strokeOpacity = 0.55;
+                let strokeWidth = 1.6;
                 let strokeDash = '4,4';
                 let fillOpacity = 0.08;
                 let filterGlow = 'none';
 
                 if (isLocal) {
-                    strokeOpacity = 0.25;
-                    strokeWidth = 1.0;
-                    strokeDash = '3,3';
-                    fillOpacity = 0.04;
+                    strokeOpacity = Math.min(0.88, 0.52 + Math.max(0, bounces - 2) * 0.12);
+                    strokeWidth = Math.min(2.4, 1.4 + Math.max(0, bounces - 2) * 0.25);
+                    strokeDash = '5,3';
+                    fillOpacity = 0.06;
                 } else if (bounces <= 3) {
                     strokeOpacity = 0.45;
                     strokeWidth = 1.5;
