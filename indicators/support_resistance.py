@@ -167,10 +167,10 @@ def _collect_pivots_and_enrich_clusters(
                 "high_bounces": 1 if p["type"] == "high" else 0,
             })
 
-    # Wick/rejection confirmation within ±wick_tol using O(1) price-bucket lookup (strict ±1-2.2pt on 5m)
-    wick_tol = max(1.5, min(line_tolerance * 0.85, 12.0 if line_tolerance >= 15.0 else 2.2))
+    # Strict wick/rejection confirmation within ±1.0pt on 5m (never >1pt deviation on same line)
+    wick_tol = min(line_tolerance, 1.0) if line_tolerance <= 2.5 else max(1.0, min(line_tolerance * 0.65, 10.0))
     min_bar_sep = max(3, swing_window)
-    bucket_step = max(2.0, wick_tol)
+    bucket_step = max(1.0, wick_tol)
     wick_buckets: Dict[int, List[tuple[int, float, str]]] = {}
 
     for i in range(1, n):
@@ -228,27 +228,26 @@ def _collect_pivots_and_enrich_clusters(
 def detect_support_resistance(
     df: pd.DataFrame,
     swing_window: int = 4,
-    line_tolerance: float = 2.5,
-    rect_tolerance: float = 8.0,
+    line_tolerance: float = 1.0,
+    rect_tolerance: float = 6.0,
     line_min_bounces: int = 2,
     rect_min_bounces: int = 6,
-    line_max_spread: float = 5.0,
-    max_lines: int = 12,
+    line_max_spread: float = 2.0,
+    max_lines: int = 8,
     max_rects: int = 3,
-    min_price_gap: float = 12.0,
+    min_price_gap: float = 14.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     origin_tag: str = "",
 ) -> List[Dict[str, Any]]:
     """
-    Scans historical candles for genuine Support & Resistance lines & flip zones:
-    - Minimum touch threshold: >= 2 bounces (`line_min_bounces=2`) with tight +/- 2.5 pt clustering
-      (spread <= 5.0 pts), including real-time trailing pivots and ±1-2.2 pt wick rejections.
-    - Rectangles for Major Flips (>= 6x bounces).
-    - Balanced ranking prioritizing both bounce strength and proximity to live price.
-    - Clean spacing (`min_price_gap >= 12` pts) with up to 6 Supports & 6 Resistances.
+    Scans historical candles for exact Support & Resistance lines & flip zones:
+    - Strict +/- 1.0 pt tolerance (`line_tolerance=1.0`, `line_max_spread=2.0`) so only touches
+      within ±1 point merge onto the same line.
+    - Minimum touch threshold: >= 2 bounces (`line_min_bounces=2`) with real-time trailing pivots.
+    - Clean spacing (`min_price_gap >= 14` pts) with up to 4 Supports & 4 Resistances.
     """
     if df is None or len(df) < swing_window * 3:
         return []
@@ -510,19 +509,19 @@ def detect_local_support_resistance(
     major_levels: List[Dict[str, Any]],
     days_back: int = 10,
     swing_window: int = 2,
-    line_tolerance: float = 2.5,
-    line_max_spread: float = 5.0,
+    line_tolerance: float = 1.0,
+    line_max_spread: float = 2.0,
     min_bounces: int = 2,
-    max_local: int = 8,
-    min_price_gap: float = 10.0,
-    major_clash_gap: float = 10.0,
+    max_local: int = 4,
+    min_price_gap: float = 12.0,
+    major_clash_gap: float = 12.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """
     Detects short-term Local Support and Resistance lines over recent trading days (last 10 days).
-    Uses a fast 2-bar pivot window, real-time trailing edge detection, and +/- 1-5 pt wick tolerance
-    so recent active intraday S&R levels are reliably detected (up to 8 local lines).
+    Uses a fast 2-bar pivot window, real-time trailing edge detection, and strict +/- 1.0 pt tolerance
+    (max spread <= 2.0 pts, max 4 clean local lines).
     """
     if df_5m is None or df_5m.empty:
         return []
@@ -842,12 +841,12 @@ def combine_sr_levels(
 
 def combine_multi_period_sr(
     periods_with_tags: List[tuple[str, List[Dict[str, Any]]]],
-    price_tolerance: float = 4.0,
+    price_tolerance: float = 1.0,
     current_price: Optional[float] = None,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     max_rects: int = 3,
-    max_total: int = 18,
+    max_total: int = 12,
     confluence_title: str = "Multi-Month Confluence",
     require_min_tags: int = 2,
 ) -> List[Dict[str, Any]]:
@@ -1020,14 +1019,14 @@ def combine_multi_period_sr(
 def calculate_sr_periods(
     df_5m: pd.DataFrame,
     current_price: Optional[float] = None,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     max_rects: int = 3,
     rect_min_bounces: int = 6,
     include_local: bool = True,
-    max_local: int = 8,
+    max_local: int = 4,
     days_back: int = 10,
-    max_total: int = 18,
+    max_total: int = 12,
     future_candles: int = 100,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
@@ -1141,7 +1140,7 @@ def calculate_sr_periods(
     # Pure Multi-Month Confluences computed STRICTLY on Major levels (not diluted by Local lines)
     conf_1_2m = combine_multi_period_sr(
         [("1M", major_1m), ("2M", major_2m)],
-        price_tolerance=4.0,
+        price_tolerance=1.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
@@ -1154,7 +1153,7 @@ def calculate_sr_periods(
 
     conf_1_2_3m = combine_multi_period_sr(
         [("1M", major_1m), ("2M", major_2m), ("3M", major_3m)],
-        price_tolerance=4.0,
+        price_tolerance=1.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
@@ -1167,7 +1166,7 @@ def calculate_sr_periods(
 
     conf_all = combine_multi_period_sr(
         [("1M", major_1m), ("2M", major_2m), ("3M", major_3m), ("4M", major_4m)],
-        price_tolerance=4.0,
+        price_tolerance=1.0,
         current_price=cur_p,
         max_support=max_support,
         max_resistance=max_resistance,
@@ -1202,14 +1201,14 @@ def update_or_get_sr_levels(
     current_price: Optional[float] = None,
     force: bool = False,
     now_dt: Optional[datetime] = None,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     max_rects: int = 3,
     rect_min_bounces: int = 6,
     include_local: bool = True,
-    max_local: int = 8,
+    max_local: int = 4,
     days_back: int = 10,
-    max_total: int = 18,
+    max_total: int = 12,
     future_candles: int = 100,
     filepath: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -1269,7 +1268,7 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v4_tol2_5_period_pure"
+            cached_data.get("algo_version") == "v5_strict_tol1_0"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
@@ -1300,7 +1299,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v4_tol2_5_period_pure",
+        "algo_version": "v5_strict_tol1_0",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
@@ -1344,18 +1343,18 @@ def calculate_timeframe_sr(
     df: pd.DataFrame,
     timeframe: str = "5m",
     current_price: Optional[float] = None,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     max_rects: int = 3,
     include_local: bool = True,
-    max_local: int = 6,
+    max_local: int = 4,
 ) -> List[Dict[str, Any]]:
     """
     Computes Support & Resistance levels tailored specifically to each individual timeframe:
-    - 5m: Real-time intraday levels (4-bar window, 5pt tolerance, min 2 bounces + 8 local).
-    - 15m: Tactical swing barriers (3-bar window, 10pt tolerance, min 2 bounces + local).
-    - 1h: Strategic hourly supply/demand zones (2-bar window, 25pt tolerance, min 2 bounces + local).
-    - 1d: Macro daily structural pivots (2-bar window, 50pt tolerance, min 1-2 bounces).
+    - 5m: Strict ±1.0pt tolerance (4-bar window, max spread 2.0pt, min 2 bounces + up to 4 local).
+    - 15m: Tactical swing barriers (3-bar window, ±2.5pt tolerance, min 2 bounces + local).
+    - 1h: Strategic hourly supply/demand zones (2-bar window, ±5.0pt tolerance, min 2 bounces + local).
+    - 1d: Macro daily structural pivots (2-bar window, ±12.0pt tolerance, min 1-2 bounces).
     """
     if df is None or df.empty:
         return []
@@ -1371,8 +1370,8 @@ def calculate_timeframe_sr(
     if tf in ("1d", "d", "daily"):
         params = {
             "swing_window": 2,
-            "line_tolerance": 25.0,
-            "line_max_spread": 50.0,
+            "line_tolerance": 12.0,
+            "line_max_spread": 24.0,
             "line_min_bounces": 1,
             "min_price_gap": 35.0,
             "future_candles": 20,
@@ -1382,8 +1381,8 @@ def calculate_timeframe_sr(
     elif tf in ("1h", "60m", "1hr", "hourly"):
         params = {
             "swing_window": 2,
-            "line_tolerance": 12.0,
-            "line_max_spread": 24.0,
+            "line_tolerance": 5.0,
+            "line_max_spread": 10.0,
             "line_min_bounces": 2,
             "min_price_gap": 24.0,
             "future_candles": 35,
@@ -1392,8 +1391,8 @@ def calculate_timeframe_sr(
         local_params = {
             "days_back": 15,
             "swing_window": 2,
-            "line_tolerance": 10.0,
-            "line_max_spread": 20.0,
+            "line_tolerance": 4.0,
+            "line_max_spread": 8.0,
             "min_price_gap": 18.0,
             "major_clash_gap": 18.0,
             "future_candles": 35,
@@ -1401,8 +1400,8 @@ def calculate_timeframe_sr(
     elif tf in ("15m", "15min"):
         params = {
             "swing_window": 3,
-            "line_tolerance": 6.0,
-            "line_max_spread": 12.0,
+            "line_tolerance": 2.5,
+            "line_max_spread": 5.0,
             "line_min_bounces": 2,
             "min_price_gap": 16.0,
             "future_candles": 60,
@@ -1411,8 +1410,8 @@ def calculate_timeframe_sr(
         local_params = {
             "days_back": 10,
             "swing_window": 2,
-            "line_tolerance": 5.0,
-            "line_max_spread": 10.0,
+            "line_tolerance": 2.0,
+            "line_max_spread": 4.0,
             "min_price_gap": 12.0,
             "major_clash_gap": 12.0,
             "future_candles": 60,
@@ -1420,20 +1419,20 @@ def calculate_timeframe_sr(
     else:  # default 5m
         params = {
             "swing_window": 4,
-            "line_tolerance": 2.5,
-            "line_max_spread": 5.0,
+            "line_tolerance": 1.0,
+            "line_max_spread": 2.0,
             "line_min_bounces": 2,
-            "min_price_gap": 12.0,
+            "min_price_gap": 14.0,
             "future_candles": 100,
             "origin_tag": "5M",
         }
         local_params = {
             "days_back": 10,
             "swing_window": 2,
-            "line_tolerance": 2.5,
-            "line_max_spread": 5.0,
-            "min_price_gap": 10.0,
-            "major_clash_gap": 10.0,
+            "line_tolerance": 1.0,
+            "line_max_spread": 2.0,
+            "min_price_gap": 12.0,
+            "major_clash_gap": 12.0,
             "future_candles": 100,
         }
 

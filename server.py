@@ -235,13 +235,13 @@ _sr_cache_data = {
 
 def precalculate_sr_levels(
     force: bool = False,
-    max_support: int = 6,
-    max_resistance: int = 6,
+    max_support: int = 4,
+    max_resistance: int = 4,
     max_rects: int = 3,
     rect_min_bounces: int = 6,
-    max_local: int = 8,
+    max_local: int = 4,
     days_back: int = 10,
-    max_total: int = 18,
+    max_total: int = 12,
     future_candles: int = 100,
 ):
     """
@@ -1046,10 +1046,10 @@ async def get_support_resistance_levels(
     period: str = Query("1m", description="S&R calculation period: 1m (last 20 days) or 2m (last 45 days)"),
     force: bool = Query(False, description="Force background recalculation"),
     limit: Optional[int] = Query(None, description="Limit for both support and resistance lines"),
-    max_support: int = Query(6, description="Max support lines (closest to price)"),
-    max_resistance: int = Query(6, description="Max resistance lines (closest to price)"),
+    max_support: int = Query(4, description="Max support lines (closest to price)"),
+    max_resistance: int = Query(4, description="Max resistance lines (closest to price)"),
     max_rects: int = Query(3, description="Max rectangle flip zones (>=6x bounces)"),
-    max_local: int = Query(8, description="Max local lines (recent 10 days)"),
+    max_local: int = Query(4, description="Max local lines (recent 10 days)"),
     days_back: int = Query(10, description="Days back for local S&R"),
     future_candles: int = Query(100, description="Forward candles extension (current candle + next 100)"),
 ):

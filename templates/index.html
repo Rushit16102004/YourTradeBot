@@ -720,7 +720,7 @@
                             <span class="ind-color-dot" style="background: #94a3b8; color: #94a3b8; border: 1px dashed #e2e8f0;"></span>
                             <div>
                                 <div class="ind-name">Local S&R Lines (Recent 10D)</div>
-                                <div class="ind-sub">Dashed Tactical S&R • ±1–2.5 pt Zone</div>
+                                <div class="ind-sub">Dashed Tactical S&R • ±1 pt Exact</div>
                             </div>
                         </div>
                         <label class="modern-switch-wrap" onclick="event.stopPropagation()">
@@ -2277,7 +2277,7 @@
                 if (currentTimeframe !== '5m') {
                     infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe levels computed directly on ${tfUpper} candles.${countSummary}`;
                 } else if (currentSRPeriod === '1m') {
-                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Pure 1M swing S&R barriers (±2.5 pt tolerance).${countSummary}`;
+                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Pure 1M swing S&R barriers (±1 pt tolerance).${countSummary}`;
                 } else if (currentSRPeriod === '2m') {
                     infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Intermediate 2M institutional pivots & flip zones.${countSummary}`;
                 } else if (currentSRPeriod === '3m') {
@@ -2285,7 +2285,7 @@
                 } else if (currentSRPeriod === '4m') {
                     infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Long-term macro institutional barriers.${countSummary}`;
                 } else if (currentSRPeriod === '1_2m' || currentSRPeriod === '1m+2m') {
-                    infoTip.innerHTML = `⚔️ <b>1&2 Month Confluence:</b> Only levels aligned across BOTH 1M and 2M (±4 pt overlap).${countSummary}`;
+                    infoTip.innerHTML = `⚔️ <b>1&2 Month Confluence:</b> Only levels aligned across BOTH 1M and 2M (±1 pt overlap).${countSummary}`;
                 } else if (currentSRPeriod === '1_2_3m') {
                     infoTip.innerHTML = `🛡️ <b>1,2,3 Month Confluence:</b> Multi-horizon barriers aligned across 1M, 2M & 3M.${countSummary}`;
                 } else {
