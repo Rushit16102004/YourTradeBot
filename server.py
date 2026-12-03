@@ -276,27 +276,18 @@ def precalculate_sr_levels(
         future_candles=future_candles,
     )
 
-    try:
-        from RAG.rag_database import RAGDatabase
-        p_dict = res.get("periods", {})
-        if p_dict:
-            for p_tag in ["all", "2m", "4m", "1_2m", "1_2_3m"]:
-                lvls = p_dict.get(p_tag, [])
-                if lvls:
-                    RAGDatabase.get_instance().add_sr_levels(lvls, period_tag=p_tag)
-    except Exception as ex_rag_sync:
-        logger.debug("RAG S&R indexing sync note: %s", ex_rag_sync)
+    def _bg_rag_sr_sync(p_dict_snapshot):
+        try:
+            from RAG.rag_database import RAGDatabase
+            if p_dict_snapshot:
+                for p_tag in ["all", "2m", "4m", "1_2m", "1_2_3m"]:
+                    lvls = p_dict_snapshot.get(p_tag, [])
+                    if lvls:
+                        RAGDatabase.get_instance().add_sr_levels(lvls, period_tag=p_tag)
+        except Exception as ex_rag_sync:
+            logger.debug("RAG S&R indexing sync note: %s", ex_rag_sync)
 
-    try:
-        from RAG.rag_database import RAGDatabase
-        p_dict = res.get("periods", {})
-        if p_dict:
-            for p_tag in ["all", "2m", "4m", "1_2m", "1_2_3m"]:
-                lvls = p_dict.get(p_tag, [])
-                if lvls:
-                    RAGDatabase.get_instance().add_sr_levels(lvls, period_tag=p_tag)
-    except Exception as ex_rag_sync:
-        logger.debug("RAG S&R indexing sync note: %s", ex_rag_sync)
+    threading.Thread(target=_bg_rag_sr_sync, args=(res.get("periods", {}),), daemon=True).start()
 
     with _sr_cache_lock:
         _sr_cache_data = {

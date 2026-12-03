@@ -167,53 +167,60 @@ def _collect_pivots_and_enrich_clusters(
                 "high_bounces": 1 if p["type"] == "high" else 0,
             })
 
-    # Wick/rejection confirmation within ±wick_tol (1-2+ pt up/down variance still counts as touching same level)
+    # Wick/rejection confirmation within ±wick_tol using O(1) price-bucket lookup (1-2+ pt variance counts as same level)
     wick_tol = max(2.5, min(line_tolerance * 0.85, 12.0 if line_tolerance >= 15.0 else 4.2))
     min_bar_sep = max(3, swing_window)
+    bucket_step = max(2.0, wick_tol)
+    wick_buckets: Dict[int, List[tuple[int, float, str]]] = {}
+
+    for i in range(1, n):
+        h_i = float(highs[i])
+        l_i = float(lows[i])
+        c_i = float(closes[i])
+        prev_h = float(highs[i - 1])
+        prev_l = float(lows[i - 1])
+        next_h = float(highs[i + 1]) if i + 1 < n else h_i
+        next_l = float(lows[i + 1]) if i + 1 < n else l_i
+
+        if h_i >= max(prev_h, next_h) - (wick_tol * 0.4) and c_i <= h_i - max(0.5, wick_tol * 0.15):
+            b_k = int(h_i // bucket_step)
+            wick_buckets.setdefault(b_k, []).append((i, h_i, "high"))
+        if l_i <= min(prev_l, next_l) + (wick_tol * 0.4) and c_i >= l_i + max(0.5, wick_tol * 0.15):
+            b_k = int(l_i // bucket_step)
+            wick_buckets.setdefault(b_k, []).append((i, l_i, "low"))
+
     for c in line_clusters:
         avg_p = c["avg_price"]
-        used_indices = sorted(pt["idx"] for pt in c["points"])
-        for i in range(1, n):
+        used_indices = [pt["idx"] for pt in c["points"]]
+        b_center = int(avg_p // bucket_step)
+        candidates = []
+        for bk in (b_center - 1, b_center, b_center + 1):
+            if bk in wick_buckets:
+                candidates.extend(wick_buckets[bk])
+        candidates.sort(key=lambda x: x[0])
+
+        for i, touch_price, touch_type in candidates:
+            if abs(touch_price - avg_p) > wick_tol:
+                continue
             if any(abs(i - u) < min_bar_sep for u in used_indices):
                 continue
-            h_i = float(highs[i])
-            l_i = float(lows[i])
-            c_i = float(closes[i])
-            prev_h = float(highs[i - 1])
-            prev_l = float(lows[i - 1])
-            next_h = float(highs[i + 1]) if i + 1 < n else h_i
-            next_l = float(lows[i + 1]) if i + 1 < n else l_i
-
-            touched_high = (
-                abs(h_i - avg_p) <= wick_tol
-                and h_i >= max(prev_h, next_h) - (wick_tol * 0.4)
-                and c_i <= h_i - max(0.5, wick_tol * 0.15)
-            )
-            touched_low = (
-                abs(l_i - avg_p) <= wick_tol
-                and l_i <= min(prev_l, next_l) + (wick_tol * 0.4)
-                and c_i >= l_i + max(0.5, wick_tol * 0.15)
-            )
-            if touched_high or touched_low:
-                touch_price = h_i if (touched_high and (not touched_low or abs(h_i - avg_p) <= abs(l_i - avg_p))) else l_i
-                touch_type = "high" if touch_price == h_i else "low"
-                new_min = min(c["min_price"], touch_price)
-                new_max = max(c["max_price"], touch_price)
-                if (new_max - new_min) <= line_max_spread:
-                    pt = {"price": touch_price, "type": touch_type, "time": timestamps[i], "idx": i}
-                    c["points"].append(pt)
-                    c["prices"].append(touch_price)
-                    c["avg_price"] = sum(c["prices"]) / len(c["prices"])
-                    c["min_price"] = new_min
-                    c["max_price"] = new_max
-                    c["min_time"] = min(c["min_time"], timestamps[i])
-                    c["max_time"] = max(c["max_time"], timestamps[i])
-                    if touch_type == "low":
-                        c["low_bounces"] += 1
-                    else:
-                        c["high_bounces"] += 1
-                    used_indices.append(i)
-                    avg_p = c["avg_price"]
+            new_min = min(c["min_price"], touch_price)
+            new_max = max(c["max_price"], touch_price)
+            if (new_max - new_min) <= line_max_spread:
+                pt = {"price": touch_price, "type": touch_type, "time": timestamps[i], "idx": i}
+                c["points"].append(pt)
+                c["prices"].append(touch_price)
+                c["avg_price"] = sum(c["prices"]) / len(c["prices"])
+                c["min_price"] = new_min
+                c["max_price"] = new_max
+                c["min_time"] = min(c["min_time"], timestamps[i])
+                c["max_time"] = max(c["max_time"], timestamps[i])
+                if touch_type == "low":
+                    c["low_bounces"] += 1
+                else:
+                    c["high_bounces"] += 1
+                used_indices.append(i)
+                avg_p = c["avg_price"]
 
     return pivots, line_clusters, last_time, bar_sec
 
