@@ -37,6 +37,10 @@ class AngelSmartApiClient:
         self._api_lock = threading.RLock()
         self._last_api_call_ts: float = 0.0
         self._rate_limit_until: float = 0.0
+        self.last_ws_tick_ts: float = 0.0
+        self._ws_running: bool = False
+        self._ws_client = None
+        self._ws_thread: Optional[threading.Thread] = None
 
     def _call_smart_api(self, fn, *args, min_interval: float = 0.40, **kwargs):
         """Serializes SmartAPI HTTP calls with spacing & cooldown to prevent rate-limit errors."""
@@ -367,3 +371,109 @@ class AngelSmartApiClient:
             logger.error("Error fetching real NSE candles: %s", ex)
 
         return None
+
+    def is_ws_tick_fresh(self, max_age_sec: float = 4.0) -> bool:
+        """Returns True when SmartWebSocketV2 delivered a live exchange tick recently."""
+        return self.last_ws_tick_ts > 0 and (time.monotonic() - self.last_ws_tick_ts) <= max_age_sec
+
+    def stop_live_tick_stream(self) -> None:
+        """Stops the SmartWebSocketV2 live streaming thread gracefully."""
+        self._ws_running = False
+        if self._ws_client is not None:
+            try:
+                self._ws_client.close_connection()
+            except Exception:
+                pass
+            self._ws_client = None
+
+    def start_live_tick_stream(
+        self,
+        exchange: str,
+        token: str,
+        on_tick_callback,
+    ) -> None:
+        """
+        Starts an autonomous Angel One SmartWebSocketV2 daemon thread that streams
+        every live exchange LTP tick (<50ms latency) directly into on_tick_callback(price).
+        """
+        if self._ws_running and self._ws_thread and self._ws_thread.is_alive():
+            return
+        try:
+            from SmartApi.smartWebSocketV2 import SmartWebSocketV2
+        except ImportError:
+            logger.debug("SmartWebSocketV2 not available; staying on REST quote polling.")
+            return
+
+        ex_upper = str(exchange or "NSE").upper()
+        ex_type_map = {"NSE": 1, "NFO": 2, "BSE": 3, "BFO": 4, "MCX": 5}
+        ex_type = ex_type_map.get(ex_upper, 1)
+        tok_str = str(token or "99926000")
+        self._ws_running = True
+
+        def _ws_loop():
+            backoff = 2.0
+            while self._ws_running:
+                try:
+                    self.ensure_valid_session()
+                    if not (self.is_connected and self.jwt_token and self.feed_token):
+                        time.sleep(3.0)
+                        continue
+
+                    sws = SmartWebSocketV2(
+                        self.jwt_token,
+                        self.api_key,
+                        self.client_id,
+                        self.feed_token,
+                        max_retry_attempt=2,
+                        retry_strategy=1,
+                        retry_delay=3,
+                        retry_multiplier=2,
+                        retry_duration=20,
+                    )
+                    self._ws_client = sws
+
+                    def _on_open(wsapp):
+                        try:
+                            sws.subscribe("niftytick", 1, [{"exchangeType": ex_type, "tokens": [tok_str]}])
+                            logger.info("SmartWebSocketV2 subscribed live LTP stream for %s:%s", ex_upper, tok_str)
+                        except Exception as e_sub:
+                            logger.debug("SmartWebSocketV2 subscribe error: %s", e_sub)
+
+                    def _on_data(wsapp, message):
+                        try:
+                            if not isinstance(message, dict):
+                                return
+                            raw_ltp = message.get("last_traded_price")
+                            if raw_ltp is None:
+                                return
+                            price = float(raw_ltp) / 100.0
+                            if price > 1000.0:
+                                self.last_ws_tick_ts = time.monotonic()
+                                on_tick_callback(round(price, 2))
+                        except Exception as e_tick:
+                            logger.debug("SmartWebSocketV2 tick callback note: %s", e_tick)
+
+                    def _on_error(wsapp, error):
+                        logger.debug("SmartWebSocketV2 error note: %s", error)
+
+                    def _on_close(wsapp, *args):
+                        logger.debug("SmartWebSocketV2 closed; will reconnect if active.")
+
+                    sws.on_open = _on_open
+                    sws.on_data = _on_data
+                    sws.on_error = _on_error
+                    sws.on_close = _on_close
+
+                    backoff = 2.0
+                    sws.connect()
+                except Exception as e_ws:
+                    logger.debug("SmartWebSocketV2 stream cycle note: %s", e_ws)
+                finally:
+                    self._ws_client = None
+
+                if self._ws_running:
+                    time.sleep(backoff)
+                    backoff = min(15.0, backoff * 1.5)
+
+        self._ws_thread = threading.Thread(target=_ws_loop, daemon=True, name="SmartApiWsTicks")
+        self._ws_thread.start()

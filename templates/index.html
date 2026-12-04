@@ -3610,6 +3610,9 @@
                 item.classList.toggle('active', item.dataset.tf === tf);
             });
             updateMarketStatusAndCandleTimer();
+            if (typeof liveWs !== 'undefined' && liveWs && liveWs.readyState === WebSocket.OPEN) {
+                try { liveWs.send(JSON.stringify({ timeframe: tf })); } catch (e) {}
+            }
             if (!activeCandles || activeCandles.length === 0) {
                 showLoading(true);
             }
@@ -3738,8 +3741,293 @@
             }
         }
 
-        // Ultra-High-Speed Live Candle Delta Polling (~250 bytes instead of 1.5MB)
+        // Ultra-High-Speed Live Tick Streaming (WebSocket + RAF Coalescing + Millisecond Incremental Catch-Up)
         let isFetchingLiveCandle = false;
+        let isCatchingUpCandles = false;
+        let liveWs = null;
+        let liveWsReconnectTimer = null;
+        let liveWsBackoffMs = 1000;
+        let pendingLivePayload = null;
+        let isLiveFrameScheduled = false;
+        let lastLiveTickAtMs = 0;
+
+        function scheduleLiveCandleFrame(data) {
+            pendingLivePayload = data;
+            if (document.hidden) {
+                const p = pendingLivePayload;
+                pendingLivePayload = null;
+                applyLiveCandlePayload(p);
+                return;
+            }
+            if (isLiveFrameScheduled) return;
+            isLiveFrameScheduled = true;
+            requestAnimationFrame(() => {
+                isLiveFrameScheduled = false;
+                if (pendingLivePayload) {
+                    const p = pendingLivePayload;
+                    pendingLivePayload = null;
+                    applyLiveCandlePayload(p);
+                }
+            });
+        }
+
+        function connectLivePriceWebSocket() {
+            if (liveWs && (liveWs.readyState === WebSocket.OPEN || liveWs.readyState === WebSocket.CONNECTING)) {
+                return;
+            }
+            try {
+                const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const tf = typeof currentTimeframe !== 'undefined' ? currentTimeframe : '5m';
+                const wsUrl = `${proto}//${window.location.host}/ws/live?timeframe=${encodeURIComponent(tf)}`;
+                const ws = new WebSocket(wsUrl);
+                liveWs = ws;
+
+                ws.onopen = () => {
+                    liveWsBackoffMs = 1000;
+                    if (liveWsReconnectTimer) {
+                        clearTimeout(liveWsReconnectTimer);
+                        liveWsReconnectTimer = null;
+                    }
+                    try {
+                        ws.send(JSON.stringify({ timeframe: currentTimeframe || '5m' }));
+                    } catch (e) {}
+                };
+
+                ws.onmessage = (evt) => {
+                    try {
+                        const data = JSON.parse(evt.data);
+                        if (!data || data.status !== 'ok') return;
+                        lastLiveTickAtMs = Date.now();
+                        if (!chart || !candleSeries || !activeCandles || activeCandles.length === 0) return;
+                        if (data.timeframe && data.timeframe !== currentTimeframe) return;
+                        scheduleLiveCandleFrame(data);
+                    } catch (e) {}
+                };
+
+                ws.onclose = () => {
+                    if (liveWs === ws) liveWs = null;
+                    if (liveWsReconnectTimer) clearTimeout(liveWsReconnectTimer);
+                    liveWsReconnectTimer = setTimeout(() => {
+                        liveWsReconnectTimer = null;
+                        connectLivePriceWebSocket();
+                    }, liveWsBackoffMs);
+                    liveWsBackoffMs = Math.min(8000, Math.round(liveWsBackoffMs * 1.5));
+                };
+
+                ws.onerror = () => {
+                    try { ws.close(); } catch (e) {}
+                };
+            } catch (e) {
+                console.debug("WebSocket fallback to polling:", e);
+            }
+        }
+
+        async function catchUpMissedCandles() {
+            if (isCatchingUpCandles || isFetchingData) return;
+            if (!chart || !candleSeries || !activeCandles || activeCandles.length === 0) {
+                return fetchData(false);
+            }
+            const lastBar = activeCandles[activeCandles.length - 1];
+            const afterTs = lastBar && lastBar.time ? lastBar.time : 0;
+            isCatchingUpCandles = true;
+            try {
+                const resp = await fetch(`/api/candles/since?timeframe=${encodeURIComponent(currentTimeframe)}&after=${afterTs}`);
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (!data || data.status !== 'ok') return;
+
+                updateUI(data);
+                const inc = Array.isArray(data.candles) ? data.candles : [];
+                if (inc.length >= 200) {
+                    return fetchData(false);
+                }
+
+                let addedNewBar = false;
+                let updatedTail = false;
+                for (const bar of inc) {
+                    if (!bar || !bar.time) continue;
+                    if (currentTimeframe !== '1d') {
+                        const istDate = new Date((bar.time + 19800) * 1000);
+                        const istHour = istDate.getUTCHours();
+                        const istMin = istDate.getUTCMinutes();
+                        if (istHour > 15 || (istHour === 15 && istMin > 10)) continue;
+                    }
+                    const existing = activeCandlesMap ? activeCandlesMap.get(bar.time) : null;
+                    if (existing) {
+                        Object.assign(existing, bar);
+                        candleSeries.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+                        if (smaSeries && bar.mean != null) {
+                            smaSeries.update({ time: bar.time, value: Number(bar.mean) });
+                            smaSeries.lastValue = Number(bar.mean);
+                        }
+                        if (vwapSeries && bar.vwap != null) vwapSeries.update({ time: bar.time, value: Number(bar.vwap) });
+                        if (vwapUpper2Series && bar.vwap_upper_2 != null) vwapUpper2Series.update({ time: bar.time, value: Number(bar.vwap_upper_2) });
+                        if (vwapLower2Series && bar.vwap_lower_2 != null) vwapLower2Series.update({ time: bar.time, value: Number(bar.vwap_lower_2) });
+                        updatedTail = true;
+                    } else if (!activeCandles.length || bar.time > activeCandles[activeCandles.length - 1].time) {
+                        const newBar = Object.assign({}, bar);
+                        activeCandles.push(newBar);
+                        if (activeCandlesMap) activeCandlesMap.set(bar.time, newBar);
+                        if (activeCandles.length > 5000) {
+                            const dropped = activeCandles.shift();
+                            if (dropped && activeCandlesMap) activeCandlesMap.delete(dropped.time);
+                        }
+                        candleSeries.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+                        if (smaSeries && bar.mean != null) {
+                            smaSeries.update({ time: bar.time, value: Number(bar.mean) });
+                            smaSeries.lastValue = Number(bar.mean);
+                        }
+                        if (vwapSeries && bar.vwap != null) vwapSeries.update({ time: bar.time, value: Number(bar.vwap) });
+                        if (vwapUpper2Series && bar.vwap_upper_2 != null) vwapUpper2Series.update({ time: bar.time, value: Number(bar.vwap_upper_2) });
+                        if (vwapLower2Series && bar.vwap_lower_2 != null) vwapLower2Series.update({ time: bar.time, value: Number(bar.vwap_lower_2) });
+                        addedNewBar = true;
+                    }
+                }
+
+                if (addedNewBar || updatedTail) {
+                    const latestBar = activeCandles[activeCandles.length - 1];
+                    lastRenderedCandlesCount = activeCandles.length;
+                    if (addedNewBar) updateFutureWhitespaceSeries();
+                    updateLiveIndicatorsRealtime(latestBar, addedNewBar);
+                    updateYAxisCandleTimerPosition();
+                    if (!isCrosshairHovering) {
+                        updateOHLCVLegend(latestBar);
+                        updateIndicatorPointerValues(null);
+                    }
+                    const ccEl = document.getElementById('candle-count');
+                    if (ccEl) ccEl.innerText = activeCandles.length;
+                    if (addedNewBar) {
+                        if (isSREnabled) fetchSRLevels();
+                        fetchMarketStructureData();
+                        scheduleRenderDrawings();
+                    }
+                }
+                if (Array.isArray(data.signals) && data.signals.length > 0) {
+                    renderSignalMarkers(data.signals);
+                }
+            } catch (err) {
+                console.debug("Incremental candle catch-up note:", err);
+            } finally {
+                isCatchingUpCandles = false;
+            }
+        }
+
+        function applyLiveCandlePayload(data) {
+            if (!data || !data.candle || !chart || !candleSeries || !activeCandles || activeCandles.length === 0) return;
+
+            updateUI(data);
+
+            const live = data.candle;
+
+            if (currentTimeframe !== '1d' && live && live.time) {
+                const istDate = new Date((live.time + 19800) * 1000);
+                const istHour = istDate.getUTCHours();
+                const istMin = istDate.getUTCMinutes();
+                if (istHour > 15 || (istHour === 15 && istMin > 10)) {
+                    return;
+                }
+            }
+
+            const lastIdx = activeCandles.length - 1;
+            const lastC = activeCandles[lastIdx];
+
+            if (lastC && lastC.time === live.time) {
+                const hadRangeExpansion = (live.high > lastC.high || live.low < lastC.low);
+                lastC.open = live.open;
+                lastC.high = live.high;
+                lastC.low = live.low;
+                lastC.close = live.close;
+                lastC.volume = live.volume;
+                lastC.volume_ma = live.volume_ma;
+                lastC.mean = live.mean;
+                lastC.vwap = live.vwap;
+                lastC.vwap_upper_2 = live.vwap_upper_2;
+                lastC.vwap_lower_2 = live.vwap_lower_2;
+                lastC.z = live.z;
+                lastC.slope = live.slope;
+
+                candleSeries.update({
+                    time: lastC.time,
+                    open: lastC.open,
+                    high: lastC.high,
+                    low: lastC.low,
+                    close: lastC.close,
+                });
+                if (activeCandlesMap) activeCandlesMap.set(lastC.time, lastC);
+                updateLiveIndicatorsRealtime(lastC, false);
+                updateYAxisCandleTimerPosition();
+                if (hadRangeExpansion && !document.hidden) {
+                    scheduleRenderDrawings();
+                }
+
+                if (!isCrosshairHovering) {
+                    updateOHLCVLegend(lastC);
+                    updateIndicatorPointerValues(null);
+                }
+            } else if (lastC && live.time > lastC.time) {
+                const dtSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
+                const prevIstDay = new Date((lastC.time + 19800) * 1000).toISOString().slice(0, 10);
+                const liveIstDay = new Date((live.time + 19800) * 1000).toISOString().slice(0, 10);
+                const hasMissedIntradayBars = (currentTimeframe !== '1d') && (prevIstDay === liveIstDay) && ((live.time - lastC.time) > dtSec * 1.15);
+
+                if (hasMissedIntradayBars) {
+                    catchUpMissedCandles();
+                    return;
+                }
+
+                const newBar = {
+                    time: live.time,
+                    open: live.open,
+                    high: live.high,
+                    low: live.low,
+                    close: live.close,
+                    volume: live.volume,
+                    volume_ma: live.volume_ma,
+                    mean: live.mean,
+                    vwap: live.vwap,
+                    vwap_upper_2: live.vwap_upper_2,
+                    vwap_lower_2: live.vwap_lower_2,
+                    z: live.z,
+                    slope: live.slope
+                };
+                activeCandles.push(newBar);
+                if (activeCandlesMap) activeCandlesMap.set(live.time, newBar);
+                if (activeCandles.length > 5000) {
+                    const dropped = activeCandles.shift();
+                    if (dropped && activeCandlesMap) activeCandlesMap.delete(dropped.time);
+                }
+
+                candleSeries.update({
+                    time: newBar.time,
+                    open: newBar.open,
+                    high: newBar.high,
+                    low: newBar.low,
+                    close: newBar.close,
+                });
+                updateFutureWhitespaceSeries();
+                updateYAxisCandleTimerPosition();
+
+                updateLiveIndicatorsRealtime(newBar, true);
+                lastRenderedCandlesCount = activeCandles.length;
+
+                if (typeof updateIndicatorPointerValues === 'function') updateIndicatorPointerValues(null);
+                if (!isCrosshairHovering) updateOHLCVLegend(newBar);
+
+                const ccEl = document.getElementById('candle-count');
+                if (ccEl) ccEl.innerText = activeCandles.length;
+
+                if (isSREnabled) {
+                    fetchSRLevels();
+                }
+                if (!document.hidden) scheduleRenderDrawings();
+
+                setTimeout(() => {
+                    if (!isCatchingUpCandles && !isFetchingData) {
+                        catchUpMissedCandles();
+                    }
+                }, 2500);
+            }
+        }
 
         async function fetchLiveCandle() {
             if (isFetchingLiveCandle || isFetchingData) return;
@@ -3752,124 +4040,8 @@
                 const resp = await fetch(`/api/live-candle?timeframe=${currentTimeframe}`);
                 if (!resp.ok) return;
                 const data = await resp.json();
-                if (!data || !data.candle) return;
-
-                // 1. Update Header UI (LTP, positive/negative colors, +/-% pts, breadth, badge)
-                updateUI(data);
-
-                const live = data.candle;
-
-                // Stop mutating/forming candles past 15:10 IST for intraday sessions
-                if (currentTimeframe !== '1d' && live && live.time) {
-                    const istDate = new Date((live.time + 19800) * 1000);
-                    const istHour = istDate.getUTCHours();
-                    const istMin = istDate.getUTCMinutes();
-                    if (istHour > 15 || (istHour === 15 && istMin > 10)) {
-                        return;
-                    }
-                }
-
-                // 2. Incremental Candle Update into Lightweight Chart
-                const lastIdx = activeCandles.length - 1;
-                const lastC = activeCandles[lastIdx];
-
-                if (lastC && lastC.time === live.time) {
-                    // Update current forming candle in-place with authoritative server OHLCV + indicators
-                    lastC.open = live.open;
-                    lastC.high = live.high;
-                    lastC.low = live.low;
-                    lastC.close = live.close;
-                    lastC.volume = live.volume;
-                    lastC.volume_ma = live.volume_ma;
-                    lastC.mean = live.mean;
-                    lastC.vwap = live.vwap;
-                    lastC.vwap_upper_2 = live.vwap_upper_2;
-                    lastC.vwap_lower_2 = live.vwap_lower_2;
-                    lastC.z = live.z;
-                    lastC.slope = live.slope;
-
-                    // 1s Live Price Tick: Update forming candle & ALL active indicators in real time!
-                    candleSeries.update({
-                        time: lastC.time,
-                        open: lastC.open,
-                        high: lastC.high,
-                        low: lastC.low,
-                        close: lastC.close,
-                    });
-                    if (activeCandlesMap) activeCandlesMap.set(lastC.time, lastC);
-                    updateLiveIndicatorsRealtime(lastC, false);
-                    updateYAxisCandleTimerPosition();
-                    scheduleRenderDrawings();
-
-                    // Real-time OHLCV legend update on every 1-second live tick
-                    if (!isCrosshairHovering) {
-                        updateOHLCVLegend(lastC);
-                        updateIndicatorPointerValues(null);
-                    }
-                } else if (lastC && live.time > lastC.time) {
-                    const dtSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
-                    const prevIstDay = new Date((lastC.time + 19800) * 1000).toISOString().slice(0, 10);
-                    const liveIstDay = new Date((live.time + 19800) * 1000).toISOString().slice(0, 10);
-                    const hasMissedIntradayBars = (currentTimeframe !== '1d') && (prevIstDay === liveIstDay) && ((live.time - lastC.time) > dtSec * 1.15);
-
-                    // A new candle has started!
-                    const newBar = {
-                        time: live.time,
-                        open: live.open,
-                        high: live.high,
-                        low: live.low,
-                        close: live.close,
-                        volume: live.volume,
-                        volume_ma: live.volume_ma,
-                        mean: live.mean,
-                        vwap: live.vwap,
-                        vwap_upper_2: live.vwap_upper_2,
-                        vwap_lower_2: live.vwap_lower_2,
-                        z: live.z,
-                        slope: live.slope
-                    };
-                    activeCandles.push(newBar);
-                    if (activeCandlesMap) activeCandlesMap.set(live.time, newBar);
-                    if (activeCandles.length > 5000) {
-                        const dropped = activeCandles.shift();
-                        if (dropped && activeCandlesMap) activeCandlesMap.delete(dropped.time);
-                    }
-
-                    candleSeries.update({
-                        time: newBar.time,
-                        open: newBar.open,
-                        high: newBar.high,
-                        low: newBar.low,
-                        close: newBar.close,
-                    });
-                    updateFutureWhitespaceSeries();
-                    updateYAxisCandleTimerPosition();
-
-                    // Immediately update SMA, VWAP, Bands, Overlays, Dynamic Indicators & Oscillators on new candle!
-                    updateLiveIndicatorsRealtime(newBar, true);
-                    lastRenderedCandlesCount = activeCandles.length;
-
-                    if (typeof updateIndicatorPointerValues === 'function') updateIndicatorPointerValues(null);
-                    if (!isCrosshairHovering) updateOHLCVLegend(newBar);
-
-                    const ccEl = document.getElementById('candle-count');
-                    if (ccEl) ccEl.innerText = activeCandles.length;
-
-                    if (isSREnabled) {
-                        fetchSRLevels();
-                    }
-                    if (hasMissedIntradayBars) {
-                        // Tab was backgrounded/throttled and missed closed candle(s): backfill full series cleanly
-                        fetchData(false);
-                    } else {
-                        // Refresh closed-bar signals, indicators & BoS/CHoCH shortly after backend finishes bar close sync
-                        setTimeout(() => {
-                            if (!document.hidden && !isFetchingData) {
-                                fetchData(false);
-                            }
-                        }, 2500);
-                    }
-                }
+                lastLiveTickAtMs = Date.now();
+                applyLiveCandlePayload(data);
             } catch (err) {
                 // Ignore silent network fluctuation
             } finally {
@@ -4159,10 +4331,11 @@
                     vwapLower2Series.update({ time: targetBar.time, value: Number(targetBar.vwap_lower_2) });
                 }
 
-                // 2. Built-in Overlays (EMA 9/20/50, SMA 200, BB)
+                // 2. Built-in Overlays (EMA 9/20/50, SMA 200, BB) using tail window (~20x faster per tick)
+                const tail260 = activeCandles.length > 260 ? activeCandles.slice(-260) : activeCandles;
                 if (typeof indConfig !== 'undefined') {
                     if (ema9Series && indConfig.ema9_enabled) {
-                        const d = calculateEMA(activeCandles, indConfig.ema9_len || 9);
+                        const d = calculateEMA(tail260, indConfig.ema9_len || 9);
                         if (d.length > 0) {
                             const last = d[d.length - 1];
                             ema9Series.update(last);
@@ -4170,7 +4343,7 @@
                         }
                     }
                     if (ema20Series && indConfig.ema20_enabled) {
-                        const d = calculateEMA(activeCandles, indConfig.ema20_len || 20);
+                        const d = calculateEMA(tail260, indConfig.ema20_len || 20);
                         if (d.length > 0) {
                             const last = d[d.length - 1];
                             ema20Series.update(last);
@@ -4178,7 +4351,7 @@
                         }
                     }
                     if (ema50Series && indConfig.ema50_enabled) {
-                        const d = calculateEMA(activeCandles, indConfig.ema50_len || 50);
+                        const d = calculateEMA(tail260, indConfig.ema50_len || 50);
                         if (d.length > 0) {
                             const last = d[d.length - 1];
                             ema50Series.update(last);
@@ -4220,7 +4393,8 @@
                             }
                         } else if (type === 'ema' && ind.series) {
                             const len = ind.length || 14;
-                            const d = calculateEMA(activeCandles, len);
+                            const emaSlice = activeCandles.length > Math.max(260, len * 6) ? activeCandles.slice(-Math.max(260, len * 6)) : activeCandles;
+                            const d = calculateEMA(emaSlice, len);
                             if (d.length > 0) {
                                 const last = d[d.length - 1];
                                 ind.series.update(last);
@@ -4295,11 +4469,11 @@
                     });
                 }
 
-                // 4. Active Sub-Chart Oscillator (RSI, StochRSI, MACD, ATR, ADX)
+                // 4. Active Sub-Chart Oscillator (RSI, StochRSI, MACD, ATR, ADX) on tail window
                 if (typeof anyOscillatorEnabled === 'function' && anyOscillatorEnabled() && subChart && typeof indConfig !== 'undefined') {
                     const activeOsc = indConfig.active_oscillator;
                     if (activeOsc === 'rsi' && rsiSeries) {
-                        const d = calculateRSI(activeCandles, indConfig.rsi_len || 14);
+                        const d = calculateRSI(tail260, indConfig.rsi_len || 14);
                         if (d.length > 0) {
                             const last = d[d.length - 1];
                             rsiSeries.update(last);
@@ -4308,7 +4482,7 @@
                             lastCalculatedRSI = last.value;
                         }
                     } else if (activeOsc === 'stochrsi' && stochKSeries && stochDSeries) {
-                        const sData = calculateStochRSI(activeCandles, indConfig.stoch_rsi_len || indConfig.rsi_len || 14, indConfig.stoch_len || 14, indConfig.stoch_k || 3, indConfig.stoch_d || 3);
+                        const sData = calculateStochRSI(tail260, indConfig.stoch_rsi_len || indConfig.rsi_len || 14, indConfig.stoch_len || 14, indConfig.stoch_k || 3, indConfig.stoch_d || 3);
                         if (sData.k.length > 0) {
                             const lk = sData.k[sData.k.length - 1];
                             stochKSeries.update(lk);
@@ -4319,7 +4493,7 @@
                             lastCalculatedStochRSI = { k: lk.value, d: ld ? ld.value : 0 };
                         }
                     } else if (activeOsc === 'macd' && macdLineSeries && macdSignalSeries && macdHistSeries) {
-                        const md = calculateMACD(activeCandles, indConfig.macd_fast || 12, indConfig.macd_slow || 26, indConfig.macd_signal || 9);
+                        const md = calculateMACD(tail260, indConfig.macd_fast || 12, indConfig.macd_slow || 26, indConfig.macd_signal || 9);
                         if (md.macd.length > 0) {
                             const lm = md.macd[md.macd.length - 1];
                             const ls = md.signal[md.signal.length - 1];
@@ -4331,14 +4505,14 @@
                             lastCalculatedMACD = { macd: lm.value, signal: ls ? ls.value : 0, hist: lh ? lh.value : 0 };
                         }
                     } else if (activeOsc === 'atr' && atrSeries) {
-                        const ad = calculateATR(activeCandles, indConfig.atr_len || 14);
+                        const ad = calculateATR(tail260, indConfig.atr_len || 14);
                         if (ad.length > 0) {
                             const last = ad[ad.length - 1];
                             atrSeries.update(last);
                             lastCalculatedATR = last.value;
                         }
                     } else if (activeOsc === 'adx' && adxSeries && plusDISeries && minusDISeries) {
-                        const ax = calculateADX(activeCandles, indConfig.adx_len || 14);
+                        const ax = calculateADX(tail260, indConfig.adx_len || 14);
                         if (ax.adx.length > 0) {
                             const la = ax.adx[ax.adx.length - 1];
                             const lp = ax.plusDI[ax.plusDI.length - 1];
@@ -14159,34 +14333,46 @@ function showIndicatorLineActionPill(ind, point) {
                 isFetchingMacro = false;
             }
         }
-            // 6. Ultra-Fast Live Candle Tick & Indicators stream every 1s (~250 bytes tick update)
+            // 6. Real-Time WebSocket Tick Stream (updates continuously even in background tabs)
+            connectLivePriceWebSocket();
             let lastVisibilityResyncMs = Date.now();
+            let lastSlowMetricsSyncMs = Date.now();
+
+            // Fallback REST tick ONLY when WebSocket is disconnected or hasn't received a frame recently
             setInterval(() => {
-                if (!document.hidden) {
-                    const nowMs = Date.now();
-                    if (nowMs - lastVisibilityResyncMs > 8000) {
-                        lastVisibilityResyncMs = nowMs;
-                        fetchData(false);
-                        fetchMacroMetrics();
-                        fetchDetectedPatterns();
-                        return;
+                const wsHealthy = liveWs && liveWs.readyState === WebSocket.OPEN && (Date.now() - lastLiveTickAtMs) < 3500;
+                if (!wsHealthy) {
+                    if (typeof liveWs === 'undefined' || !liveWs || liveWs.readyState === WebSocket.CLOSED) {
+                        connectLivePriceWebSocket();
                     }
-                    lastVisibilityResyncMs = nowMs;
                     fetchLiveCandle();
                 }
-            }, 1000);
+            }, 1500);
 
-            // 6.1 Automatic Full Catch-Up Sync whenever returning from inactive/backgrounded tab or window blur
+            // 6.1 Instant Zero-Lag Catch-Up when switching back to this tab (uses 3KB /api/candles/since instead of 1.5MB full reload)
             function handleTabResumeCatchup() {
                 if (document.hidden) return;
                 const nowMs = Date.now();
-                if (nowMs - lastVisibilityResyncMs > 3000) {
-                    lastVisibilityResyncMs = nowMs;
-                    fetchData(false);
-                    fetchMacroMetrics();
-                    fetchDetectedPatterns();
+                if (nowMs - lastVisibilityResyncMs < 1500) return;
+                lastVisibilityResyncMs = nowMs;
+
+                if (!liveWs || liveWs.readyState !== WebSocket.OPEN) {
+                    connectLivePriceWebSocket();
+                }
+                if (nowMs - lastLiveTickAtMs > 2500) {
+                    catchUpMissedCandles();
                 } else {
-                    fetchLiveCandle();
+                    scheduleRenderDrawings();
+                }
+
+                if (nowMs - lastSlowMetricsSyncMs > 12000) {
+                    lastSlowMetricsSyncMs = nowMs;
+                    setTimeout(() => {
+                        if (!document.hidden) {
+                            fetchMacroMetrics();
+                            fetchDetectedPatterns();
+                        }
+                    }, 350);
                 }
             }
             document.addEventListener('visibilitychange', () => {
@@ -14202,8 +14388,11 @@ function showIndicatorLineActionPill(ind, point) {
             fetchMacroMetrics();
             fetchDetectedPatterns();
             setInterval(() => {
-                fetchMacroMetrics();
-                fetchDetectedPatterns();
+                if (!document.hidden) {
+                    lastSlowMetricsSyncMs = Date.now();
+                    fetchMacroMetrics();
+                    fetchDetectedPatterns();
+                }
             }, 10000);
 
             // 7.1 Real-Time High-Impact News Sentiment updated every 30s!
