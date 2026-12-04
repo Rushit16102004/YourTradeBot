@@ -9321,9 +9321,10 @@ function showIndicatorLineActionPill(ind, point) {
                 const shapeIds = [];
                 pat.drawing_shapes.forEach(shape => {
                     const uniqueId = shape.id + '_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+                    const rawRemark = (shape.remark || '').replace(/^\[(5M|15M|1H|1D)\]\s*/i, '').trim();
                     const remarkLabel = isCrossTF 
-                        ? (shape.remark ? `${tfPrefix} ${shape.remark}` : `${tfPrefix} ${pat.name}`)
-                        : (shape.remark || pat.name);
+                        ? `${tfPrefix} ${rawRemark || pat.name}`
+                        : (rawRemark || pat.name);
 
                     const newShape = Object.assign({}, shape, {
                         id: uniqueId,
