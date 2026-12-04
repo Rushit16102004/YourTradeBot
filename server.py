@@ -560,8 +560,12 @@ async def get_market_data(
 
     # High-Performance Fast Return: If market state hasn't changed, return cached payload in 0.1ms
     last_idx_str = str(df.index[-1]) if not df.empty else ""
+    last_ohlc_sig = (
+        f"{round(float(df['open'].iloc[-1]), 2)}_{round(float(df['high'].iloc[-1]), 2)}_{round(float(df['low'].iloc[-1]), 2)}_{round(float(df['close'].iloc[-1]), 2)}"
+        if not df.empty else ""
+    )
     cur_chg = round(float(snapshot.get("change", 0.0)), 2)
-    cache_key = f"{timeframe}_{len(df)}_{last_idx_str}_{round(cur_price, 2)}_{cur_chg}_{state.signal if state else 0}_{len(history)}"
+    cache_key = f"{timeframe}_{len(df)}_{last_idx_str}_{last_ohlc_sig}_{round(cur_price, 2)}_{cur_chg}_{state.signal if state else 0}_{len(history)}"
     if not force and cache_key in _market_data_cache:
         return JSONResponse(content=_market_data_cache[cache_key])
 

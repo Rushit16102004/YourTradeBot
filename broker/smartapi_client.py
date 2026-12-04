@@ -4,6 +4,8 @@ and historical candle queries with high-fidelity NSE market feed fallback.
 """
 import os
 import logging
+import threading
+import time
 import pyotp
 import pytz
 from datetime import datetime, timedelta
@@ -31,6 +33,28 @@ class AngelSmartApiClient:
         self.jwt_token = None
         self.is_connected = False
         self.last_auth_date = None
+        self.last_candle_source: str = "init"
+        self._api_lock = threading.RLock()
+        self._last_api_call_ts: float = 0.0
+        self._rate_limit_until: float = 0.0
+
+    def _call_smart_api(self, fn, *args, min_interval: float = 0.40, **kwargs):
+        """Serializes SmartAPI HTTP calls with spacing & cooldown to prevent rate-limit errors."""
+        with self._api_lock:
+            now_m = time.monotonic()
+            if now_m < self._rate_limit_until:
+                raise RuntimeError("SmartAPI cooldown active after rate limit")
+            wait_gap = min_interval - (now_m - self._last_api_call_ts)
+            if wait_gap > 0:
+                time.sleep(wait_gap)
+            self._last_api_call_ts = time.monotonic()
+            try:
+                return fn(*args, **kwargs)
+            except Exception as ex:
+                msg = str(ex).lower()
+                if "exceeding access rate" in msg or "access denied" in msg or "rate" in msg:
+                    self._rate_limit_until = time.monotonic() + 3.0
+                raise
 
     def ensure_valid_session(self) -> bool:
         """
@@ -88,7 +112,13 @@ class AngelSmartApiClient:
             pass
         return None
 
-    def get_live_quote(self, exchange: str = "NSE", token: str = "99926000", symbol: str = "Nifty 50") -> Optional[Dict[str, Any]]:
+    def get_live_quote(
+        self,
+        exchange: str = "NSE",
+        token: str = "99926000",
+        symbol: str = "Nifty 50",
+        allow_yf_fallback: bool = True,
+    ) -> Optional[Dict[str, Any]]:
         """
         Fetches live quote data directly from Angel One SmartAPI:
         - ltp: Live Traded Price / Pre-Market Discovered Price
@@ -101,13 +131,13 @@ class AngelSmartApiClient:
 
         if self.is_connected and self.smart_connect:
             try:
-                res = self.smart_connect.ltpData(exchange, symbol, str(token))
+                res = self._call_smart_api(self.smart_connect.ltpData, exchange, symbol, str(token), min_interval=0.38)
                 # Auto-recover on daily token expiry (AG8001 / Invalid Token)
                 if res and (res.get("errorCode") == "AG8001" or "Invalid Token" in str(res.get("message", ""))):
                     logger.warning("Angel One session token expired (AG8001). Re-authenticating immediately...")
                     self.is_connected = False
                     if self.authenticate():
-                        res = self.smart_connect.ltpData(exchange, symbol, str(token))
+                        res = self._call_smart_api(self.smart_connect.ltpData, exchange, symbol, str(token), min_interval=0.38)
 
                 if res and res.get("status") and res.get("data"):
                     d = res["data"]
@@ -125,10 +155,10 @@ class AngelSmartApiClient:
                             "low": low_p if low_p > 1000.0 else None,
                         }
             except Exception as e:
-                logger.error("Error fetching live quote from Angel One: %s", e)
+                logger.debug("Error fetching live quote from Angel One: %s", e)
 
-        # Seamless live market fallback if Angel One is momentarily unavailable (NIFTY 50 only)
-        if str(token) == "99926000" or "nifty" in str(symbol).lower():
+        # Seamless live market fallback if requested (skipped in high-frequency tick loop to avoid blocking)
+        if allow_yf_fallback and (str(token) == "99926000" or "nifty" in str(symbol).lower()):
             fallback_ltp = self._get_fallback_live_ltp()
             if fallback_ltp and fallback_ltp > 1000.0:
                 return {
@@ -159,11 +189,11 @@ class AngelSmartApiClient:
         # 1. Official Angel One SmartAPI India VIX quote
         if self.is_connected and self.smart_connect:
             try:
-                res = self.smart_connect.ltpData("NSE", "INDIA VIX", "99926009")
+                res = self._call_smart_api(self.smart_connect.ltpData, "NSE", "INDIA VIX", "99926009", min_interval=0.38)
                 if res and (res.get("errorCode") == "AG8001" or "Invalid Token" in str(res.get("message", ""))):
                     self.is_connected = False
                     if self.authenticate():
-                        res = self.smart_connect.ltpData("NSE", "INDIA VIX", "99926009")
+                        res = self._call_smart_api(self.smart_connect.ltpData, "NSE", "INDIA VIX", "99926009", min_interval=0.38)
 
                 if res and res.get("status") and res.get("data"):
                     val = float(res["data"].get("ltp", 0.0))
@@ -190,6 +220,54 @@ class AngelSmartApiClient:
 
         return 17.10
 
+    def get_today_live_candles(
+        self,
+        exchange: str = "NSE",
+        token: str = "99926000",
+        interval: str = "FIVE_MINUTE",
+    ) -> Optional[pd.DataFrame]:
+        """
+        Fetches ONLY today's official exchange 5m OHLC candles from Angel One SmartAPI
+        (including the currently forming bar's true exchange Open/High/Low/Close)
+        so live forming wicks and opens match TradingView/Angel One 1:1.
+        Returns None on rate-limit/offline (never downgrades to Yahoo).
+        """
+        self.ensure_valid_session()
+        if not (self.is_connected and self.smart_connect):
+            return None
+        try:
+            now_ist = datetime.now(IST)
+            from_date = now_ist.strftime("%Y-%m-%d 09:15")
+            to_date = now_ist.strftime("%Y-%m-%d %H:%M")
+            params = {
+                "exchange": exchange,
+                "symboltoken": str(token),
+                "interval": interval,
+                "fromdate": from_date,
+                "todate": to_date,
+            }
+            resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
+            if resp and (resp.get("errorCode") == "AG8001" or "Invalid Token" in str(resp.get("message", ""))):
+                self.is_connected = False
+                if self.authenticate():
+                    resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
+            if resp and resp.get("status") and resp.get("data"):
+                cols = ["timestamp", "open", "high", "low", "close", "volume"]
+                df = pd.DataFrame(resp["data"], columns=cols)
+                df["timestamp"] = pd.to_datetime(df["timestamp"])
+                if df["timestamp"].dt.tz is None:
+                    df["timestamp"] = df["timestamp"].dt.tz_localize(IST)
+                else:
+                    df["timestamp"] = df["timestamp"].dt.tz_convert(IST)
+                df.set_index("timestamp", inplace=True)
+                times = df.index.strftime("%H:%M")
+                df = df[(times >= "09:15") & (times <= "15:10")].copy()
+                self.last_candle_source = "smartapi"
+                return df
+        except Exception as ex:
+            logger.debug("Today SmartAPI candle reconcile note: %s", ex)
+        return None
+
     def get_historical_candles(self, exchange: str = "NSE", token: str = "99926000", interval: str = "FIVE_MINUTE", days: int = 90) -> pd.DataFrame:
         """
         Fetches official historical candles for the specified number of days (default: 90 days / 4 months).
@@ -214,23 +292,28 @@ class AngelSmartApiClient:
                     "fromdate": from_date,
                     "todate": to_date
                 }
-                resp = self.smart_connect.getCandleData(params)
+                resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
                 # Auto-recover on daily token expiry (AG8001 / Invalid Token)
                 if resp and (resp.get("errorCode") == "AG8001" or "Invalid Token" in str(resp.get("message", ""))):
                     logger.warning("Angel One token expired during getCandleData. Re-authenticating immediately...")
                     self.is_connected = False
                     if self.authenticate():
-                        resp = self.smart_connect.getCandleData(params)
+                        resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
 
                 if resp and resp.get("status") and resp.get("data"):
                     cols = ["timestamp", "open", "high", "low", "close", "volume"]
                     df = pd.DataFrame(resp["data"], columns=cols)
                     df["timestamp"] = pd.to_datetime(df["timestamp"])
+                    if df["timestamp"].dt.tz is None:
+                        df["timestamp"] = df["timestamp"].dt.tz_localize(IST)
+                    else:
+                        df["timestamp"] = df["timestamp"].dt.tz_convert(IST)
                     df.set_index("timestamp", inplace=True)
                     times = df.index.strftime("%H:%M")
                     df = df[(times >= "09:15") & (times <= "15:10")].copy()
                     unique_days = sorted(df.index.normalize().unique())[-days:]
                     df = df[df.index.normalize().isin(unique_days)].copy()
+                    self.last_candle_source = "smartapi"
                     logger.info("Loaded %d historical %s candles directly from Angel One SmartAPI", len(df), smart_interval)
                     return df
             except Exception as ex:
@@ -277,6 +360,7 @@ class AngelSmartApiClient:
                 # Retain strictly the requested days (e.g. last 90 days for 4m)
                 unique_days = sorted(df_real.index.normalize().unique())[-days:]
                 df_real = df_real[df_real.index.normalize().isin(unique_days)].copy()
+                self.last_candle_source = "yfinance"
                 logger.info("Loaded %d real NIFTY 50 (%s) candles from NSE feed matching TradingView (%d trading days)", len(df_real), yf_interval, len(unique_days))
                 return df_real[["open", "high", "low", "close", "volume"]]
         except Exception as ex:

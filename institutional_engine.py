@@ -191,7 +191,7 @@ class InstitutionalEngine:
         """
         now = time.time()
         with self._cache_lock:
-            if self._stock_cache and (now - self._last_stock_fetch_ts < 20.0):
+            if self._stock_cache and (now - self._last_stock_fetch_ts < 45.0):
                 return self._stock_cache
 
         stocks_result = []

@@ -305,7 +305,15 @@ class CandleCacheManager:
             agg_rules["volume"] = "sum"
 
         try:
-            res = df_base.resample(rule, closed="left", label="left").agg(agg_rules).dropna(subset=["close"])
+            if tf in ("1d", "d"):
+                res = df_base.resample(rule, closed="left", label="left").agg(agg_rules).dropna(subset=["close"])
+            else:
+                # Align intraday resamples (especially 1h & 30m) strictly to NSE 09:15 IST session open
+                res = (
+                    df_base.resample(rule, closed="left", label="left", origin="start_day", offset="15min")
+                    .agg(agg_rules)
+                    .dropna(subset=["close"])
+                )
             return res
         except Exception as e:
             logger.warning("Error resampling timeframe %s: %s", timeframe, e)

@@ -189,6 +189,8 @@ class BackgroundTradingEngine:
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._is_syncing: bool = False
+        self._is_reconciling: bool = False
+        self._quote_fail_streak: int = 0
 
         # Seed 4 months initial data (1st Priority: RAM Cache / CSV fallback)
         cached_df = self.cache_mgr.get_candles(self.api_cfg.symbol, "5m")
@@ -452,6 +454,99 @@ class BackgroundTradingEngine:
         finally:
             self._is_syncing = False
 
+    def _reconcile_today_candles_async(self):
+        """
+        Periodically reconciles today's intraday candles (including currently forming 5m candle O/H/L/C)
+        directly against Angel One getCandleData so wicks and opens match TradingView 1:1 without waiting 5 minutes.
+        """
+        if getattr(self, "_is_reconciling", False) or getattr(self, "_is_syncing", False):
+            return
+        if not self.client or self.api_cfg.is_mock_mode:
+            return
+        self._is_reconciling = True
+        try:
+            df_today = self.client.get_today_live_candles(
+                self.api_cfg.exchange,
+                self.api_cfg.token,
+                interval="FIVE_MINUTE",
+            )
+            if df_today is None or df_today.empty:
+                return
+            df_today = sanitize_intraday_df(df_today, "5m")
+            if df_today is None or df_today.empty:
+                return
+
+            with self.state_lock:
+                if self.latest_df_5m.empty:
+                    return
+                base = self.latest_df_5m.copy()
+                last_live_ltp = self.latest_price
+                now_ist = datetime.now(IST)
+                curr_bucket = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
+                base_tz = pd.to_datetime(base.index).tz
+
+                changed = False
+                for ts, row in df_today.iterrows():
+                    ts_pdt = pd.to_datetime(ts)
+                    if base_tz is None and ts_pdt.tzinfo is not None:
+                        ts_cmp = ts_pdt.tz_convert(IST).replace(tzinfo=None)
+                        curr_b_cmp = curr_bucket.replace(tzinfo=None)
+                    else:
+                        ts_cmp = ts_pdt.tz_convert(IST) if ts_pdt.tzinfo else IST.localize(ts_pdt)
+                        curr_b_cmp = curr_bucket
+
+                    o_v = round(float(row["open"]), 2)
+                    h_v = round(float(row["high"]), 2)
+                    l_v = round(float(row["low"]), 2)
+                    c_v = round(float(row["close"]), 2)
+
+                    if ts_cmp in base.index:
+                        if ts_cmp == curr_b_cmp:
+                            # For live forming bar: take exact exchange Open, max High, min Low; keep fresher tick Close if active
+                            cur_c = float(base.at[ts_cmp, "close"])
+                            base.at[ts_cmp, "open"] = o_v
+                            base.at[ts_cmp, "high"] = max(h_v, float(base.at[ts_cmp, "high"]))
+                            base.at[ts_cmp, "low"] = min(l_v, float(base.at[ts_cmp, "low"]))
+                            if last_live_ltp and last_live_ltp > 1000.0 and abs(cur_c - last_live_ltp) < 0.05:
+                                base.at[ts_cmp, "high"] = max(float(base.at[ts_cmp, "high"]), last_live_ltp)
+                                base.at[ts_cmp, "low"] = min(float(base.at[ts_cmp, "low"]), last_live_ltp)
+                                base.at[ts_cmp, "close"] = last_live_ltp
+                            else:
+                                base.at[ts_cmp, "close"] = c_v
+                        else:
+                            # For closed bars today: Angel One historical candle OHLC is authoritative!
+                            base.at[ts_cmp, "open"] = o_v
+                            base.at[ts_cmp, "high"] = h_v
+                            base.at[ts_cmp, "low"] = l_v
+                            base.at[ts_cmp, "close"] = c_v
+                        changed = True
+                    else:
+                        new_r = base.iloc[-1].copy()
+                        new_r["open"] = o_v
+                        new_r["high"] = h_v
+                        new_r["low"] = l_v
+                        new_r["close"] = c_v
+                        real_vol = get_volume_aggregator().get_volume_for_bucket(ts_cmp)
+                        new_r["volume"] = real_vol if real_vol is not None and real_vol > 0 else 0.0
+                        base.loc[ts_cmp] = new_r
+                        changed = True
+
+                if changed:
+                    base = base.sort_index()
+                    # Recompute live tail indicators (mean, std, z, slope, vwap, bands) across today cleanly
+                    if len(base) >= 20:
+                        tail_n = min(len(base), 90)
+                        tail_df = compute_all_indicators(base.iloc[-tail_n:], self.strat_cfg)
+                        for col in ("mean", "std", "z", "slope", "volume_ma_20", "vwap", "vwap_std", "vwap_upper_1", "vwap_lower_1", "vwap_upper_2", "vwap_lower_2"):
+                            if col in tail_df.columns:
+                                base.loc[tail_df.index, col] = tail_df[col]
+                    self.latest_df_5m = base
+                    self.last_sync_time = now_ist
+        except Exception as ex_rec:
+            logger.debug("Reconcile today candles note: %s", ex_rec)
+        finally:
+            self._is_reconciling = False
+
     def _run_loop(self):
         """Continuous loop checking live tick & 5-minute clock boundary."""
         logger.info("Background evaluation loop active.")
@@ -518,16 +613,25 @@ class BackgroundTradingEngine:
                         if not sess["is_pre_market"]:
                             threading.Thread(target=self._run_async_sync_and_evaluate, daemon=True).start()
 
-                # Periodic live tick polling every 2 seconds
+                # Reconcile today's official SmartAPI O/H/L/C every ~10 seconds during regular session (09:15 - 15:10 IST)
                 tick_counter += 1
-                if tick_counter % 30 == 0 and self.client:
-                    try:
-                        rv = self.client.get_live_vix()
-                        if rv and rv > 0:
-                            with self.state_lock:
-                                self.latest_vix = rv
-                    except Exception:
-                        pass
+                if (
+                    not sess["is_pre_market"]
+                    and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute <= 10))
+                    and tick_counter % 10 == 5
+                ):
+                    threading.Thread(target=self._reconcile_today_candles_async, daemon=True).start()
+
+                if tick_counter % 60 == 0 and self.client:
+                    def _bg_vix():
+                        try:
+                            rv = self.client.get_live_vix()
+                            if rv and rv > 0:
+                                with self.state_lock:
+                                    self.latest_vix = rv
+                        except Exception:
+                            pass
+                    threading.Thread(target=_bg_vix, daemon=True).start()
 
                 # Automated Weekly Sunday Check: Verify official NSE NIFTY 50 constituents
                 if tick_counter % 1800 == 0:  # Check once per hour
@@ -546,11 +650,13 @@ class BackgroundTradingEngine:
                                 exchange=self.api_cfg.exchange,
                                 token=self.api_cfg.token,
                                 symbol=self.api_cfg.symbol,
+                                allow_yf_fallback=(self._quote_fail_streak >= 5),
                             )
                         except Exception as ex_ltp:
                             logger.debug("Live quote poll error: %s", ex_ltp)
 
                     if quote:
+                        self._quote_fail_streak = 0
                         ltp = quote.get("ltp")
                         prev_c = quote.get("prev_close")
                         open_p = quote.get("open")
@@ -560,20 +666,9 @@ class BackgroundTradingEngine:
 
                         if sess["is_pre_market"]:
                             # Pre-Market Session (09:00 - 09:15 IST)
-                            if sess["phase"] == "PRICE_DISCOVERED" or (open_p and open_p > 1000.0):
-                                # Discovered Pre-Market Open Price from Angel One (settled at ~09:08 AM)
-                                chosen_p = open_p if (open_p and open_p > 1000.0) else ltp
-                                if chosen_p and chosen_p > 1000.0:
-                                    self.on_live_tick(chosen_p)
-                            else:
-                                # AUCTION_ACCUMULATION (09:00 - 09:08)
-                                if ltp and ltp > 1000.0:
-                                    if prev_c and abs(ltp - prev_c) < 0.01:
-                                        jitter = round(random.gauss(0.0, 1.2), 2)
-                                        sim_p = round(self.latest_price + jitter, 2)
-                                        self.on_live_tick(sim_p)
-                                    else:
-                                        self.on_live_tick(ltp)
+                            chosen_p = open_p if (sess["phase"] == "PRICE_DISCOVERED" and open_p and open_p > 1000.0) else ltp
+                            if chosen_p and chosen_p > 1000.0:
+                                self.on_live_tick(chosen_p)
                         else:
                             if ltp and ltp > 1000.0:
                                 self.on_live_tick(ltp)
@@ -581,6 +676,8 @@ class BackgroundTradingEngine:
                         drift = round(random.gauss(0.0, 1.5), 2)
                         sim_p = round(self.latest_price + drift, 2)
                         self.on_live_tick(sim_p)
+                    else:
+                        self._quote_fail_streak += 1
 
                 time.sleep(1)
             except Exception as e:
@@ -617,6 +714,20 @@ class BackgroundTradingEngine:
 
             if refreshed_df is not None and not refreshed_df.empty:
                 refreshed_df = sanitize_intraday_df(refreshed_df, "5m")
+                source_used = getattr(self.client, "last_candle_source", "smartapi") if self.client else "mock"
+                # Never overwrite rich existing Angel One history with Yahoo fallback if SmartAPI had a brief rate-limit blip
+                with self.state_lock:
+                    existing_base = self.latest_df_5m.copy() if not self.latest_df_5m.empty else pd.DataFrame()
+                if source_used == "yfinance" and not existing_base.empty and len(existing_base) >= 1000:
+                    last_existing_ts = existing_base.index[-1]
+                    newer_rows = refreshed_df[refreshed_df.index > last_existing_ts]
+                    if not newer_rows.empty:
+                        cols_ohlcv = [c for c in ("open", "high", "low", "close", "volume") if c in existing_base.columns and c in newer_rows.columns]
+                        refreshed_df = pd.concat([existing_base[cols_ohlcv], newer_rows[cols_ohlcv]]).sort_index()
+                        refreshed_df = refreshed_df[~refreshed_df.index.duplicated(keep="last")]
+                    else:
+                        refreshed_df = existing_base[[c for c in ("open", "high", "low", "close", "volume") if c in existing_base.columns]].copy()
+
                 # Retain last 90 trading days (~4 calendar months)
                 unique_days = sorted(refreshed_df.index.normalize().unique())[-90:]
                 refreshed_df = refreshed_df[refreshed_df.index.normalize().isin(unique_days)].copy()
