@@ -980,7 +980,10 @@ class PatternDetector:
                 gap2 = max(1, p3["bar_idx"] - p2["bar_idx"])
                 if max(gap1, gap2) / min(gap1, gap2) > 2.8:
                     continue
-                if self._prior_move(closes, highs, lows, p1["bar_idx"], 18) < 1.6 * atr:
+                pre_s0 = max(0, p1["bar_idx"] - 24)
+                if self._prior_move(closes, highs, lows, p1["bar_idx"], 24) < 1.6 * atr:
+                    continue
+                if p1["bar_idx"] > pre_s0 and float(np.max(highs[pre_s0 : p1["bar_idx"]])) > top_max + 0.45 * atr:
                     continue
                 if any(closes[b] > top_max + 0.35 * atr or highs[b] > top_max + 0.80 * atr for b in range(p1["bar_idx"], n_bars)):
                     continue
@@ -1047,7 +1050,10 @@ class PatternDetector:
                 gap2 = max(1, t3["bar_idx"] - t2["bar_idx"])
                 if max(gap1, gap2) / min(gap1, gap2) > 2.8:
                     continue
-                if self._prior_move(closes, highs, lows, t1["bar_idx"], 18) > -1.6 * atr:
+                pre_s0 = max(0, t1["bar_idx"] - 24)
+                if self._prior_move(closes, highs, lows, t1["bar_idx"], 24) > -1.6 * atr:
+                    continue
+                if t1["bar_idx"] > pre_s0 and float(np.min(lows[pre_s0 : t1["bar_idx"]])) < bot_min - 0.45 * atr:
                     continue
                 if any(closes[b] < bot_min - 0.35 * atr or lows[b] < bot_min - 0.80 * atr for b in range(t1["bar_idx"], n_bars)):
                     continue
@@ -1135,9 +1141,12 @@ class PatternDetector:
                     continue
                 if top_diff > min(1.0 * atr, 0.18 * valley_depth):
                     continue
-                if self._prior_move(closes, highs, lows, s1["bar_idx"], 18) < 1.5 * atr:
+                pre_s0 = max(0, s1["bar_idx"] - 22)
+                if self._prior_move(closes, highs, lows, s1["bar_idx"], 22) < 1.5 * atr:
                     continue
                 top_max = max(s1["price"], s3["price"])
+                if s1["bar_idx"] > pre_s0 and float(np.max(highs[pre_s0 : s1["bar_idx"]])) > top_max + 0.45 * atr:
+                    continue
                 if any(closes[b] > top_max + 0.35 * atr or highs[b] > top_max + 0.75 * atr for b in range(s1["bar_idx"], n_bars)):
                     continue
 
@@ -1191,9 +1200,12 @@ class PatternDetector:
                     continue
                 if bot_diff > min(1.0 * atr, 0.18 * peak_height):
                     continue
-                if self._prior_move(closes, highs, lows, s1["bar_idx"], 18) > -1.5 * atr:
+                pre_s0 = max(0, s1["bar_idx"] - 22)
+                if self._prior_move(closes, highs, lows, s1["bar_idx"], 22) > -1.5 * atr:
                     continue
                 bot_min = min(s1["price"], s3["price"])
+                if s1["bar_idx"] > pre_s0 and float(np.min(lows[pre_s0 : s1["bar_idx"]])) < bot_min - 0.45 * atr:
+                    continue
                 if any(closes[b] < bot_min - 0.35 * atr or lows[b] < bot_min - 0.75 * atr for b in range(s1["bar_idx"], n_bars)):
                     continue
 
