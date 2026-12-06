@@ -804,7 +804,7 @@ class BackgroundTradingEngine:
                 )
                 hmm_eng = HMMRegimeEngine.get_instance()
                 if hmm_eng.is_loaded and len(df_ind) >= 340:
-                    feat_h = compute_hmm_features(df_ind.iloc[-min(len(df_ind), 800):]).dropna(subset=FEATURE_COLS)
+                    feat_h = compute_hmm_features(df_ind).dropna(subset=FEATURE_COLS)
                     if len(feat_h) >= 100:
                         P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
                         for k in range(99, len(P_h)):
