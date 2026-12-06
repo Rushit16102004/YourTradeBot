@@ -793,14 +793,38 @@ class BackgroundTradingEngine:
                 logger.warning("Error merging constituent volume during sync: %s", e)
             df_ind = compute_all_indicators(df_temp, self.strat_cfg)
 
-            # Re-evaluate all candles across 4-month history
+            # Re-evaluate all candles across 4-month history with HMM Regime Filter
             self.sig_mgr.signal_history.clear()
             self.sig_mgr.strategy.reset()
+
+            hmm_reg_map = {}
+            try:
+                from live_execution.hmm_regime_engine import (
+                    HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES
+                )
+                hmm_eng = HMMRegimeEngine.get_instance()
+                if hmm_eng.is_loaded and len(df_ind) >= 340:
+                    feat_h = compute_hmm_features(df_ind.iloc[-min(len(df_ind), 800):]).dropna(subset=FEATURE_COLS)
+                    if len(feat_h) >= 100:
+                        P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
+                        for k in range(99, len(P_h)):
+                            st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
+                            hmm_reg_map[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
+            except Exception as ex_hmm_chart:
+                logger.debug("HMM chart filter note: %s", ex_hmm_chart)
 
             last_state = None
             for idx, r in df_ind.iterrows():
                 state_temp = self.sig_mgr.strategy.update(r)
                 if state_temp.signal in (1, -1) or state_temp.exit_reason:
+                    reg_lbl = hmm_reg_map.get(idx, "")
+                    if reg_lbl:
+                        if state_temp.signal == 1 and reg_lbl not in UP_REGIMES:
+                            last_state = state_temp
+                            continue
+                        if state_temp.signal == -1 and reg_lbl not in DOWN_REGIMES:
+                            last_state = state_temp
+                            continue
                     self.sig_mgr.signal_history.append({
                         "timestamp": idx,
                         "signal": state_temp.signal_name,
