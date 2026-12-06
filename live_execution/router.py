@@ -1,0 +1,386 @@
+"""
+FastAPI Router for Option Auto Trading (Admin-Only, 403 Forbidden for all others).
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+import pytz
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+import database.user_db as user_db
+from live_execution.config import TEMPLATES_DIR, GrowwConfig
+from live_execution.contract_mapper import ContractMapper
+from live_execution.db import LiveExecDB
+from live_execution.hmm_regime_engine import HMMRegimeEngine
+from live_execution.trade_manager import AutoTradeManager
+
+logger = logging.getLogger("LiveExecRouter")
+IST = pytz.timezone("Asia/Kolkata")
+
+router = APIRouter()
+
+
+def _extract_admin_user(request: Request) -> Dict[str, Any]:
+    """
+    Strictly verifies Admin role on every page, API, and CSV download.
+    Raises HTTP 403 Forbidden for guests, regular users, invalid tokens, or frozen accounts.
+    """
+    token = ""
+    auth_header = request.headers.get("Authorization") or ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        token = (request.query_params.get("token") or "").strip()
+
+    if not token:
+        raise HTTPException(status_code=403, detail="403 Forbidden: Admin authentication required")
+
+    payload = user_db.decode_access_token(token)
+    if not payload:
+        raise HTTPException(status_code=403, detail="403 Forbidden: Invalid or expired token")
+
+    user_id = payload.get("sub") or payload.get("id")
+    if user_id:
+        frozen, reason = user_db.is_user_frozen(user_id)
+        if frozen:
+            raise HTTPException(status_code=403, detail=f"403 Forbidden: Account frozen ({reason})")
+
+    if str(payload.get("role", "")).lower() != "admin":
+        raise HTTPException(status_code=403, detail="403 Forbidden: Admin role required")
+
+    return payload
+
+
+def _today_ist() -> str:
+    return datetime.now(IST).strftime("%Y-%m-%d")
+
+
+def _validate_date_str(val: Optional[str], fallback: str) -> str:
+    if not val:
+        return fallback
+    try:
+        datetime.strptime(val.strip(), "%Y-%m-%d")
+        return val.strip()
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid date format '{val}'. Expected YYYY-MM-DD.")
+
+
+@router.get("/option-auto-trading", response_class=HTMLResponse)
+async def option_auto_trading_page(request: Request):
+    """Serves the Admin-Only Option Auto Trading Control Panel."""
+    _extract_admin_user(request)
+    html_file = TEMPLATES_DIR / "option_auto_trading.html"
+    if not html_file.exists():
+        raise HTTPException(status_code=500, detail="Option Auto Trading template missing")
+    return HTMLResponse(content=html_file.read_text(encoding="utf-8"))
+
+
+@router.get("/api/auto-trade/status")
+async def get_auto_trade_status(request: Request):
+    """Returns full live/paper switch status, daily P&L totals, settings, positions, signals & trades."""
+    admin_user = _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    today = _today_ist()
+    groww_cfg = GrowwConfig()
+
+    settings = db.get_settings()
+    daily_pnl = db.get_daily_pnl_state(today)
+    open_trades = db.get_open_trades()
+    recent_trades = db.get_trades(date_from=today, date_to=today, limit=100)
+    recent_signals = db.get_signals(date_from=today, date_to=today, limit=200)
+    hmm_status = HMMRegimeEngine.get_instance().get_status()
+    recent_regimes = hmm_status.get("recent_24h") or db.get_hmm_regimes_24h()
+    contract_status = ContractMapper.get_instance().get_status()
+
+    return JSONResponse(
+        content={
+            "status": "ok",
+            "admin_username": admin_user.get("username", "admin"),
+            "date": today,
+            "ist_time": datetime.now(IST).strftime("%H:%M:%S"),
+            "live_trading_on": db.get_live_switch(),
+            "paused": bool(settings.get("paused", False)),
+            "emergency_stopped": bool(settings.get("emergency_stopped", False)),
+            "groww_configured": groww_cfg.is_configured,
+            "groww_static_ip": groww_cfg.static_ip,
+            "settings": settings,
+            "daily_pnl": daily_pnl,
+            "open_trades": open_trades,
+            "recent_trades": recent_trades,
+            "recent_signals": recent_signals,
+            "recent_regimes": recent_regimes,
+            "hmm_status": hmm_status,
+            "contract_status": contract_status,
+        }
+    )
+
+
+@router.post("/api/auto-trade/contracts/refresh")
+async def refresh_contracts_endpoint(request: Request):
+    """Refreshes Angel One & Groww NIFTY option instrument masters (Admin-Only)."""
+    _extract_admin_user(request)
+    mapper = ContractMapper.get_instance()
+    ok = mapper.refresh_instruments(force=True)
+    if not ok:
+        raise HTTPException(status_code=502, detail=f"Instrument refresh failed: {mapper.last_error}")
+    return JSONResponse(content={"status": "ok", "contract_status": mapper.get_status()})
+
+
+@router.get("/api/auto-trade/contracts/preview")
+async def preview_contract_endpoint(
+    request: Request,
+    spot: Optional[float] = Query(default=None),
+    direction: str = Query(default="UP"),
+):
+    """Previews the exact matched Angel One + Groww ATM option contract (Admin-Only)."""
+    _extract_admin_user(request)
+    mapper = ContractMapper.get_instance()
+    if spot is None:
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            eng = BackgroundTradingEngine.get_instance()
+            with eng.state_lock:
+                if not eng.latest_df_5m.empty:
+                    spot = float(eng.latest_df_5m["close"].iloc[-1])
+        except Exception:
+            spot = None
+    if spot is None or spot <= 0:
+        raise HTTPException(status_code=400, detail="Provide ?spot=<nifty_price> or wait for 5m NIFTY cache")
+    try:
+        matched = mapper.resolve_contract(spot_price=spot, direction=direction)
+        return JSONResponse(content={"status": "ok", "contract": matched.to_dict()})
+    except Exception as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
+
+
+@router.post("/api/auto-trade/hmm/warmup")
+async def warmup_hmm_endpoint(request: Request):
+    """Triggers causal HMM warm-up on closed 5m candles from the live market engine (Admin-Only)."""
+    _extract_admin_user(request)
+    from engine.background_engine import BackgroundTradingEngine
+    from temp_storage.cache_manager import sanitize_intraday_df
+
+    eng = BackgroundTradingEngine.get_instance()
+    with eng.state_lock:
+        df_5m = eng.latest_df_5m.copy() if not eng.latest_df_5m.empty else None
+    if df_5m is None or df_5m.empty:
+        raise HTTPException(status_code=503, detail="5m candle cache is empty; cannot warm up HMM yet.")
+
+    df_5m = sanitize_intraday_df(df_5m, "5m")
+    # Exclude currently forming 5m bucket so only closed bars are evaluated
+    now_ist = datetime.now(IST)
+    curr_bucket = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
+    closed_df = df_5m[df_5m.index < curr_bucket] if len(df_5m) > 0 else df_5m
+    added = HMMRegimeEngine.get_instance().warmup(closed_df, max_backfill_bars=75)
+    return JSONResponse(content={"status": "ok", "added_regimes": added, "hmm_status": HMMRegimeEngine.get_instance().get_status()})
+
+
+@router.post("/api/auto-trade/switch")
+async def toggle_live_switch(request: Request, body: Dict[str, Any]):
+    """
+    Toggles 'Today's Live Trading: ON / OFF'.
+    Requires explicit confirm=True when turning ON. Affects ONLY new entries.
+    """
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    enabled = bool(body.get("enabled", False))
+    confirmed = bool(body.get("confirm", False))
+
+    if enabled and not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation is required before turning Today's Live Trading ON.",
+        )
+
+    settings = db.get_settings()
+    if enabled and settings.get("emergency_stopped"):
+        raise HTTPException(
+            status_code=400,
+            detail="Emergency Stop is active. Clear Emergency Stop before enabling Live Trading.",
+        )
+
+    new_state = db.set_live_switch(enabled)
+    db.log_signal(
+        {
+            "source": "ADMIN_CONTROL",
+            "direction_or_regime": "SWITCH_ON" if new_state else "SWITCH_OFF",
+            "nifty_price": 0.0,
+            "switch_status": "ON" if new_state else "OFF",
+            "action": "recorded",
+            "reason": f"Admin turned Today's Live Trading {'ON' if new_state else 'OFF'}",
+        }
+    )
+    return JSONResponse(content={"status": "ok", "live_trading_on": new_state})
+
+
+@router.post("/api/auto-trade/pause")
+async def pause_new_entries(request: Request):
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    settings = db.update_settings({"paused": True})
+    return JSONResponse(content={"status": "ok", "paused": bool(settings["paused"])})
+
+
+@router.post("/api/auto-trade/resume")
+async def resume_new_entries(request: Request):
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    settings = db.update_settings({"paused": False, "emergency_stopped": False})
+    return JSONResponse(
+        content={
+            "status": "ok",
+            "paused": bool(settings["paused"]),
+            "emergency_stopped": bool(settings["emergency_stopped"]),
+        }
+    )
+
+
+@router.post("/api/auto-trade/emergency-stop")
+async def trigger_emergency_stop(request: Request):
+    """
+    Blocks all new entries immediately and sets Live Trading OFF.
+    If close_open=True (default), also market-exits all open LIVE & PAPER positions.
+    """
+    _extract_admin_user(request)
+    close_open = True
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and "close_open" in body:
+            close_open = bool(body["close_open"])
+    except Exception:
+        pass
+
+    db = LiveExecDB.get_instance()
+    db.set_live_switch(False)
+    settings = db.update_settings({"emergency_stopped": True, "paused": True})
+    exit_res = {"closed": 0, "failed": 0}
+    if close_open:
+        exit_res = AutoTradeManager.get_instance().force_exit_all(reason="EMERGENCY_STOP")
+    db.log_signal(
+        {
+            "source": "ADMIN_CONTROL",
+            "direction_or_regime": "EMERGENCY_STOP",
+            "nifty_price": 0.0,
+            "switch_status": "OFF",
+            "action": "recorded",
+            "reason": f"Emergency Stop triggered (close_open={close_open}, closed={exit_res['closed']}, failed={exit_res['failed']})",
+        }
+    )
+    return JSONResponse(
+        content={
+            "status": "ok",
+            "emergency_stopped": bool(settings["emergency_stopped"]),
+            "live_trading_on": False,
+            "force_exit": exit_res,
+        }
+    )
+
+
+@router.post("/api/auto-trade/settings")
+async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+
+    validated: Dict[str, Any] = {}
+    int_positive_fields = ("lots",)
+    int_nonneg_fields = ("max_trades_per_day",)
+    float_positive_fields = (
+        "group_a_target",
+        "group_a_hard_sl",
+        "group_b_target",
+        "group_b_tsl_activate",
+        "group_b_tsl_trail",
+        "group_b_candle_sl",
+        "group_b_hard_sl",
+        "daily_profit_limit",
+        "daily_loss_limit",
+    )
+
+    for f in int_positive_fields:
+        if f in body:
+            val = int(body[f])
+            if val < 1 or val > 50:
+                raise HTTPException(status_code=400, detail=f"{f} must be between 1 and 50")
+            validated[f] = val
+
+    for f in int_nonneg_fields:
+        if f in body:
+            val = int(body[f])
+            if val < 0:
+                raise HTTPException(status_code=400, detail=f"{f} cannot be negative (0 = Unlimited)")
+            validated[f] = val
+
+    for f in float_positive_fields:
+        if f in body:
+            val = float(body[f])
+            if val <= 0:
+                raise HTTPException(status_code=400, detail=f"{f} must be greater than 0")
+            validated[f] = round(val, 2)
+
+    if "use_broker_sl" in body:
+        validated["use_broker_sl"] = bool(body["use_broker_sl"])
+
+    updated = db.update_settings(validated)
+    return JSONResponse(content={"status": "ok", "settings": updated})
+
+
+@router.get("/api/auto-trade/download/transactions")
+async def download_transactions_csv(
+    request: Request,
+    date: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+):
+    """Downloads Trade CSV for today, a single date, or a date range (Admin-Only)."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    today = _today_ist()
+    if date:
+        d1 = _validate_date_str(date, today)
+        d2 = d1
+    else:
+        d1 = _validate_date_str(date_from, today)
+        d2 = _validate_date_str(date_to, d1)
+    if d2 < d1:
+        d1, d2 = d2, d1
+
+    csv_text = db.export_trades_csv_text(d1, d2)
+    fname = f"option_transactions_{d1}.csv" if d1 == d2 else f"option_transactions_{d1}_to_{d2}.csv"
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/api/auto-trade/download/signals")
+async def download_signals_csv(
+    request: Request,
+    date: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+):
+    """Downloads Signal CSV (including ignored/cancelled signals) for today, single date, or range (Admin-Only)."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    today = _today_ist()
+    if date:
+        d1 = _validate_date_str(date, today)
+        d2 = d1
+    else:
+        d1 = _validate_date_str(date_from, today)
+        d2 = _validate_date_str(date_to, d1)
+    if d2 < d1:
+        d1, d2 = d2, d1
+
+    csv_text = db.export_signals_csv_text(d1, d2)
+    fname = f"option_signals_{d1}.csv" if d1 == d2 else f"option_signals_{d1}_to_{d2}.csv"
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )

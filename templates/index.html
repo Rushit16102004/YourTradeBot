@@ -832,6 +832,12 @@
                         <span>📥</span>
                         <span class="hide-on-mobile">Users CSV</span>
                     </button>
+
+                    <!-- Admin-Only Option Auto Trading Control Panel -->
+                    <button id="btn-admin-option-auto-trade" onclick="openOptionAutoTrading(event)" title="Open Admin-Only Option Auto Trading Panel" style="background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">
+                        <span>⚡</span>
+                        <span class="hide-on-mobile">Option Auto Trading</span>
+                    </button>
                 </div>
                 <!-- Home Link & Auto-Logout -->
                 <a href="javascript:void(0)" onclick="goHomeAndLogout()" class="btn-action" title="Log out & return to Home" style="background: rgba(15, 23, 42, 0.7); color: #38bdf8; font-weight: 700; border: 1px solid rgba(56, 189, 248, 0.35); padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; font-size: 11.5px; cursor: pointer;">
@@ -966,6 +972,9 @@
                 <!-- 👑 Admin Traffic Center Button for Mobile (Only visible if Admin) -->
                 <button type="button" id="btn-mobile-admin-stats" class="mobile-nav-btn mobile-admin-btn" onclick="toggleAdminStatsModal(event)" title="Admin Traffic Center" style="display: none; background: rgba(168, 85, 247, 0.2); border: 1px solid rgba(168, 85, 247, 0.6); color: #d8b4fe;">
                     <span>👑</span> <span>Admin</span>
+                </button>
+                <button type="button" id="btn-mobile-option-auto-trade" class="mobile-nav-btn" onclick="openOptionAutoTrading(event)" title="Option Auto Trading (Admin Only)" style="display: none; background: rgba(34, 197, 94, 0.18); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80;">
+                    <span>⚡</span> <span>Auto Trade</span>
                 </button>
 
                 <!-- 👤 Mobile Guest Log In Button -->
@@ -15745,6 +15754,16 @@ function showIndicatorLineActionPill(ind, point) {
             }
         });
 
+        function openOptionAutoTrading(e) {
+            if (e) e.stopPropagation();
+            const token = localStorage.getItem('auth_token');
+            if (!token || !currentUser || currentUser.role !== 'admin') {
+                alert("403 Forbidden: Admin access required.");
+                return;
+            }
+            window.location.href = '/option-auto-trading?token=' + encodeURIComponent(token);
+        }
+
         function downloadUsersCSV(e) {
             if (e) e.stopPropagation();
             const token = localStorage.getItem('auth_token');
@@ -15870,6 +15889,7 @@ function showIndicatorLineActionPill(ind, point) {
 
             const adminBadge = document.getElementById('admin-analytics-badge');
             const mobileAdminBtn = document.getElementById('btn-mobile-admin-stats');
+            const mobileAutoTradeBtn = document.getElementById('btn-mobile-option-auto-trade');
             if (!token) {
                 currentUser = null;
                 if (guestBtn) { guestBtn.style.setProperty('display', 'inline-flex', 'important'); guestBtn.classList.remove('is-hidden'); }
@@ -15878,6 +15898,7 @@ function showIndicatorLineActionPill(ind, point) {
                 if (mobileUserBadge) { mobileUserBadge.style.setProperty('display', 'none', 'important'); mobileUserBadge.classList.add('is-hidden'); }
                 if (adminBadge) adminBadge.style.display = 'none';
                 if (mobileAdminBtn) mobileAdminBtn.style.display = 'none';
+                if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'none';
                 if (adminStatsTimer) { clearInterval(adminStatsTimer); adminStatsTimer = null; }
                 const patBtn = document.getElementById('btn-patterns-dropdown');
                 if (patBtn) {
@@ -15907,11 +15928,13 @@ function showIndicatorLineActionPill(ind, point) {
                         if (currentUser.role === 'admin') {
                             if (adminBadge) adminBadge.style.display = 'inline-flex';
                             if (mobileAdminBtn) mobileAdminBtn.style.display = 'inline-flex';
+                            if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'inline-flex';
                             fetchAdminVisitorStats();
                             if (!adminStatsTimer) adminStatsTimer = setInterval(fetchAdminVisitorStats, 30000);
                         } else {
                             if (adminBadge) adminBadge.style.display = 'none';
                             if (mobileAdminBtn) mobileAdminBtn.style.display = 'none';
+                            if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'none';
                             if (adminStatsTimer) { clearInterval(adminStatsTimer); adminStatsTimer = null; }
                         }
                         const patBtn = document.getElementById('btn-patterns-dropdown');

@@ -375,6 +375,13 @@ class BackgroundTradingEngine:
             except Exception as e_tick_pred:
                 logger.debug("Non-fatal note evaluating tick prediction: %s", e_tick_pred)
 
+            # Isolated Option Auto Trading live tick hook
+            try:
+                from live_execution.trade_manager import AutoTradeManager
+                AutoTradeManager.get_instance().on_live_tick(ltp, now_ist)
+            except Exception as e_at_tick:
+                logger.debug("Non-fatal note in Option Auto Trading tick hook: %s", e_at_tick)
+
             # Recalculate indicators on the live forming candle
             try:
                 df_len = len(self.latest_df_5m)
@@ -813,6 +820,21 @@ class BackgroundTradingEngine:
             except Exception as e_candle_pred:
                 logger.debug("Non-fatal note evaluating candle predictions: %s", e_candle_pred)
 
+            # Isolated Option Auto Trading closed 5m candle hook (HMM + ZFTF + S&R)
+            try:
+                from live_execution.trade_manager import AutoTradeManager
+                from support_resistance import load_sr_cache_from_disk, combine_sr_levels
+                sr_cache_at = load_sr_cache_from_disk()
+                sr_lvls_at = []
+                if sr_cache_at and "periods" in sr_cache_at:
+                    p_at = sr_cache_at["periods"]
+                    sr_lvls_at = p_at.get("combined") or combine_sr_levels(
+                        p_at.get("1m", []), p_at.get("2m", []), current_price=float(df_ind["close"].iloc[-1])
+                    )
+                AutoTradeManager.get_instance().on_closed_5m_candle(df_ind, self.strat_cfg, sr_levels=sr_lvls_at)
+            except Exception as e_at_candle:
+                logger.debug("Non-fatal note in Option Auto Trading candle hook: %s", e_at_candle)
+
             # Bulk-index all evaluated signals into permanent RAG vector database
             try:
                 from RAG.rag_database import RAGDatabase
@@ -1163,15 +1185,35 @@ class BackgroundTradingEngine:
             levels_2m = periods.get("2m", [])
             active_levels = periods.get("combined") or combine_sr_levels(levels_1m, levels_2m, current_price=cur_p)
 
-            # 1. Check Breakouts (2-Candle Confirm)
-            breakout_alert = evaluate_sr_breakout(df_5m, active_levels, min_runway_points=50.0)
-            if breakout_alert:
-                self._dispatch_sr_alert(breakout_alert)
+            # 0. Check pending 3rd-candle + HMM confirmation for S&R display/Telegram alert
+            pending_sr = getattr(self, "_pending_sr_display_alert", None)
+            if pending_sr is not None and len(df_5m) >= 2:
+                last_ts_sr = str(df_5m.index[-1])
+                if last_ts_sr != pending_sr["signal_ts"]:
+                    self._pending_sr_display_alert = None
+                    cur_close_sr = float(df_5m["close"].iloc[-1])
+                    is_buy = pending_sr["alert"].get("action") == "BUY"
+                    ok_3rd = (cur_close_sr > pending_sr["signal_close"]) if is_buy else (cur_close_sr < pending_sr["signal_close"])
+                    try:
+                        from live_execution.hmm_regime_engine import HMMRegimeEngine, UP_REGIMES, DOWN_REGIMES
+                        reg = HMMRegimeEngine.get_instance().last_regime
+                        reg_lbl = reg.get("regime_label", "") if reg else ""
+                        hmm_ok = (reg_lbl in UP_REGIMES) if is_buy else (reg_lbl in DOWN_REGIMES)
+                    except Exception:
+                        hmm_ok = True
+                    if ok_3rd and hmm_ok:
+                        self._dispatch_sr_alert(pending_sr["alert"])
 
-            # 2. Check Reversals (Institutional Trap & Liquidity Sweep)
+            # 1. Check Breakouts (2-Candle Confirm) — Breakout wins on same candle
+            breakout_alert = evaluate_sr_breakout(df_5m, active_levels, min_runway_points=50.0)
             reversal_alert = evaluate_sr_reversal(df_5m, active_levels, min_runway_points=50.0)
-            if reversal_alert:
-                self._dispatch_sr_alert(reversal_alert)
+            chosen_sr = breakout_alert or reversal_alert
+            if chosen_sr and chosen_sr.get("id") not in self.dispatched_sr_alert_ids:
+                self._pending_sr_display_alert = {
+                    "alert": chosen_sr,
+                    "signal_close": float(df_5m["close"].iloc[-1]),
+                    "signal_ts": str(df_5m.index[-1]),
+                }
 
         except Exception as ex:
             logger.warning("Error checking S&R signals: %s", ex)

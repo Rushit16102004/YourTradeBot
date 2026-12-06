@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Option Auto Trading (Admin Only) — NIFTY 50 Terminal</title>
+    <style>
+        :root {
+            --bg: #070b14;
+            --card: #0f172a;
+            --border: #1e293b;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --green: #22c55e;
+            --red: #ef4444;
+            --amber: #f59e0b;
+            --blue: #38bdf8;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background: var(--bg); color: var(--text); padding: 18px; line-height: 1.45; }
+        .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; }
+        .title-group h1 { font-size: 18px; font-weight: 800; color: var(--blue); display: flex; align-items: center; gap: 8px; }
+        .title-group p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+        .controls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .btn { border: none; border-radius: 7px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: opacity 0.15s; text-decoration: none; }
+        .btn:hover { opacity: 0.9; }
+        .btn-back { background: #1e293b; color: var(--text); border: 1px solid #334155; }
+        .btn-switch-off { background: rgba(100,116,139,0.22); color: #cbd5e1; border: 1.5px solid #475569; }
+        .btn-switch-on { background: rgba(34,197,94,0.2); color: #4ade80; border: 1.5px solid #22c55e; box-shadow: 0 0 12px rgba(34,197,94,0.25); }
+        .btn-pause { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.5); }
+        .btn-resume { background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid rgba(56,189,248,0.5); }
+        .btn-estop { background: rgba(239,68,68,0.25); color: #fca5a5; border: 1.5px solid #ef4444; }
+        .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; }
+        .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+        .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); font-weight: 700; margin-bottom: 6px; }
+        .big-val { font-size: 22px; font-weight: 800; }
+        .badge { display: inline-block; font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
+        .badge-live { background: rgba(34,197,94,0.2); color: #4ade80; border: 1px solid #22c55e; }
+        .badge-paper { background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid #38bdf8; }
+        .badge-blocked { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid #ef4444; }
+        .section-grid { display: grid; grid-template-columns: 1.1fr 1.9fr; gap: 14px; margin-bottom: 16px; }
+        @media (max-width: 980px) { .section-grid { grid-template-columns: 1fr; } }
+        .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px; }
+        .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+        .field input { width: 100%; background: #070b14; border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; color: var(--text); font-size: 13px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+        th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+        .table-wrap { overflow-x: auto; max-height: 290px; overflow-y: auto; }
+        .dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+        .dl-row input[type="date"] { background: #070b14; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; color: var(--text); font-size: 12px; }
+        .notice { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+        .pos { color: var(--green); } .neg { color: var(--red); }
+    </style>
+</head>
+<body>
+    <div class="topbar">
+        <div class="title-group">
+            <h1>⚡ Option Auto Trading <span class="badge badge-paper" id="hdr-mode-badge">PAPER MODE</span></h1>
+            <p id="hdr-subtitle">Admin-Only • Angel One Data + Groww Execution • NIFTY 50 (5m IST)</p>
+        </div>
+        <div class="controls-bar">
+            <a href="/" class="btn btn-back">← Back to Chart</a>
+            <button id="btn-live-switch" class="btn btn-switch-off" onclick="toggleLiveSwitch()">Today's Live Trading: OFF</button>
+            <button id="btn-pause-resume" class="btn btn-pause" onclick="togglePauseResume()">⏸ Pause New Entries</button>
+            <button class="btn btn-estop" onclick="triggerEmergencyStop()">🛑 EMERGENCY STOP</button>
+        </div>
+    </div>
+
+    <div class="grid-4">
+        <div class="card">
+            <div class="card-title">Today's LIVE Closed P&L</div>
+            <div class="big-val" id="val-live-pnl">₹0.00</div>
+            <div class="notice" id="val-live-meta">Trades: 0 • Status: Active</div>
+        </div>
+        <div class="card">
+            <div class="card-title">Today's PAPER Closed P&L</div>
+            <div class="big-val" id="val-paper-pnl">₹0.00</div>
+            <div class="notice" id="val-paper-meta">Trades: 0 • Status: Active</div>
+        </div>
+        <div class="card">
+            <div class="card-title">HMM Current Regime (7-State Causal)</div>
+            <div class="big-val" id="val-regime" style="font-size: 17px; color: var(--blue);">Not Warmed Up</div>
+            <div class="notice" id="val-regime-meta">Run warm-up or wait for 5m close</div>
+        </div>
+        <div class="card">
+            <div class="card-title">Groww Broker, Contracts & Safety</div>
+            <div class="big-val" id="val-groww-status" style="font-size: 16px; color: var(--amber);">Keys Not Configured</div>
+            <div class="notice" id="val-safety-meta">Static IP: 130.210.26.32 • Default Switch: OFF</div>
+            <div class="notice" id="val-contract-meta">Expiry: -- • Lot Size: --</div>
+        </div>
+    </div>
+
+    <div class="section-grid">
+        <div class="card">
+            <div class="card-title">Admin Risk & Strategy Settings</div>
+            <div class="form-grid">
+                <div class="field"><label>Lots (1 lot = 65 qty)</label><input id="set-lots" type="number" min="1" max="50" /></div>
+                <div class="field"><label>Max Trades/Day (0 = Unlimited)</label><input id="set-max-trades" type="number" min="0" /></div>
+                <div class="field"><label>Group A Target (₹)</label><input id="set-ga-target" type="number" step="50" /></div>
+                <div class="field"><label>Group A Hard SL (₹)</label><input id="set-ga-sl" type="number" step="50" /></div>
+                <div class="field"><label>Group B Target (₹)</label><input id="set-gb-target" type="number" step="50" /></div>
+                <div class="field"><label>Group B Hard SL (₹)</label><input id="set-gb-hsl" type="number" step="50" /></div>
+                <div class="field"><label>Group B TSL Activate (₹)</label><input id="set-gb-tsl-act" type="number" step="50" /></div>
+                <div class="field"><label>Group B TSL Trail (₹)</label><input id="set-gb-tsl-tr" type="number" step="50" /></div>
+                <div class="field"><label>Group B Candle SL (₹)</label><input id="set-gb-csl" type="number" step="50" /></div>
+                <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
+                <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
+            </div>
+            <div style="margin-top: 12px; display: flex; align-items: center; gap: 10px;">
+                <button class="btn btn-primary" onclick="saveSettings()">💾 Save Settings</button>
+                <span id="save-msg" class="notice" style="margin:0;"></span>
+            </div>
+
+            <hr style="border: none; border-top: 1px solid var(--border); margin: 16px 0;" />
+            <div class="card-title">CSV Exports (Today / Single Date / Date Range)</div>
+            <div class="dl-row">
+                <input type="date" id="dl-from" title="From Date" />
+                <input type="date" id="dl-to" title="To Date" />
+                <button class="btn btn-primary" onclick="downloadCSV('transactions')">📥 Download Transactions</button>
+                <button class="btn btn-back" onclick="downloadCSV('signals')">📥 Download Signals</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Open Positions & Recent Trades</div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Mode</th><th>Group</th><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Net P&L</th><th>Status</th><th>Reason</th></tr>
+                    </thead>
+                    <tbody id="tbl-trades">
+                        <tr><td colspan="9" style="color: var(--muted);">No trades recorded yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card-title" style="margin-top: 16px;">Signal Log (All Signals Including Ignored / Cancelled)</div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Time</th><th>Source</th><th>Direction / Regime</th><th>NIFTY</th><th>Switch</th><th>Action</th><th>Reason</th></tr>
+                    </thead>
+                    <tbody id="tbl-signals">
+                        <tr><td colspan="7" style="color: var(--muted);">No signals logged yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card-title" style="margin-top: 16px;">HMM 24H Regime History (Closed 5m Candles)</div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Timestamp</th><th>Close</th><th>Regime</th><th>Group</th><th>Confidence</th></tr>
+                    </thead>
+                    <tbody id="tbl-regimes">
+                        <tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const urlParams = new URLSearchParams(window.location.search);
+        const token = urlParams.get('token') || localStorage.getItem('auth_token') || '';
+        let currentState = null;
+
+        function authHeaders() {
+            return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
+        }
+
+        async function loadStatus() {
+            const resp = await fetch('/api/auto-trade/status?token=' + encodeURIComponent(token), { headers: authHeaders() });
+            if (resp.status === 403) {
+                document.body.innerHTML = '<div style="padding:40px;color:#f87171;font-weight:800;">403 Forbidden: Admin access required.</div>';
+                return;
+            }
+            const d = await resp.json();
+            currentState = d;
+
+            const swBtn = document.getElementById('btn-live-switch');
+            const hdrBadge = document.getElementById('hdr-mode-badge');
+            if (d.live_trading_on) {
+                swBtn.textContent = "Today's Live Trading: ON";
+                swBtn.className = "btn btn-switch-on";
+                hdrBadge.textContent = "LIVE MODE";
+                hdrBadge.className = "badge badge-live";
+            } else {
+                swBtn.textContent = "Today's Live Trading: OFF";
+                swBtn.className = "btn btn-switch-off";
+                hdrBadge.textContent = "PAPER MODE";
+                hdrBadge.className = "badge badge-paper";
+            }
+
+            const prBtn = document.getElementById('btn-pause-resume');
+            if (d.emergency_stopped) {
+                prBtn.textContent = "▶ Clear Emergency & Resume";
+                prBtn.className = "btn btn-resume";
+            } else if (d.paused) {
+                prBtn.textContent = "▶ Resume New Entries";
+                prBtn.className = "btn btn-resume";
+            } else {
+                prBtn.textContent = "⏸ Pause New Entries";
+                prBtn.className = "btn btn-pause";
+            }
+
+            const liveSt = (d.daily_pnl && d.daily_pnl.LIVE) || { closed_pnl: 0, trades_count: 0, is_blocked: false, limit_hit_reason: '' };
+            const paperSt = (d.daily_pnl && d.daily_pnl.PAPER) || { closed_pnl: 0, trades_count: 0, is_blocked: false, limit_hit_reason: '' };
+            const lpEl = document.getElementById('val-live-pnl');
+            lpEl.textContent = '₹' + Number(liveSt.closed_pnl || 0).toFixed(2);
+            lpEl.className = 'big-val ' + (liveSt.closed_pnl >= 0 ? 'pos' : 'neg');
+            document.getElementById('val-live-meta').textContent = `Trades: ${liveSt.trades_count} • ${liveSt.is_blocked ? ('BLOCKED: ' + liveSt.limit_hit_reason) : 'Active'}`;
+
+            const ppEl = document.getElementById('val-paper-pnl');
+            ppEl.textContent = '₹' + Number(paperSt.closed_pnl || 0).toFixed(2);
+            ppEl.className = 'big-val ' + (paperSt.closed_pnl >= 0 ? 'pos' : 'neg');
+            document.getElementById('val-paper-meta').textContent = `Trades: ${paperSt.trades_count} • ${paperSt.is_blocked ? ('BLOCKED: ' + paperSt.limit_hit_reason) : 'Active'}`;
+
+            const hmm = d.hmm_status || {};
+            const regEl = document.getElementById('val-regime');
+            const regMeta = document.getElementById('val-regime-meta');
+            if (hmm.current_regime) {
+                const cr = hmm.current_regime;
+                regEl.textContent = `${cr.regime_label} (${cr.direction})`;
+                regEl.style.color = cr.direction === 'UP' ? 'var(--green)' : (cr.direction === 'DOWN' ? 'var(--red)' : 'var(--amber)');
+                regMeta.textContent = `Conf: ${cr.confidence}% • ${cr.timestamp} • ${hmm.group_a_allowed ? 'Group A Ready' : ('BLOCKED: ' + hmm.group_a_block_reason)}`;
+            } else {
+                regEl.textContent = hmm.is_healthy === false ? 'HMM ERROR' : 'Not Warmed Up';
+                regEl.style.color = hmm.is_healthy === false ? 'var(--red)' : 'var(--amber)';
+                regMeta.textContent = hmm.group_a_block_reason || 'Waiting for 5m closed candles';
+            }
+
+            const gEl = document.getElementById('val-groww-status');
+            gEl.textContent = d.groww_configured ? 'Groww API Ready' : 'Keys Not Configured';
+            gEl.style.color = d.groww_configured ? 'var(--green)' : 'var(--amber)';
+            document.getElementById('val-safety-meta').textContent = `Static IP: ${d.groww_static_ip} • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
+            const cs = d.contract_status || {};
+            const expTxt = cs.next_expiry ? `${cs.next_expiry} (Lot ${cs.verified_lot_size || '--'})` : (cs.loaded ? 'No Expiry' : 'Masters Not Loaded');
+            const holTxt = cs.is_holiday ? ` • HOLIDAY (${cs.holiday_name})` : '';
+            document.getElementById('val-contract-meta').textContent = `Next Expiry: ${expTxt}${holTxt}`;
+
+            const s = d.settings || {};
+            if (document.activeElement.tagName !== 'INPUT') {
+                document.getElementById('set-lots').value = s.lots ?? 1;
+                document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
+                document.getElementById('set-ga-target').value = s.group_a_target ?? 9000;
+                document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 6000;
+                document.getElementById('set-gb-target').value = s.group_b_target ?? 3000;
+                document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 2500;
+                document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 1500;
+                document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 1000;
+                document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 2000;
+                document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 6000;
+                document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 3500;
+                if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;
+                if (!document.getElementById('dl-to').value) document.getElementById('dl-to').value = d.date;
+            }
+
+            const tBody = document.getElementById('tbl-trades');
+            const trades = [...(d.open_trades || []), ...(d.recent_trades || []).filter(t => t.status !== 'OPEN')];
+            tBody.innerHTML = trades.length ? trades.map(t => `
+                <tr>
+                    <td><span class="badge ${t.mode === 'LIVE' ? 'badge-live' : 'badge-paper'}">${t.mode}</span></td>
+                    <td>${t.group_name}</td>
+                    <td>${t.symbol}</td>
+                    <td>${t.quantity}</td>
+                    <td>₹${t.entry_premium}</td>
+                    <td>${t.exit_premium ? '₹' + t.exit_premium : '--'}</td>
+                    <td class="${t.net_pnl >= 0 ? 'pos' : 'neg'}">₹${Number(t.net_pnl || 0).toFixed(2)}</td>
+                    <td>${t.status}</td>
+                    <td>${t.exit_reason || ''}</td>
+                </tr>
+            `).join('') : '<tr><td colspan="9" style="color: var(--muted);">No trades recorded yet.</td></tr>';
+
+            const sBody = document.getElementById('tbl-signals');
+            const sigs = d.recent_signals || [];
+            sBody.innerHTML = sigs.length ? sigs.map(x => `
+                <tr>
+                    <td>${x.time}</td>
+                    <td>${x.source}</td>
+                    <td>${x.direction_or_regime}</td>
+                    <td>${x.nifty_price}</td>
+                    <td>${x.switch_status}</td>
+                    <td>${x.action}</td>
+                    <td>${x.reason || ''}</td>
+                </tr>
+            `).join('') : '<tr><td colspan="7" style="color: var(--muted);">No signals logged yet.</td></tr>';
+
+            const rBody = document.getElementById('tbl-regimes');
+            const regs = d.recent_regimes || [];
+            rBody.innerHTML = regs.length ? regs.map(r => `
+                <tr>
+                    <td>${r.timestamp}</td>
+                    <td>₹${Number(r.candle_close || 0).toFixed(2)}</td>
+                    <td><strong>${r.regime_label}</strong></td>
+                    <td class="${r.direction === 'UP' ? 'pos' : (r.direction === 'DOWN' ? 'neg' : '')}">${r.direction}</td>
+                    <td>${Number(r.confidence || 0).toFixed(1)}%</td>
+                </tr>
+            `).join('') : '<tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>';
+        }
+
+        async function toggleLiveSwitch() {
+            const wantOn = !(currentState && currentState.live_trading_on);
+            if (wantOn) {
+                const ok = confirm("⚠️ Confirm turning Today's Live Trading ON?\n\nNew valid signals will place REAL Groww orders. Running Paper trades remain Paper.");
+                if (!ok) return;
+            }
+            const resp = await fetch('/api/auto-trade/switch?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(),
+                body: JSON.stringify({ enabled: wantOn, confirm: wantOn })
+            });
+            if (!resp.ok) { const e = await resp.json(); alert(e.detail || 'Switch failed'); }
+            await loadStatus();
+        }
+
+        async function togglePauseResume() {
+            const isPaused = currentState && (currentState.paused || currentState.emergency_stopped);
+            const url = isPaused ? '/api/auto-trade/resume' : '/api/auto-trade/pause';
+            await fetch(url + '?token=' + encodeURIComponent(token), { method: 'POST', headers: authHeaders() });
+            await loadStatus();
+        }
+
+        async function triggerEmergencyStop() {
+            if (!confirm('🛑 Trigger EMERGENCY STOP?\nAll new entries will be blocked immediately and Live Trading turned OFF.')) return;
+            const closeOpen = confirm('Do you also want to CLOSE ALL open LIVE & PAPER positions right now?\n\nOK = Close Open Positions\nCancel = Keep Open Positions');
+            await fetch('/api/auto-trade/emergency-stop?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(),
+                body: JSON.stringify({ close_open: closeOpen })
+            });
+            await loadStatus();
+        }
+
+        async function saveSettings() {
+            const payload = {
+                lots: Number(document.getElementById('set-lots').value),
+                max_trades_per_day: Number(document.getElementById('set-max-trades').value),
+                group_a_target: Number(document.getElementById('set-ga-target').value),
+                group_a_hard_sl: Number(document.getElementById('set-ga-sl').value),
+                group_b_target: Number(document.getElementById('set-gb-target').value),
+                group_b_hard_sl: Number(document.getElementById('set-gb-hsl').value),
+                group_b_tsl_activate: Number(document.getElementById('set-gb-tsl-act').value),
+                group_b_tsl_trail: Number(document.getElementById('set-gb-tsl-tr').value),
+                group_b_candle_sl: Number(document.getElementById('set-gb-csl').value),
+                daily_profit_limit: Number(document.getElementById('set-dp-limit').value),
+                daily_loss_limit: Number(document.getElementById('set-dl-limit').value),
+            };
+            const resp = await fetch('/api/auto-trade/settings?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(), body: JSON.stringify(payload)
+            });
+            const msgEl = document.getElementById('save-msg');
+            if (resp.ok) { msgEl.textContent = '✅ Saved'; msgEl.style.color = 'var(--green)'; }
+            else { const e = await resp.json(); msgEl.textContent = '❌ ' + (e.detail || 'Error'); msgEl.style.color = 'var(--red)'; }
+            await loadStatus();
+        }
+
+        function downloadCSV(kind) {
+            const dFrom = document.getElementById('dl-from').value || '';
+            const dTo = document.getElementById('dl-to').value || dFrom;
+            window.location.href = `/api/auto-trade/download/${kind}?date_from=${encodeURIComponent(dFrom)}&date_to=${encodeURIComponent(dTo)}&token=${encodeURIComponent(token)}`;
+        }
+
+        loadStatus();
+        setInterval(loadStatus, 3000);
+    </script>
+</body>
+</html>

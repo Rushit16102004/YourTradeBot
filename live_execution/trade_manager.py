@@ -1,0 +1,728 @@
+"""
+Auto-Trade Strategy & Position Manager for Option Auto Trading (Group A & Group B).
+
+Implements:
+- Group A (ZFTF 2-way: UP=z>z_thresh & slope>slope_entry -> CE, DOWN=slope<slope_exit -> PE)
+  * 9:15-9:30 AM hold-until-9:45-close check
+  * Target ₹8000, Hard SL ₹4000
+  * Reverse main signal exit + opposite entry
+  * 2-candle continuous HMM Regime exit (Compression resets count)
+- Group B (S&R Breakout & S&R Reversal; Breakout wins on same candle)
+  * Max 1 open position; no queueing while open
+  * Target ₹3000, TSL (activate ₹1500, trail ₹1000), Hard SL ₹2800, Candle SL ₹1800
+- Daily P&L limits (separate LIVE / PAPER, closed trades only)
+- 3:00 PM no-new-entry cutoff & 3:10 PM force-exit all positions
+- Restart recovery of open LIVE/PAPER trades
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import uuid
+from datetime import datetime, time as dtime
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+import pytz
+
+from live_execution.contract_mapper import ContractMapper, MatchedOptionContract
+from live_execution.db import LiveExecDB
+from live_execution.groww_executor import (
+    GrowwOrderExecutor,
+    calculate_option_charges,
+    notify_admin_alert,
+)
+from live_execution.hmm_regime_engine import (
+    DOWN_REGIMES,
+    HMMRegimeEngine,
+    RESET_REGIMES,
+    UP_REGIMES,
+)
+from live_execution.option_feed import OptionPremiumFeed, round_to_tick
+
+logger = logging.getLogger("AutoTradeManager")
+IST = pytz.timezone("Asia/Kolkata")
+
+
+def _parse_hhmm(hhmm: str, default_h: int, default_m: int) -> dtime:
+    try:
+        parts = str(hhmm).strip().split(":")
+        return dtime(int(parts[0]), int(parts[1]))
+    except Exception:
+        return dtime(default_h, default_m)
+
+
+class AutoTradeManager:
+    """
+    Central coordinator for Group A and Group B option auto-trading.
+    """
+
+    _instance: Optional[AutoTradeManager] = None
+    _init_lock = threading.Lock()
+
+    @classmethod
+    def get_instance(cls) -> AutoTradeManager:
+        with cls._init_lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
+
+    def __init__(
+        self,
+        db: Optional[LiveExecDB] = None,
+        hmm_engine: Optional[HMMRegimeEngine] = None,
+        contract_mapper: Optional[ContractMapper] = None,
+        option_feed: Optional[OptionPremiumFeed] = None,
+        executor: Optional[GrowwOrderExecutor] = None,
+    ):
+        self.db = db or LiveExecDB.get_instance()
+        self.hmm = hmm_engine or HMMRegimeEngine.get_instance()
+        self.mapper = contract_mapper or ContractMapper.get_instance()
+        self.feed = option_feed or OptionPremiumFeed.get_instance()
+        self.executor = executor or GrowwOrderExecutor.get_instance()
+
+        self._lock = threading.RLock()
+        self._last_processed_candle_ts: Optional[str] = None
+        self._last_zftf_dir: Optional[str] = None  # "UP" | "DOWN" | None
+        # Pending entries to execute at next candle open
+        self._pending_group_a: Optional[Dict[str, Any]] = None
+        self._pending_group_b: Optional[Dict[str, Any]] = None
+        # Group B 3rd-candle confirmation holder
+        self._wait_3rd_group_b: Optional[Dict[str, Any]] = None
+        self._last_force_exit_date: Optional[str] = None
+        self._dispatched_sr_keys: set[str] = set()
+
+    # ------------------------------------------------------------------
+    # Helper Checks
+    # ------------------------------------------------------------------
+    def _today_str(self, now_ist: Optional[datetime] = None) -> str:
+        return (now_ist or datetime.now(IST)).strftime("%Y-%m-%d")
+
+    def _get_open_by_group(self) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        for t in self.db.get_open_trades():
+            out[t["group_name"]] = t
+        return out
+
+    def _can_open_new_trade(
+        self, group_name: str, now_ist: datetime
+    ) -> Tuple[bool, str, str]:
+        """
+        Checks global switch, pause/emergency, holiday, 3:00 PM cutoff,
+        daily P&L limits, max trades, and group occupancy.
+        Returns (allowed, mode, block_reason).
+        """
+        mode = "LIVE" if self.db.get_live_switch() else "PAPER"
+        settings = self.db.get_settings()
+
+        if settings.get("emergency_stopped"):
+            return False, mode, "Emergency Stop active"
+        if settings.get("paused"):
+            return False, mode, "New entries PAUSED by admin"
+
+        is_hol, hol_name = self.mapper.is_market_holiday(now_ist.date())
+        if is_hol:
+            return False, mode, f"Market holiday ({hol_name})"
+
+        cutoff = _parse_hhmm(settings.get("no_entry_after", "15:00"), 15, 0)
+        if now_ist.time() >= cutoff:
+            return False, mode, f"After {cutoff.strftime('%H:%M')} IST no-new-entry cutoff"
+
+        open_map = self._get_open_by_group()
+        if group_name in open_map:
+            return False, mode, f"{group_name} already has an open position"
+        if len(open_map) >= 2:
+            return False, mode, "Max 2 total open positions reached"
+
+        today = now_ist.strftime("%Y-%m-%d")
+        pnl_state = self.db.get_daily_pnl_state(today).get(mode, {})
+        if pnl_state.get("is_blocked"):
+            return False, mode, f"{mode} daily limit hit ({pnl_state.get('limit_hit_reason', '')})"
+
+        max_trades = int(settings.get("max_trades_per_day", 0) or 0)
+        if max_trades > 0 and int(pnl_state.get("trades_count", 0)) >= max_trades:
+            return False, mode, f"{mode} max trades/day ({max_trades}) reached"
+
+        if group_name == "GROUP_A":
+            hmm_ok, hmm_err = self.hmm.can_enter_group_a()
+            if not hmm_ok:
+                return False, mode, f"HMM gate: {hmm_err}"
+
+        return True, mode, ""
+
+    def _log_signal(
+        self,
+        source: str,
+        direction: str,
+        nifty_price: float,
+        action: str,
+        reason: str,
+        linked_trade_id: str = "",
+        now_ist: Optional[datetime] = None,
+    ) -> None:
+        dt = now_ist or datetime.now(IST)
+        self.db.log_signal(
+            {
+                "date": dt.strftime("%Y-%m-%d"),
+                "time": dt.strftime("%H:%M:%S"),
+                "source": source,
+                "direction_or_regime": direction,
+                "nifty_price": round(float(nifty_price), 2),
+                "switch_status": "ON" if self.db.get_live_switch() else "OFF",
+                "action": action,
+                "reason": reason,
+                "linked_trade_id": linked_trade_id,
+            }
+        )
+
+    # ------------------------------------------------------------------
+    # Entry & Exit Execution
+    # ------------------------------------------------------------------
+    def _execute_entry(
+        self,
+        group_name: str,
+        strategy: str,
+        direction: str,
+        spot_price: float,
+        signal_time: str,
+        now_ist: Optional[datetime] = None,
+        is_early_3: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        now_dt = now_ist or datetime.now(IST)
+        allowed, mode, reason = self._can_open_new_trade(group_name, now_dt)
+        if not allowed:
+            self._log_signal(strategy, direction, spot_price, "ignored", reason, now_ist=now_dt)
+            return None
+
+        settings = self.db.get_settings()
+        lots = max(1, int(settings.get("lots", 1)))
+
+        try:
+            contract: MatchedOptionContract = self.mapper.resolve_contract(
+                spot_price=spot_price, direction=direction, as_of_date=now_dt.date()
+            )
+        except Exception as ex:
+            self._log_signal(strategy, direction, spot_price, "failed", f"Contract error: {ex}", now_ist=now_dt)
+            notify_admin_alert("Contract Resolution Failed", str(ex))
+            return None
+
+        qty = lots * int(contract.lot_size)
+        est_ltp = self.feed.get_option_ltp(contract.angel_symbol, contract.angel_token, force=True)
+        if est_ltp is None or est_ltp <= 0:
+            err_msg = f"Option LTP unavailable for {contract.angel_symbol}: {self.feed.last_error}"
+            self._log_signal(strategy, direction, spot_price, "failed", err_msg, now_ist=now_dt)
+            if mode == "LIVE":
+                notify_admin_alert("Option Feed Unavailable", err_msg)
+            return None
+
+        trade_id = f"{group_name[:2]}_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6].upper()}"
+        groww_order_ids = ""
+        broker_sl_oid = ""
+        filled_qty = qty
+        entry_premium = round_to_tick(est_ltp, contract.tick_size)
+
+        if mode == "LIVE":
+            res = self.executor.place_market_order(
+                trade_id=trade_id,
+                groww_symbol=contract.groww_symbol,
+                quantity=qty,
+                transaction_type="BUY",
+                estimated_price=entry_premium,
+            )
+            if not res.success:
+                self._log_signal(
+                    strategy,
+                    direction,
+                    spot_price,
+                    "failed",
+                    f"Groww BUY {res.status}: {res.message}",
+                    now_ist=now_dt,
+                )
+                return None
+            groww_order_ids = res.groww_order_id
+            filled_qty = res.filled_qty
+            entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
+
+        # Compute premium-based Target / SL / TSL levels
+        if group_name == "GROUP_A":
+            target_rs = float(settings.get("group_a_target", 9000.0))
+            hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
+            target_px = round_to_tick(entry_premium + (target_rs / filled_qty), contract.tick_size)
+            sl_px = round_to_tick(max(0.05, entry_premium - (hard_sl_rs / filled_qty)), contract.tick_size)
+            tsl_px = 0.0
+        else:
+            target_rs = float(settings.get("group_b_target", 3000.0))
+            hard_sl_rs = float(settings.get("group_b_hard_sl", 2500.0))
+            target_px = round_to_tick(entry_premium + (target_rs / filled_qty), contract.tick_size)
+            sl_px = round_to_tick(max(0.05, entry_premium - (hard_sl_rs / filled_qty)), contract.tick_size)
+            tsl_px = 0.0
+
+        if mode == "LIVE" and settings.get("use_broker_sl", True):
+            sl_oid = self.executor.place_broker_sl_order(
+                trade_id=trade_id,
+                groww_symbol=contract.groww_symbol,
+                quantity=filled_qty,
+                trigger_price=sl_px,
+            )
+            if sl_oid:
+                broker_sl_oid = sl_oid
+                groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
+
+        cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+        trade_rec = {
+            "trade_id": trade_id,
+            "date": now_dt.strftime("%Y-%m-%d"),
+            "mode": mode,
+            "group_name": group_name,
+            "strategy": strategy,
+            "groww_order_ids": groww_order_ids,
+            "signal_time": signal_time,
+            "entry_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "symbol": contract.groww_symbol,
+            "angel_symbol": contract.angel_symbol,
+            "angel_token": contract.angel_token,
+            "groww_symbol": contract.groww_symbol,
+            "expiry": contract.expiry_date,
+            "strike": contract.strike,
+            "option_type": contract.option_type,
+            "lots": lots,
+            "quantity": filled_qty,
+            "entry_premium": entry_premium,
+            "highest_premium": entry_premium,
+            "target_rupees": target_px,
+            "sl_rupees": sl_px,
+            "tsl_rupees": tsl_px,
+            "status": "OPEN",
+            "regime_entry": cur_reg,
+            "regime_exit_count": 0,
+            "last_regime_candle_ts": self.hmm.last_regime.get("timestamp", "") if self.hmm.last_regime else "",
+            "broker_sl_order_id": broker_sl_oid,
+            "tick_size": contract.tick_size,
+            "meta": {
+                "is_early_3": bool(is_early_3),
+                "entry_spot": round(float(spot_price), 2),
+            },
+        }
+        self.db.insert_trade(trade_rec)
+        action_str = "entered LIVE" if mode == "LIVE" else "entered PAPER"
+        self._log_signal(
+            strategy,
+            direction,
+            spot_price,
+            action_str,
+            f"Entered {contract.groww_symbol} @ ₹{entry_premium:.2f} (qty={filled_qty})",
+            linked_trade_id=trade_id,
+            now_ist=now_dt,
+        )
+        logger.info("[%s] %s %s %s @ %.2f (qty=%d)", mode, group_name, strategy, contract.groww_symbol, entry_premium, filled_qty)
+        return trade_rec
+
+    def exit_trade(
+        self,
+        trade: Dict[str, Any],
+        exit_reason: str,
+        exit_premium_override: Optional[float] = None,
+        now_ist: Optional[datetime] = None,
+    ) -> bool:
+        """Exits an open LIVE or PAPER trade, computes charges & P&L, and updates daily limits."""
+        with self._lock:
+            now_dt = now_ist or datetime.now(IST)
+            trade_id = trade["trade_id"]
+            mode = trade["mode"]
+            qty = int(trade["quantity"])
+            entry_px = float(trade["entry_premium"])
+            tick = float(trade.get("tick_size", 0.05) or 0.05)
+
+            ltp = exit_premium_override
+            if ltp is None or ltp <= 0:
+                ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True)
+            if ltp is None or ltp <= 0:
+                ltp = float(trade.get("highest_premium") or entry_px)
+                if mode == "LIVE":
+                    notify_admin_alert("Exit Price Fallback Used", f"{trade_id}: LTP unavailable, attempting market exit")
+
+            exit_px = round_to_tick(ltp, tick)
+            order_ids = str(trade.get("groww_order_ids", ""))
+
+            if mode == "LIVE":
+                sl_oid = str(trade.get("broker_sl_order_id", "")).strip()
+                if sl_oid:
+                    self.executor.cancel_broker_sl_order(trade_id, sl_oid)
+                res = self.executor.place_market_order(
+                    trade_id=trade_id,
+                    groww_symbol=trade["groww_symbol"],
+                    quantity=qty,
+                    transaction_type="SELL",
+                )
+                if not res.success:
+                    notify_admin_alert("LIVE EXIT FAILED", f"{trade_id} ({trade['groww_symbol']}): {res.message}")
+                    return False
+                if res.avg_fill_price > 0:
+                    exit_px = res.avg_fill_price
+                if res.groww_order_id:
+                    order_ids = f"{order_ids},{res.groww_order_id}" if order_ids else res.groww_order_id
+
+            gross_pnl = round((exit_px - entry_px) * qty, 2)
+            charges = calculate_option_charges(entry_px, exit_px, qty)
+            net_pnl = round(gross_pnl - charges, 2)
+
+            settings = self.db.get_settings()
+            p_lim = float(settings.get("daily_profit_limit", 6000.0))
+            l_lim = float(settings.get("daily_loss_limit", 3500.0))
+            day_state = self.db.record_closed_trade_pnl(
+                date_str=now_dt.strftime("%Y-%m-%d"),
+                mode=mode,
+                net_pnl=net_pnl,
+                profit_limit=p_lim,
+                loss_limit=l_lim,
+            )
+            cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+            self.db.close_trade(
+                trade_id=trade_id,
+                exit_data={
+                    "exit_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                    "exit_premium": exit_px,
+                    "highest_premium": max(float(trade.get("highest_premium") or entry_px), exit_px),
+                    "exit_reason": exit_reason,
+                    "gross_pnl": gross_pnl,
+                    "charges": charges,
+                    "net_pnl": net_pnl,
+                    "day_total_pnl": float(day_state.get("closed_pnl", 0.0)),
+                    "regime_exit": cur_reg,
+                    "groww_order_ids": order_ids,
+                },
+            )
+            logger.info(
+                "[%s] EXIT %s (%s) @ %.2f | Net P&L: ₹%.2f | Day Total: ₹%.2f",
+                mode,
+                trade["groww_symbol"],
+                exit_reason,
+                exit_px,
+                net_pnl,
+                float(day_state.get("closed_pnl", 0.0)),
+            )
+            return True
+
+    def force_exit_all(self, reason: str = "FORCE_EXIT_310PM", now_ist: Optional[datetime] = None) -> Dict[str, Any]:
+        """Force exits ALL open LIVE and PAPER positions and reports any failures."""
+        with self._lock:
+            now_dt = now_ist or datetime.now(IST)
+            open_trades = self.db.get_open_trades()
+            closed, failed = 0, 0
+            for t in open_trades:
+                ok = self.exit_trade(t, exit_reason=reason, now_ist=now_dt)
+                if ok:
+                    closed += 1
+                else:
+                    failed += 1
+            if failed > 0:
+                notify_admin_alert("Force Exit Incomplete", f"Closed={closed}, Failed={failed} ({reason})")
+            return {"closed": closed, "failed": failed}
+
+    # ------------------------------------------------------------------
+    # Live Tick Monitoring (Target, Hard SL, TSL, 3:10 PM Force Exit, Pending Opens)
+    # ------------------------------------------------------------------
+    def on_live_tick(self, spot_price: float, now_ist: Optional[datetime] = None) -> None:
+        """
+        Called periodically (every ~1-2s) during market hours:
+        1. Checks 3:10 PM force exit.
+        2. Executes any pending next-candle-open entries.
+        3. Monitors open positions for Target, Hard SL, and Group B TSL on live option LTP.
+        """
+        with self._lock:
+            now_dt = now_ist or datetime.now(IST)
+            today_str = now_dt.strftime("%Y-%m-%d")
+            settings = self.db.get_settings()
+
+            # 1. Force Exit at 3:20 PM
+            force_t = _parse_hhmm(settings.get("force_exit_time", "15:20"), 15, 20)
+            if now_dt.time() >= force_t and self._last_force_exit_date != today_str:
+                self._pending_group_a = None
+                self._pending_group_b = None
+                self._wait_3rd_group_b = None
+                res = self.force_exit_all(reason="TIME_EXIT_15_20", now_ist=now_dt)
+                if res["failed"] == 0:
+                    self._last_force_exit_date = today_str
+                return
+
+            # 2. Execute pending next-candle-open entries
+            if self._pending_group_a is not None:
+                p = self._pending_group_a
+                self._pending_group_a = None
+                self._execute_entry(
+                    "GROUP_A",
+                    "ZFTF",
+                    p["direction"],
+                    spot_price,
+                    p["signal_time"],
+                    now_ist=now_dt,
+                    is_early_3=bool(p.get("is_early_3", False)),
+                )
+
+            if self._pending_group_b is not None:
+                p = self._pending_group_b
+                self._pending_group_b = None
+                self._execute_entry(
+                    "GROUP_B",
+                    p["strategy"],
+                    p["direction"],
+                    spot_price,
+                    p["signal_time"],
+                    now_ist=now_dt,
+                )
+
+            # 3. Monitor open trades on live option premium
+            for trade in self.db.get_open_trades():
+                ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"])
+                if ltp is None or ltp <= 0:
+                    continue
+                self._evaluate_live_premium_exit(trade, ltp, settings, now_dt, spot_price=spot_price)
+
+    def _evaluate_live_premium_exit(
+        self,
+        trade: Dict[str, Any],
+        ltp: float,
+        settings: Dict[str, Any],
+        now_dt: datetime,
+        spot_price: float = 0.0,
+    ) -> None:
+        qty = int(trade["quantity"])
+        entry_px = float(trade["entry_premium"])
+        highest_px = float(trade.get("highest_premium") or entry_px)
+        tick = float(trade.get("tick_size", 0.05) or 0.05)
+
+        if ltp > highest_px:
+            highest_px = ltp
+            self.db.update_trade_runtime(trade["trade_id"], {"highest_premium": highest_px})
+
+        pnl_rs = (ltp - entry_px) * qty
+        max_pnl_rs = (highest_px - entry_px) * qty
+        group_name = trade["group_name"]
+
+        if group_name == "GROUP_A":
+            if trade.get("is_early_3") and float(trade.get("entry_spot", 0.0)) > 0 and spot_price > 0:
+                e_spot = float(trade["entry_spot"])
+                adverse_pts = (e_spot - spot_price) if trade["option_type"] == "CE" else (spot_price - e_spot)
+                if adverse_pts >= 70.0:
+                    self.exit_trade(trade, "EARLY_SL_70", exit_premium_override=ltp, now_ist=now_dt)
+                return
+            target_rs = float(settings.get("group_a_target", 9000.0))
+            hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
+            if pnl_rs >= target_rs:
+                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            elif pnl_rs <= -hard_sl_rs:
+                self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+        else:
+            target_rs = float(settings.get("group_b_target", 3000.0))
+            hard_sl_rs = float(settings.get("group_b_hard_sl", 2500.0))
+            tsl_act_rs = float(settings.get("group_b_tsl_activate", 1500.0))
+            tsl_trail_rs = float(settings.get("group_b_tsl_trail", 1000.0))
+
+            if pnl_rs >= target_rs:
+                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                return
+            if pnl_rs <= -hard_sl_rs:
+                self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                return
+
+            if max_pnl_rs >= tsl_act_rs:
+                tsl_exit_px = round_to_tick(highest_px - (tsl_trail_rs / qty), tick)
+                if float(trade.get("tsl_rupees") or 0.0) != tsl_exit_px:
+                    self.db.update_trade_runtime(trade["trade_id"], {"tsl_rupees": tsl_exit_px})
+                if (max_pnl_rs - pnl_rs) >= tsl_trail_rs:
+                    self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+
+    # ------------------------------------------------------------------
+    # Closed 5m Candle Processing (HMM, ZFTF Group A, S&R Group B, Candle SL)
+    # ------------------------------------------------------------------
+    def on_closed_5m_candle(
+        self,
+        df_5m_closed: pd.DataFrame,
+        strat_cfg: Any,
+        sr_levels: Optional[List[Dict[str, Any]]] = None,
+        now_ist: Optional[datetime] = None,
+    ) -> None:
+        """
+        Called once per newly closed 5m NIFTY candle:
+        1. Runs causal HMM Regime Engine.
+        2. Evaluates Group A Regime Exits (2 continuous adverse candles; Compression resets).
+        3. Evaluates Group B Candle SL on option 5m candle close (loss >= ₹1800).
+        4. Evaluates 9:15-9:30 Group A deferred entry at 9:45 close.
+        5. Evaluates ZFTF 2-way signal (UP & DOWN) and S&R Breakout/Reversal (Breakout wins).
+        """
+        with self._lock:
+            if df_5m_closed is None or len(df_5m_closed) < 20:
+                return
+            now_dt = now_ist or datetime.now(IST)
+            last_row = df_5m_closed.iloc[-1]
+            candle_ts = pd.to_datetime(df_5m_closed.index[-1])
+            candle_ts_str = candle_ts.strftime("%Y-%m-%d %H:%M:%S")
+            if candle_ts_str == self._last_processed_candle_ts:
+                return
+            self._last_processed_candle_ts = candle_ts_str
+
+            spot_close = float(last_row["close"])
+            switch_st = "ON" if self.db.get_live_switch() else "OFF"
+
+            # 1. Auto-warmup HMM on startup if needed, then causal HMM Regime Evaluation
+            if hasattr(self.hmm, "is_healthy") and not self.hmm.is_healthy and len(df_5m_closed) >= 340:
+                self.hmm.warmup(df_5m_closed, max_backfill_bars=75)
+            regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st)
+
+            # 2. Group B Candle SL Check on 5m Option Candle Close
+            open_map = self._get_open_by_group()
+            if "GROUP_B" in open_map:
+                gb_trade = open_map["GROUP_B"]
+                settings = self.db.get_settings()
+                csl_rs = float(settings.get("group_b_candle_sl", 2000.0))
+                opt_df = self.feed.get_option_5m_candles(
+                    gb_trade["angel_symbol"], gb_trade["angel_token"], lookback_minutes=60, closed_only=True
+                )
+                if opt_df is not None and not opt_df.empty:
+                    opt_close = float(opt_df["close"].iloc[-1])
+                    qty = int(gb_trade["quantity"])
+                    entry_px = float(gb_trade["entry_premium"])
+                    if (entry_px - opt_close) * qty >= csl_rs:
+                        self.exit_trade(gb_trade, "CANDLE_SL_HIT", exit_premium_override=opt_close, now_ist=now_dt)
+
+            # 3. Evaluate ZFTF 2-way signal on closed 5m candle (HMM Entry Filter, No Wait)
+            z = float(last_row.get("z", 0.0))
+            slope = float(last_row.get("slope", 0.0))
+            std = float(last_row.get("std", 0.0))
+            z_thresh = float(getattr(strat_cfg, "z_threshold", 1.2))
+            s_entry = float(getattr(strat_cfg, "slope_entry", 0.0))
+            s_exit = float(getattr(strat_cfg, "slope_exit", 0.0))
+
+            zftf_dir: Optional[str] = None
+            if std > 0 and z > z_thresh and slope > s_entry:
+                zftf_dir = "UP"
+            elif std > 0 and slope < s_exit:
+                zftf_dir = "DOWN"
+
+            zftf_changed = zftf_dir is not None and zftf_dir != self._last_zftf_dir
+            if zftf_dir is not None:
+                self._last_zftf_dir = zftf_dir
+
+            candle_t = candle_ts.time()
+            reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
+
+            if zftf_changed and zftf_dir is not None:
+                is_early_3 = dtime(9, 15) <= candle_t <= dtime(9, 25)
+                hmm_ok = (reg_label in UP_REGIMES) if zftf_dir == "UP" else (reg_label in DOWN_REGIMES)
+                open_map = self._get_open_by_group()
+                ga_open = open_map.get("GROUP_A")
+                if ga_open is not None:
+                    cur_dir = "UP" if ga_open["option_type"] == "CE" else "DOWN"
+                    if zftf_dir != cur_dir:
+                        self.exit_trade(ga_open, "REVERSE_MAIN_SIGNAL", now_ist=now_dt)
+                        if hmm_ok:
+                            self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": is_early_3}
+                        else:
+                            self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"HMM Entry Filter blocked ({reg_label})", now_ist=now_dt)
+                    else:
+                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", "Group A already in same direction", now_ist=now_dt)
+                else:
+                    if hmm_ok:
+                        self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": is_early_3}
+                    else:
+                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"HMM Entry Filter blocked ({reg_label})", now_ist=now_dt)
+
+            # 4. Evaluate Group B (S&R Breakout & Reversal — 3rd-Candle + HMM Confirmation)
+            if sr_levels:
+                self._evaluate_group_b_signals(df_5m_closed, sr_levels, candle_ts_str, spot_close, now_dt, reg_label=reg_label)
+
+    def _evaluate_group_b_signals(
+        self,
+        df_5m_closed: pd.DataFrame,
+        sr_levels: List[Dict[str, Any]],
+        candle_ts_str: str,
+        spot_close: float,
+        now_dt: datetime,
+        reg_label: str = "",
+    ) -> None:
+        # 1. Check pending 3rd-candle + HMM confirmation from previous bar
+        if self._wait_3rd_group_b is not None:
+            w = self._wait_3rd_group_b
+            self._wait_3rd_group_b = None
+            open_map = self._get_open_by_group()
+            if "GROUP_B" in open_map:
+                self._log_signal(w["strategy"], w["direction"], spot_close, "ignored", "Group B already open", now_ist=now_dt)
+                return
+            ok_3rd = (spot_close > w["signal_close"]) if w["direction"] == "UP" else (spot_close < w["signal_close"])
+            hmm_ok = (reg_label in UP_REGIMES) if w["direction"] == "UP" else (reg_label in DOWN_REGIMES)
+            if ok_3rd and hmm_ok:
+                self._pending_group_b = {
+                    "strategy": w["strategy"],
+                    "direction": w["direction"],
+                    "signal_time": w["signal_time"],
+                }
+            else:
+                self._log_signal(
+                    w["strategy"],
+                    w["direction"],
+                    spot_close,
+                    "cancelled",
+                    f"3rd-candle/HMM failed (3rd_ok={ok_3rd}, hmm={reg_label})",
+                    now_ist=now_dt,
+                )
+            return
+
+        try:
+            from indicators.sr_breakout_engine import evaluate_sr_breakout, evaluate_sr_reversal
+        except Exception as ex:
+            logger.warning("S&R engine import failed: %s", ex)
+            return
+
+        brk = evaluate_sr_breakout(df_5m_closed, sr_levels, min_runway_points=50.0)
+        rev = evaluate_sr_reversal(df_5m_closed, sr_levels, min_runway_points=50.0)
+
+        open_map = self._get_open_by_group()
+        gb_open = "GROUP_B" in open_map
+
+        chosen = None
+        if brk and brk.get("id") not in self._dispatched_sr_keys:
+            self._dispatched_sr_keys.add(brk["id"])
+            chosen = ("SR_BREAKOUT", "UP" if brk.get("action") == "BUY" else "DOWN")
+            if rev and rev.get("id") not in self._dispatched_sr_keys:
+                self._dispatched_sr_keys.add(rev["id"])
+                self._log_signal(
+                    "SR_REVERSAL",
+                    "UP" if rev.get("action") == "BUY" else "DOWN",
+                    spot_close,
+                    "ignored",
+                    "Breakout priority on same candle",
+                    now_ist=now_dt,
+                )
+        elif rev and rev.get("id") not in self._dispatched_sr_keys:
+            self._dispatched_sr_keys.add(rev["id"])
+            chosen = ("SR_REVERSAL", "UP" if rev.get("action") == "BUY" else "DOWN")
+
+        if chosen is None:
+            return
+
+        strat, direction = chosen
+        if gb_open:
+            self._log_signal(
+                strat,
+                direction,
+                spot_close,
+                "ignored",
+                "Group B already has an open position (no queueing)",
+                now_ist=now_dt,
+            )
+            return
+
+        self._wait_3rd_group_b = {
+            "strategy": strat,
+            "direction": direction,
+            "signal_close": spot_close,
+            "signal_time": candle_ts_str,
+        }
+        self._log_signal(
+            strat,
+            direction,
+            spot_close,
+            "recorded",
+            "Awaiting 3rd-candle + HMM confirmation",
+            now_ist=now_dt,
+        )

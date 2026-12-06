@@ -1,0 +1,6 @@
+# Extra Python dependencies required on Oracle Cloud VPS for live_execution
+# (Install inside the project's venv before starting the service)
+scikit-learn==1.7.1
+hmmlearn==0.3.3
+growwapi
+pyotp

@@ -369,6 +369,13 @@ async def add_security_headers(request: Request, call_next):
 # Mount Static Directory for modular CSS, JS and Assets
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+# Mount Isolated Admin-Only Option Auto Trading Router (live_execution/)
+try:
+    from live_execution.router import router as live_exec_router
+    app.include_router(live_exec_router)
+except Exception as ex_live_exec:
+    logger.warning("Could not mount live_execution router: %s", ex_live_exec)
+
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index(request: Request):
