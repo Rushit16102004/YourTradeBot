@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 import database.user_db as user_db
-from live_execution.config import TEMPLATES_DIR, GrowwConfig
+from live_execution.config import DEFAULT_SETTINGS, TEMPLATES_DIR, GrowwConfig
 from live_execution.contract_mapper import ContractMapper
 from live_execution.db import LiveExecDB
 from live_execution.hmm_regime_engine import HMMRegimeEngine
@@ -325,6 +325,15 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         validated["use_broker_sl"] = bool(body["use_broker_sl"])
 
     updated = db.update_settings(validated)
+    return JSONResponse(content={"status": "ok", "settings": updated})
+
+
+@router.post("/api/auto-trade/settings/reset")
+async def reset_auto_trade_settings(request: Request):
+    """Resets Admin Risk & Strategy Settings back to original DEFAULT_SETTINGS (Admin-Only)."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    updated = db.update_settings(DEFAULT_SETTINGS)
     return JSONResponse(content={"status": "ok", "settings": updated})
 
 

@@ -110,6 +110,7 @@
             </div>
             <div style="margin-top: 12px; display: flex; align-items: center; gap: 10px;">
                 <button class="btn btn-primary" onclick="saveSettings()">💾 Save Settings</button>
+                <button class="btn btn-back" onclick="resetSettings()">↺ Reset Defaults</button>
                 <span id="save-msg" class="notice" style="margin:0;"></span>
             </div>
 
@@ -351,6 +352,17 @@
             });
             const msgEl = document.getElementById('save-msg');
             if (resp.ok) { msgEl.textContent = '✅ Saved'; msgEl.style.color = 'var(--green)'; }
+            else { const e = await resp.json(); msgEl.textContent = '❌ ' + (e.detail || 'Error'); msgEl.style.color = 'var(--red)'; }
+            await loadStatus();
+        }
+
+        async function resetSettings() {
+            if (!confirm('Reset all Risk & Strategy Settings to original default values?')) return;
+            const resp = await fetch('/api/auto-trade/settings/reset?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders()
+            });
+            const msgEl = document.getElementById('save-msg');
+            if (resp.ok) { msgEl.textContent = '↺ Reset to defaults'; msgEl.style.color = 'var(--green)'; }
             else { const e = await resp.json(); msgEl.textContent = '❌ ' + (e.detail || 'Error'); msgEl.style.color = 'var(--red)'; }
             await loadStatus();
         }
