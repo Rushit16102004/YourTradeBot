@@ -501,6 +501,8 @@ class AutoTradeManager:
 
         if group_name == "GROUP_A":
             target_rs = float(settings.get("group_a_target", 9000.0))
+            tsl_act_rs = float(settings.get("group_a_tsl_activate", 3500.0))
+            tsl_trail_rs = float(settings.get("group_a_tsl_trail", 2000.0))
             if pnl_rs >= target_rs:
                 self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
                 return
@@ -509,10 +511,18 @@ class AutoTradeManager:
                 adverse_pts = (e_spot - spot_price) if trade["option_type"] == "CE" else (spot_price - e_spot)
                 if adverse_pts >= 70.0:
                     self.exit_trade(trade, "EARLY_SL_70", exit_premium_override=ltp, now_ist=now_dt)
-                return
-            hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
-            if pnl_rs <= -hard_sl_rs:
-                self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                    return
+            else:
+                hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
+                if pnl_rs <= -hard_sl_rs:
+                    self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                    return
+            if max_pnl_rs >= tsl_act_rs:
+                tsl_exit_px = round_to_tick(highest_px - (tsl_trail_rs / qty), tick)
+                if float(trade.get("tsl_rupees") or 0.0) != tsl_exit_px:
+                    self.db.update_trade_runtime(trade["trade_id"], {"tsl_rupees": tsl_exit_px})
+                if (max_pnl_rs - pnl_rs) >= tsl_trail_rs:
+                    self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
         else:
             target_rs = float(settings.get("group_b_target", 3000.0))
             hard_sl_rs = float(settings.get("group_b_hard_sl", 2500.0))

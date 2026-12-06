@@ -43,6 +43,8 @@ DEFAULT_SETTINGS = {
     "default_lot_size": 65,
     "group_a_target": 9000.0,
     "group_a_hard_sl": 6000.0,
+    "group_a_tsl_activate": 3500.0,
+    "group_a_tsl_trail": 2000.0,
     "group_b_target": 3000.0,
     "group_b_tsl_activate": 1500.0,
     "group_b_tsl_trail": 1000.0,
@@ -51,7 +53,7 @@ DEFAULT_SETTINGS = {
     "daily_profit_limit": 6000.0,
     "daily_loss_limit": 3500.0,
     "max_trades_per_day": 0,  # 0 = Unlimited (OFF by default per admin preference)
-    "no_entry_after": "15:00",
+    "no_entry_after": "14:30",
     "force_exit_time": "15:20",
     "use_broker_sl": True,
     "paused": False,

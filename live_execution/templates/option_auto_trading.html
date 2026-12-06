@@ -96,6 +96,8 @@
                     <div class="field"><label>Lots (1 lot = 65 qty)</label><input id="set-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group A Target (₹)</label><input id="set-ga-target" type="number" step="50" /></div>
                     <div class="field"><label>Group A Hard SL (₹)</label><input id="set-ga-sl" type="number" step="50" /></div>
+                    <div class="field"><label>Group A TSL Activate (₹)</label><input id="set-ga-tsl-act" type="number" step="50" /></div>
+                    <div class="field"><label>Group A TSL Trail (₹)</label><input id="set-ga-tsl-tr" type="number" step="50" /></div>
                 </div>
                 <div class="card-title" style="margin-top: 14px; color: var(--amber);">Daily Risk Limits</div>
                 <div class="form-grid">
@@ -281,6 +283,8 @@
                 document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
                 document.getElementById('set-ga-target').value = s.group_a_target ?? 9000;
                 document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 6000;
+                document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 3500;
+                document.getElementById('set-ga-tsl-tr').value = s.group_a_tsl_trail ?? 2000;
                 document.getElementById('set-gb-target').value = s.group_b_target ?? 3000;
                 document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 2500;
                 document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 1500;
@@ -378,6 +382,8 @@
                 max_trades_per_day: Number(document.getElementById('set-max-trades').value),
                 group_a_target: Number(document.getElementById('set-ga-target').value),
                 group_a_hard_sl: Number(document.getElementById('set-ga-sl').value),
+                group_a_tsl_activate: Number(document.getElementById('set-ga-tsl-act').value),
+                group_a_tsl_trail: Number(document.getElementById('set-ga-tsl-tr').value),
                 group_b_target: Number(document.getElementById('set-gb-target').value),
                 group_b_hard_sl: Number(document.getElementById('set-gb-hsl').value),
                 group_b_tsl_activate: Number(document.getElementById('set-gb-tsl-act').value),
