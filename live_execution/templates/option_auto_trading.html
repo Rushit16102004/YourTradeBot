@@ -162,10 +162,10 @@
             <div class="table-wrap">
                 <table>
                     <thead>
-                        <tr><th>Mode</th><th>Group</th><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Net P&L</th><th>Status</th><th>Reason</th></tr>
+                        <tr><th>Mode</th><th>Group</th><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Net P&L</th><th>Status</th><th>Reason</th><th>Action</th></tr>
                     </thead>
                     <tbody id="tbl-trades">
-                        <tr><td colspan="9" style="color: var(--muted);">No trades recorded yet.</td></tr>
+                        <tr><td colspan="10" style="color: var(--muted);">No trades recorded yet.</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -305,8 +305,9 @@
                     <td class="${t.net_pnl >= 0 ? 'pos' : 'neg'}">₹${Number(t.net_pnl || 0).toFixed(2)}</td>
                     <td>${t.status}</td>
                     <td>${t.exit_reason || ''}</td>
+                    <td>${t.status === 'OPEN' ? `<button class="btn btn-estop" style="padding: 4px 10px; font-size: 11px; min-height: auto; width: auto;" onclick="manualExitTrade('${t.trade_id}', '${t.symbol}', '${t.mode}')">Exit</button>` : '--'}</td>
                 </tr>
-            `).join('') : '<tr><td colspan="9" style="color: var(--muted);">No trades recorded yet.</td></tr>';
+            `).join('') : '<tr><td colspan="10" style="color: var(--muted);">No trades recorded yet.</td></tr>';
 
             const sBody = document.getElementById('tbl-signals');
             const sigs = d.recent_signals || [];
@@ -402,6 +403,18 @@
             const msgEl = document.getElementById('save-msg');
             if (resp.ok) { msgEl.textContent = '↺ Reset to defaults'; msgEl.style.color = 'var(--green)'; }
             else { const e = await resp.json(); msgEl.textContent = '❌ ' + (e.detail || 'Error'); msgEl.style.color = 'var(--red)'; }
+            await loadStatus();
+        }
+
+        async function manualExitTrade(tradeId, symbol, mode) {
+            if (!confirm(`Exit ${mode} trade ${symbol} (${tradeId}) now?`)) return;
+            const resp = await fetch(`/api/auto-trade/trades/${encodeURIComponent(tradeId)}/exit?token=${encodeURIComponent(token)}`, {
+                method: 'POST', headers: authHeaders()
+            });
+            if (!resp.ok) {
+                const e = await resp.json().catch(() => ({}));
+                alert(e.detail || 'Manual exit failed');
+            }
             await loadStatus();
         }
 

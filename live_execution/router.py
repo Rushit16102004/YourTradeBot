@@ -280,6 +280,22 @@ async def trigger_emergency_stop(request: Request):
     )
 
 
+@router.post("/api/auto-trade/trades/{trade_id}/exit")
+async def manual_exit_trade(trade_id: str, request: Request):
+    """Manually exits a single OPEN LIVE or PAPER trade from the Admin UI."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    open_trades = db.get_open_trades()
+    target = next((t for t in open_trades if t["trade_id"] == trade_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Open trade '{trade_id}' not found")
+
+    ok = AutoTradeManager.get_instance().exit_trade(target, exit_reason="MANUAL_ADMIN_EXIT")
+    if not ok:
+        raise HTTPException(status_code=502, detail=f"Failed to exit trade '{trade_id}' on Groww")
+    return JSONResponse(content={"status": "ok", "trade_id": trade_id, "exit_reason": "MANUAL_ADMIN_EXIT"})
+
+
 @router.post("/api/auto-trade/settings")
 async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
     _extract_admin_user(request)
