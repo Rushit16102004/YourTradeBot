@@ -500,17 +500,18 @@ class AutoTradeManager:
         group_name = trade["group_name"]
 
         if group_name == "GROUP_A":
+            target_rs = float(settings.get("group_a_target", 9000.0))
+            if pnl_rs >= target_rs:
+                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                return
             if trade.get("is_early_3") and float(trade.get("entry_spot", 0.0)) > 0 and spot_price > 0:
                 e_spot = float(trade["entry_spot"])
                 adverse_pts = (e_spot - spot_price) if trade["option_type"] == "CE" else (spot_price - e_spot)
                 if adverse_pts >= 70.0:
                     self.exit_trade(trade, "EARLY_SL_70", exit_premium_override=ltp, now_ist=now_dt)
                 return
-            target_rs = float(settings.get("group_a_target", 9000.0))
             hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
-            if pnl_rs >= target_rs:
-                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
-            elif pnl_rs <= -hard_sl_rs:
+            if pnl_rs <= -hard_sl_rs:
                 self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
         else:
             target_rs = float(settings.get("group_b_target", 3000.0))
