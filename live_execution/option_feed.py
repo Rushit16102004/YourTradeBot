@@ -62,7 +62,7 @@ class OptionPremiumFeed:
         try:
             from engine.background_engine import BackgroundTradingEngine
             bg = BackgroundTradingEngine.get_instance()
-            return getattr(bg, "broker_client", None)
+            return getattr(bg, "client", None) or getattr(bg, "broker_client", None)
         except Exception:
             return None
 

@@ -196,6 +196,14 @@ class GrowwOrderExecutor:
                     last_resp = resp
                     st = str(resp.get("order_status", "")).upper()
                     if st in ("EXECUTED", "COMPLETE", "FILLED", "REJECTED", "CANCELLED", "FAILED"):
+                        try:
+                            detail = self._client.get_order_detail(segment=seg, groww_order_id=groww_order_id)
+                            if isinstance(detail, dict):
+                                merged = dict(resp)
+                                merged.update({k: v for k, v in detail.items() if v is not None})
+                                return merged
+                        except Exception as ex_det:
+                            logger.debug("get_order_detail fallback note for %s: %s", groww_order_id, ex_det)
                         return resp
             except Exception as ex:
                 logger.warning("Order status poll error for %s: %s", groww_order_id, ex)

@@ -561,6 +561,24 @@ class AutoTradeManager:
                 return
             self._last_processed_candle_ts = candle_ts_str
 
+            # Guard against stale/historical candles on startup or offline sync (>10 mins old)
+            candle_dt_tz = candle_ts if candle_ts.tzinfo is not None else IST.localize(candle_ts)
+            is_fresh_candle = (now_dt - candle_dt_tz.astimezone(IST)).total_seconds() <= 600.0
+
+            # Seed _last_zftf_dir from prior closed candle on first run after restart
+            if self._last_zftf_dir is None and len(df_5m_closed) >= 2:
+                prev_row = df_5m_closed.iloc[-2]
+                p_z = float(prev_row.get("z", 0.0))
+                p_slp = float(prev_row.get("slope", 0.0))
+                p_std = float(prev_row.get("std", 0.0))
+                zt = float(getattr(strat_cfg, "z_threshold", 1.2))
+                se = float(getattr(strat_cfg, "slope_entry", 0.0))
+                sx = float(getattr(strat_cfg, "slope_exit", 0.0))
+                if p_std > 0 and p_z > zt and p_slp > se:
+                    self._last_zftf_dir = "UP"
+                elif p_std > 0 and p_slp < sx:
+                    self._last_zftf_dir = "DOWN"
+
             spot_close = float(last_row["close"])
             switch_st = "ON" if self.db.get_live_switch() else "OFF"
 
@@ -605,6 +623,9 @@ class AutoTradeManager:
 
             candle_t = candle_ts.time()
             reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
+
+            if not is_fresh_candle:
+                return
 
             if zftf_changed and zftf_dir is not None:
                 is_early_3 = dtime(9, 15) <= candle_t <= dtime(9, 25)
