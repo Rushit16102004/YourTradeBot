@@ -45,7 +45,7 @@ class OptionPremiumFeed:
     def __init__(
         self,
         broker_client: Optional[Any] = None,
-        ltp_cache_ttl_sec: float = 15.0,
+        ltp_cache_ttl_sec: float = 60.0,
         mock_ltp_fn: Optional[Callable[[str, str], Optional[float]]] = None,
     ):
         self._broker_client = broker_client
