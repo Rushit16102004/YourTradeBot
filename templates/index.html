@@ -2038,6 +2038,7 @@
             }
             
             try {
+                if (_pf9ModeActive) return;
                 candleSeries.setMarkers(markers);
                 lastRenderedMarkersKey = JSON.stringify(markers);
             } catch (err) {
@@ -15825,7 +15826,8 @@ function showIndicatorLineActionPill(ind, point) {
                     const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
                     const d = await res.json();
                     if (candleSeries && d.status === 'ok') {
-                        candleSeries.setMarkers(d.markers || []);
+                        const pf9m = (d.markers || []).slice().sort((a, b) => a.time - b.time);
+                        candleSeries.setMarkers(pf9m);
                         _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
                         _pf9PriceLines = (d.lines || []).map(ln => candleSeries.createPriceLine({
                             price: ln.price, color: ln.color, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: ln.title
