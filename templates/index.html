@@ -835,10 +835,10 @@
 
                     <!-- Admin-Only Option Auto Trading Control Panel -->
                     <button id="btn-admin-option-auto-trade" onclick="openOptionAutoTrading(event)" title="Open Admin-Only Option Auto Trading Panel" style="background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">
-<button id="btn-admin-pf9-mode" onclick="togglePf9Mode(event)" title="Toggle PF9_4 Live Execution Signals Overlay (Admin Only)" style="background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">PF9_4: OFF</button>
                         <span>⚡</span>
                         <span class="hide-on-mobile">Option Auto Trading</span>
                     </button>
+                    <button id="btn-admin-pf9-mode" onclick="togglePf9Mode(event)" title="Toggle PF9_4 Live Execution Signals Overlay (Admin Only)" style="background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">PF9_4: OFF</button>
                 </div>
                 <!-- Home Link & Auto-Logout -->
                 <a href="javascript:void(0)" onclick="goHomeAndLogout()" class="btn-action" title="Log out & return to Home" style="background: rgba(15, 23, 42, 0.7); color: #38bdf8; font-weight: 700; border: 1px solid rgba(56, 189, 248, 0.35); padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; font-size: 11.5px; cursor: pointer;">
@@ -15807,6 +15807,7 @@ function showIndicatorLineActionPill(ind, point) {
 
         let _pf9ModeActive = false;
         let _pf9PriceLines = [];
+        let _pf9SavedState = null;
 
         async function togglePf9Mode(e) {
             if (e) e.stopPropagation();
@@ -15822,19 +15823,48 @@ function showIndicatorLineActionPill(ind, point) {
                 btn.style.background = 'rgba(245, 158, 11, 0.22)';
                 btn.style.borderColor = '#f59e0b';
                 btn.style.color = '#fbbf24';
+                _pf9SavedState = {
+                    isVWAPEnabled, isBandsEnabled, isSMAEnabled, isSignalsEnabled,
+                    isSREnabled, isLocalSREnabled, isStructureEnabled, drawingsHidden,
+                    dynVis: Array.isArray(dynamicIndicators) ? dynamicIndicators.map(d => d.visible !== false) : []
+                };
+                isVWAPEnabled = false; isBandsEnabled = false; isSMAEnabled = false;
+                isSignalsEnabled = false; isSREnabled = false; isLocalSREnabled = false; isStructureEnabled = false;
+                if (vwapSeries) vwapSeries.applyOptions({ visible: false });
+                if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: false });
+                if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: false });
+                if (smaSeries) smaSeries.applyOptions({ visible: false });
+                if (Array.isArray(dynamicIndicators)) {
+                    dynamicIndicators.forEach(d => {
+                        try { if (d.series) d.series.applyOptions({ visible: false }); } catch(_) {}
+                        try { if (d.seriesUpper) d.seriesUpper.applyOptions({ visible: false }); } catch(_) {}
+                        try { if (d.seriesLower) d.seriesLower.applyOptions({ visible: false }); } catch(_) {}
+                        try { if (d.seriesMa) d.seriesMa.applyOptions({ visible: false }); } catch(_) {}
+                    });
+                }
+                const ov = document.getElementById('drawing-overlay');
+                const pc = document.getElementById('pencil-canvas');
+                if (ov) ov.style.display = 'none';
+                if (pc) pc.style.display = 'none';
+                const sp = document.getElementById('sub-pane-container');
+                if (sp) sp.style.display = 'none';
                 if (candleSeries) candleSeries.setMarkers([]);
                 _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
                 _pf9PriceLines = [];
+                if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
+                if (typeof updateSignalsButtonUI === 'function') updateSignalsButtonUI();
+                if (typeof updateSRButtonUI === 'function') updateSRButtonUI();
                 try {
                     const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
                     const d = await res.json();
                     if (candleSeries && d.status === 'ok') {
                         const pf9m = (d.markers || []).slice().sort((a, b) => a.time - b.time);
                         candleSeries.setMarkers(pf9m);
-                        _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
                         _pf9PriceLines = (d.lines || []).map(ln => candleSeries.createPriceLine({
                             price: ln.price, color: ln.color, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: ln.title
                         }));
+                    } else {
+                        console.warn('PF9_4 API error:', d);
                     }
                 } catch (err) { console.error('PF9_4 load error:', err); }
             } else {
@@ -15844,7 +15874,39 @@ function showIndicatorLineActionPill(ind, point) {
                 btn.style.color = '#cbd5e1';
                 _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
                 _pf9PriceLines = [];
-                if (typeof fetchData === 'function') fetchData();
+                if (_pf9SavedState) {
+                    isVWAPEnabled = _pf9SavedState.isVWAPEnabled;
+                    isBandsEnabled = _pf9SavedState.isBandsEnabled;
+                    isSMAEnabled = _pf9SavedState.isSMAEnabled;
+                    isSignalsEnabled = _pf9SavedState.isSignalsEnabled;
+                    isSREnabled = _pf9SavedState.isSREnabled;
+                    isLocalSREnabled = _pf9SavedState.isLocalSREnabled;
+                    isStructureEnabled = _pf9SavedState.isStructureEnabled;
+                    drawingsHidden = _pf9SavedState.drawingsHidden;
+                    if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled });
+                    if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled });
+                    if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled });
+                    if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled });
+                    if (Array.isArray(dynamicIndicators)) {
+                        dynamicIndicators.forEach((d, idx) => {
+                            const vis = _pf9SavedState.dynVis[idx] !== false;
+                            try { if (d.series) d.series.applyOptions({ visible: vis }); } catch(_) {}
+                            try { if (d.seriesUpper) d.seriesUpper.applyOptions({ visible: vis }); } catch(_) {}
+                            try { if (d.seriesLower) d.seriesLower.applyOptions({ visible: vis }); } catch(_) {}
+                            try { if (d.seriesMa) d.seriesMa.applyOptions({ visible: vis }); } catch(_) {}
+                        });
+                    }
+                    const ov = document.getElementById('drawing-overlay');
+                    const pc = document.getElementById('pencil-canvas');
+                    if (ov) ov.style.display = drawingsHidden ? 'none' : 'block';
+                    if (pc) pc.style.display = drawingsHidden ? 'none' : 'block';
+                    _pf9SavedState = null;
+                }
+                if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
+                if (typeof updateSignalsButtonUI === 'function') updateSignalsButtonUI();
+                if (typeof updateSRButtonUI === 'function') updateSRButtonUI();
+                if (typeof renderAllDrawings === 'function') renderAllDrawings();
+                if (typeof fetchData === 'function') fetchData(true);
             }
         }
 

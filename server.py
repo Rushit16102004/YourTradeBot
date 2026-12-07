@@ -1148,8 +1148,9 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
     from live_execution.hmm_regime_engine import UP_REGIMES, DOWN_REGIMES
     from live_execution.db import AutoTradeDB
 
+    snapshot = engine.get_snapshot(timeframe="5m")
+    df_ind = snapshot.get("df")
     with engine.state_lock:
-        df_ind = engine.df_ind.copy() if getattr(engine, "df_ind", None) is not None else None
         hmm_cache = dict(getattr(engine, "_chart_hmm_reg_cache", {}))
 
     markers = []
