@@ -212,6 +212,17 @@ class LiveExecDB:
                         "INSERT OR IGNORE INTO auto_trade_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
                         (k, json.dumps(v), now_str),
                     )
+                # One-time migration from legacy option-rupee defaults (9000/6000/3000/2500) to PF9_4 spot points
+                row_ga = conn.execute("SELECT value_json FROM auto_trade_settings WHERE key='group_a_target'").fetchone()
+                if row_ga and json.loads(row_ga[0]) == 9000.0:
+                    for mk in (
+                        "group_a_target", "group_a_hard_sl", "group_a_tsl_activate", "group_a_tsl_trail",
+                        "group_b_target", "group_b_tsl_activate", "group_b_tsl_trail", "group_b_candle_sl", "group_b_hard_sl",
+                    ):
+                        conn.execute(
+                            "UPDATE auto_trade_settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                            (json.dumps(DEFAULT_SETTINGS[mk]), now_str, mk),
+                        )
 
     # ------------------------------------------------------------------
     # Switch & Runtime Safety State (Resets to OFF daily & on restart)

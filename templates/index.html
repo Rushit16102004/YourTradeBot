@@ -835,6 +835,7 @@
 
                     <!-- Admin-Only Option Auto Trading Control Panel -->
                     <button id="btn-admin-option-auto-trade" onclick="openOptionAutoTrading(event)" title="Open Admin-Only Option Auto Trading Panel" style="background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">
+<button id="btn-admin-pf9-mode" onclick="togglePf9Mode(event)" title="Toggle PF9_4 Live Execution Signals Overlay (Admin Only)" style="background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; font-weight: 800; padding: 4px 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; margin-left: 4px; transition: all 0.2s ease;">PF9_4: OFF</button>
                         <span>⚡</span>
                         <span class="hide-on-mobile">Option Auto Trading</span>
                     </button>
@@ -15802,6 +15803,45 @@ function showIndicatorLineActionPill(ind, point) {
                 tooltip.style.display = 'none';
             }
         });
+
+        let _pf9ModeActive = false;
+        let _pf9PriceLines = [];
+
+        async function togglePf9Mode(e) {
+            if (e) e.stopPropagation();
+            const token = localStorage.getItem('auth_token');
+            if (!token || !currentUser || currentUser.role !== 'admin') {
+                alert("403 Forbidden: Admin access required.");
+                return;
+            }
+            const btn = document.getElementById('btn-admin-pf9-mode');
+            _pf9ModeActive = !_pf9ModeActive;
+            if (_pf9ModeActive) {
+                btn.textContent = 'PF9_4: ON';
+                btn.style.background = 'rgba(245, 158, 11, 0.22)';
+                btn.style.borderColor = '#f59e0b';
+                btn.style.color = '#fbbf24';
+                try {
+                    const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
+                    const d = await res.json();
+                    if (candleSeries && d.status === 'ok') {
+                        candleSeries.setMarkers(d.markers || []);
+                        _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
+                        _pf9PriceLines = (d.lines || []).map(ln => candleSeries.createPriceLine({
+                            price: ln.price, color: ln.color, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: ln.title
+                        }));
+                    }
+                } catch (err) { console.error('PF9_4 load error:', err); }
+            } else {
+                btn.textContent = 'PF9_4: OFF';
+                btn.style.background = 'rgba(148, 163, 184, 0.14)';
+                btn.style.borderColor = 'rgba(148, 163, 184, 0.45)';
+                btn.style.color = '#cbd5e1';
+                _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
+                _pf9PriceLines = [];
+                if (typeof fetchData === 'function') fetchData();
+            }
+        }
 
         function openOptionAutoTrading(e) {
             if (e) e.stopPropagation();

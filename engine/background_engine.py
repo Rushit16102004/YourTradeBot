@@ -939,14 +939,6 @@ class BackgroundTradingEngine:
             for idx, r in df_ind.iterrows():
                 state_temp = self.sig_mgr.strategy.update(r)
                 if state_temp.signal in (1, -1) or state_temp.exit_reason:
-                    reg_lbl = hmm_reg_map.get(idx, "")
-                    if reg_lbl:
-                        if state_temp.signal == 1 and reg_lbl not in UP_REGIMES:
-                            last_state = state_temp
-                            continue
-                        if state_temp.signal == -1 and reg_lbl not in DOWN_REGIMES:
-                            last_state = state_temp
-                            continue
                     self.sig_mgr.signal_history.append({
                         "timestamp": idx,
                         "signal": state_temp.signal_name,
@@ -1323,35 +1315,12 @@ class BackgroundTradingEngine:
             levels_2m = periods.get("2m", [])
             active_levels = periods.get("combined") or combine_sr_levels(levels_1m, levels_2m, current_price=cur_p)
 
-            # 0. Check pending 3rd-candle + HMM confirmation for S&R display/Telegram alert
-            pending_sr = getattr(self, "_pending_sr_display_alert", None)
-            if pending_sr is not None and len(df_5m) >= 2:
-                last_ts_sr = str(df_5m.index[-1])
-                if last_ts_sr != pending_sr["signal_ts"]:
-                    self._pending_sr_display_alert = None
-                    cur_close_sr = float(df_5m["close"].iloc[-1])
-                    is_buy = pending_sr["alert"].get("action") == "BUY"
-                    ok_3rd = (cur_close_sr > pending_sr["signal_close"]) if is_buy else (cur_close_sr < pending_sr["signal_close"])
-                    try:
-                        from live_execution.hmm_regime_engine import HMMRegimeEngine, UP_REGIMES, DOWN_REGIMES
-                        reg = HMMRegimeEngine.get_instance().last_regime
-                        reg_lbl = reg.get("regime_label", "") if reg else ""
-                        hmm_ok = (reg_lbl in UP_REGIMES) if is_buy else (reg_lbl in DOWN_REGIMES)
-                    except Exception:
-                        hmm_ok = True
-                    if ok_3rd and hmm_ok:
-                        self._dispatch_sr_alert(pending_sr["alert"])
-
-            # 1. Check Breakouts (2-Candle Confirm) — Breakout wins on same candle
+            # Pure original S&R Breakouts & Reversals (no HMM/3rd-candle filter on main display)
             breakout_alert = evaluate_sr_breakout(df_5m, active_levels, min_runway_points=50.0)
             reversal_alert = evaluate_sr_reversal(df_5m, active_levels, min_runway_points=50.0)
             chosen_sr = breakout_alert or reversal_alert
             if chosen_sr and chosen_sr.get("id") not in self.dispatched_sr_alert_ids:
-                self._pending_sr_display_alert = {
-                    "alert": chosen_sr,
-                    "signal_close": float(df_5m["close"].iloc[-1]),
-                    "signal_ts": str(df_5m.index[-1]),
-                }
+                self._dispatch_sr_alert(chosen_sr)
 
         except Exception as ex:
             logger.warning("Error checking S&R signals: %s", ex)

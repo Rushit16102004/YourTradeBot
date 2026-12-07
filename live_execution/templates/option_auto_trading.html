@@ -91,13 +91,13 @@
 
         <div class="settings-split">
             <div class="group-box">
-                <div class="card-title" style="color: var(--blue);">Group A Settings (ZFTF + HMM)</div>
+                <div class="card-title" style="color: var(--blue);">Group A Settings (ZFTF PF9_4 — Spot Points)</div>
                 <div class="form-grid">
                     <div class="field"><label>Lots (1 lot = 65 qty)</label><input id="set-lots" type="number" min="1" max="50" /></div>
-                    <div class="field"><label>Group A Target (₹)</label><input id="set-ga-target" type="number" step="50" /></div>
-                    <div class="field"><label>Group A Hard SL (₹)</label><input id="set-ga-sl" type="number" step="50" /></div>
-                    <div class="field"><label>Group A TSL Activate (₹)</label><input id="set-ga-tsl-act" type="number" step="50" /></div>
-                    <div class="field"><label>Group A TSL Trail (₹)</label><input id="set-ga-tsl-tr" type="number" step="50" /></div>
+                    <div class="field"><label>Group A Target (pts)</label><input id="set-ga-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group A Hard SL (pts)</label><input id="set-ga-sl" type="number" step="1" /></div>
+                    <div class="field"><label>Group A TSL Activate (pts)</label><input id="set-ga-tsl-act" type="number" step="1" /></div>
+                    <div class="field"><label>Group A TSL Trail (pts)</label><input id="set-ga-tsl-tr" type="number" step="1" /></div>
                 </div>
                 <div class="card-title" style="margin-top: 14px; color: var(--amber);">Daily Risk Limits</div>
                 <div class="form-grid">
@@ -108,13 +108,13 @@
             </div>
 
             <div class="group-box">
-                <div class="card-title" style="color: var(--green);">Group B Settings (S&amp;R 3rd-Candle + HMM)</div>
+                <div class="card-title" style="color: var(--green);">Group B Settings (Supertrend 14, 2.5 + HMM — Spot Points)</div>
                 <div class="form-grid">
-                    <div class="field"><label>Group B Target (₹)</label><input id="set-gb-target" type="number" step="50" /></div>
-                    <div class="field"><label>Group B Hard SL (₹)</label><input id="set-gb-hsl" type="number" step="50" /></div>
-                    <div class="field"><label>Group B TSL Activate (₹)</label><input id="set-gb-tsl-act" type="number" step="50" /></div>
-                    <div class="field"><label>Group B TSL Trail (₹)</label><input id="set-gb-tsl-tr" type="number" step="50" /></div>
-                    <div class="field"><label>Group B Candle SL (₹)</label><input id="set-gb-csl" type="number" step="50" /></div>
+                    <div class="field"><label>Group B Target (pts)</label><input id="set-gb-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group B Hard SL (pts)</label><input id="set-gb-hsl" type="number" step="1" /></div>
+                    <div class="field"><label>Group B TSL Activate (pts)</label><input id="set-gb-tsl-act" type="number" step="1" /></div>
+                    <div class="field"><label>Group B TSL Trail (pts)</label><input id="set-gb-tsl-tr" type="number" step="1" /></div>
+                    <div class="field"><label>Group B Candle SL (pts)</label><input id="set-gb-csl" type="number" step="1" /></div>
                 </div>
             </div>
         </div>
@@ -281,15 +281,15 @@
             if (document.activeElement.tagName !== 'INPUT') {
                 document.getElementById('set-lots').value = s.lots ?? 1;
                 document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
-                document.getElementById('set-ga-target').value = s.group_a_target ?? 9000;
-                document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 6000;
-                document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 3500;
-                document.getElementById('set-ga-tsl-tr').value = s.group_a_tsl_trail ?? 2000;
-                document.getElementById('set-gb-target').value = s.group_b_target ?? 3000;
-                document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 2500;
-                document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 1500;
-                document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 1000;
-                document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 2000;
+                document.getElementById('set-ga-target').value = s.group_a_target ?? 230;
+                document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 65;
+                document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 150;
+                document.getElementById('set-ga-tsl-tr').value = s.group_a_tsl_trail ?? 60;
+                document.getElementById('set-gb-target').value = s.group_b_target ?? 340;
+                document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 140;
+                document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 0;
+                document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 0;
+                document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 91;
                 document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 6000;
                 document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 3500;
                 if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;

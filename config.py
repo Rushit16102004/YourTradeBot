@@ -24,9 +24,9 @@ class SmartAPIConfig:
 class StrategyConfig:
     # ZFTF Strategy Parameters (Matching user's Pine Script)
     window: int = 20                # Rolling Window
-    z_threshold: float = 2.0        # Z Entry Threshold (e.g. 1.5 - 2.0)
-    slope_entry: float = 0.001      # Slope Entry Threshold
-    slope_exit: float = -0.001      # Slope Exit Threshold
+    z_threshold: float = 2.0        # Z Entry Threshold (PF9_4)
+    slope_entry: float = 0.15       # Slope Entry Threshold (PF9_4)
+    slope_exit: float = -0.15       # Slope Exit Threshold (PF9_4)
     target_pct: float = 0.06        # Target % (6% per Pine Script)
     stop_pct: float = 0.03          # Stop % (3% per Pine Script)
     

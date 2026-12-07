@@ -93,7 +93,30 @@ def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_d
     zs = df_ind["z"].values
     slopes = df_ind["slope"].values
     stds = df_ind["std"].values
+    vwaps = df_ind["vwap"].values
+    vwap_stds = np.maximum(df_ind["vwap_std"].values, 1.0)
     idx_list = df_ind.index
+
+    # Causal Supertrend(ATR=14, mult=2.5) for Group B (PF9_4)
+    n_bars = len(df_ind)
+    tr_s = np.maximum(highs - lows, np.maximum(np.abs(highs - np.roll(closes, 1)), np.abs(lows - np.roll(closes, 1))))
+    atr14 = pd.Series(tr_s).ewm(alpha=1.0 / 14.0, adjust=False).mean().values
+    hl2 = 0.5 * (highs + lows)
+    ub = hl2 + 2.5 * atr14
+    lb = hl2 - 2.5 * atr14
+    st_dir = np.ones(n_bars, dtype=np.int8)
+    fub, flb = ub.copy(), lb.copy()
+    for _k in range(1, n_bars):
+        fub[_k] = ub[_k] if (ub[_k] < fub[_k - 1] or closes[_k - 1] > fub[_k - 1]) else fub[_k - 1]
+        flb[_k] = lb[_k] if (lb[_k] > flb[_k - 1] or closes[_k - 1] < flb[_k - 1]) else flb[_k - 1]
+        if st_dir[_k - 1] == 1:
+            st_dir[_k] = -1 if closes[_k] < flb[_k] else 1
+        else:
+            st_dir[_k] = 1 if closes[_k] > fub[_k] else -1
+    st_flip = np.where((st_dir == 1) & (np.roll(st_dir, 1) == -1), 1, np.where((st_dir == -1) & (np.roll(st_dir, 1) == 1), -1, 0)).astype(np.int8)
+    st_flip[0] = 0
+    STRONG_UP = {"Expansion Up", "Markup"}
+    STRONG_DN = {"Expansion Down", "Markdown"}
 
     trades: List[Dict[str, Any]] = []
     pos_a: Optional[Dict[str, Any]] = None
@@ -162,37 +185,37 @@ def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_d
             wait_3rd_b = None
             continue
 
-        # 3. Group A intra-bar TP (₹9000), SL (70pt or ₹6000), TSL (act ₹3500, trail ₹2000)
+        # 3. Group A (PF9_4: SL=65, TP=230, TSL act=150 trail=60)
         if pos_a is not None:
             ep, d_dir = pos_a["ep"], pos_a["dir"]
-            tp_pts = 9000.0 / RS_PER_PT
-            sl_pts = 70.0 if pos_a["is_e"] else (6000.0 / RS_PER_PT)
+            tp_pts = 230.0
+            sl_pts = 65.0
             fav = (highs[i] - ep) if d_dir == "UP" else (ep - lows[i])
             adv = (ep - lows[i]) if d_dir == "UP" else (highs[i] - ep)
             if fav > pos_a["max_pts"]:
                 pos_a["max_pts"] = fav
             if adv >= sl_pts:
                 ex_px = (ep - sl_pts) if d_dir == "UP" else (ep + sl_pts)
-                record_close(pos_a, ex_px, "EARLY_SL_70" if pos_a["is_e"] else "HARD_SL_6000")
+                record_close(pos_a, ex_px, "HARD_SL_65")
                 pos_a = None
             elif fav >= tp_pts:
                 ex_px = (ep + tp_pts) if d_dir == "UP" else (ep - tp_pts)
-                record_close(pos_a, ex_px, "TP_HIT_9000")
+                record_close(pos_a, ex_px, "TP_HIT_230")
                 pos_a = None
-            elif pos_a["max_pts"] * RS_PER_PT >= 3500.0:
+            elif pos_a["max_pts"] >= 150.0:
                 close_pts = (closes[i] - ep) if d_dir == "UP" else (ep - closes[i])
-                if (pos_a["max_pts"] - close_pts) * RS_PER_PT >= 2000.0:
-                    trail_pts = pos_a["max_pts"] - (2000.0 / RS_PER_PT)
+                if (pos_a["max_pts"] - close_pts) >= 60.0:
+                    trail_pts = pos_a["max_pts"] - 60.0
                     ex_px = (ep + trail_pts) if d_dir == "UP" else (ep - trail_pts)
                     record_close(pos_a, ex_px, "TSL_HIT")
                     pos_a = None
 
-        # 4. Group B intra-bar TP (₹3000), Hard SL (₹2500), TSL (act ₹1500, trail ₹1000), Candle SL (₹2000)
+        # 4. Group B (PF9_4: SL=140, CSL=91, TP=340, TSL=Off)
         if pos_b is not None:
             ep, d_dir = pos_b["ep"], pos_b["dir"]
-            tp_pts = 3000.0 / RS_PER_PT
-            hsl_pts = 2500.0 / RS_PER_PT
-            csl_pts = 2000.0 / RS_PER_PT
+            tp_pts = 340.0
+            hsl_pts = 140.0
+            csl_pts = 91.0
             fav = (highs[i] - ep) if d_dir == "UP" else (ep - lows[i])
             adv = (ep - lows[i]) if d_dir == "UP" else (highs[i] - ep)
             if fav > pos_b["max_pts"]:
@@ -200,55 +223,39 @@ def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_d
             close_pts = (closes[i] - ep) if d_dir == "UP" else (ep - closes[i])
             if adv >= hsl_pts:
                 ex_px = (ep - hsl_pts) if d_dir == "UP" else (ep + hsl_pts)
-                record_close(pos_b, ex_px, "HARD_SL_2500")
+                record_close(pos_b, ex_px, "HARD_SL_140")
                 pos_b = None
             elif fav >= tp_pts:
                 ex_px = (ep + tp_pts) if d_dir == "UP" else (ep - tp_pts)
-                record_close(pos_b, ex_px, "TP_HIT_3000")
+                record_close(pos_b, ex_px, "TP_HIT_340")
                 pos_b = None
-            elif pos_b["max_pts"] * RS_PER_PT >= 1500.0 and (pos_b["max_pts"] - close_pts) * RS_PER_PT >= 1000.0:
-                trail_pts = pos_b["max_pts"] - (1000.0 / RS_PER_PT)
-                ex_px = (ep + trail_pts) if d_dir == "UP" else (ep - trail_pts)
-                record_close(pos_b, ex_px, "TSL_HIT")
-                pos_b = None
-            elif close_pts * RS_PER_PT <= -2000.0:
-                record_close(pos_b, float(closes[i]), "CANDLE_SL_2000")
+            elif close_pts <= -csl_pts:
+                record_close(pos_b, float(closes[i]), "CANDLE_SL_91")
                 pos_b = None
 
-        if t_only >= dtime(14, 30) or day_blocked:
+        if t_only >= dtime(14, 25) or day_blocked:
             wait_3rd_b = None
             continue
 
-        # 5. Closed-bar Signals
+        # 5. Closed-bar Signals (PF9_4: 09:20-14:25)
         reg = regime_map.get(ts)
-        z_v, slp_v, std_v = zs[i], slopes[i], stds[i]
-        z_dir = "UP" if (std_v > 0 and z_v > strat_cfg.z_threshold and slp_v > strat_cfg.slope_entry) else ("DOWN" if (std_v > 0 and slp_v < strat_cfg.slope_exit) else None)
-        z_chg = z_dir is not None and z_dir != last_dir
-        if z_dir is not None:
+        if t_only >= dtime(9, 20):
+            z_v, slp_v, std_v = zs[i], slopes[i], stds[i]
+            vw_z = (closes[i] - vwaps[i]) / vwap_stds[i]
+            z_up = (std_v > 0 and z_v > 2.0 and slp_v > 0.15 and closes[i] > vwaps[i] and vw_z <= 2.4 and reg in STRONG_UP)
+            z_dn = (std_v > 0 and z_v < -2.0 and slp_v < -0.15 and closes[i] < vwaps[i] and vw_z >= -2.4 and reg in STRONG_DN)
+            z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
+            z_chg = z_dir is not None and z_dir != last_dir
             last_dir = z_dir
 
-        if z_chg and z_dir is not None:
-            is_e = dtime(9, 15) <= t_only <= dtime(9, 25)
-            hmm_ok = (reg in UP_REGIMES) if z_dir == "UP" else (reg in DOWN_REGIMES)
-            if pos_a is not None:
-                if z_dir != pos_a["dir"]:
-                    record_close(pos_a, float(closes[i]), "REVERSE_ZFTF")
-                    pos_a = None
-                    if hmm_ok and not day_blocked:
-                        pending_a = (z_dir, is_e)
-            elif hmm_ok:
-                pending_a = (z_dir, is_e)
+            if z_chg and z_dir is not None and pos_a is None:
+                pending_a = (z_dir, False)
 
-        if wait_3rd_b is not None and pos_b is None:
-            strat, d_dir, sig_c = wait_3rd_b
-            wait_3rd_b = None
-            ok_3rd = (closes[i] > sig_c) if d_dir == "UP" else (closes[i] < sig_c)
-            hmm_ok = (reg in UP_REGIMES) if d_dir == "UP" else (reg in DOWN_REGIMES)
-            if ok_3rd and hmm_ok:
-                pending_b = (strat, d_dir)
-        elif pos_b is None and i in sr_signals:
-            strat, d_dir = sr_signals[i]
-            wait_3rd_b = (strat, d_dir, float(closes[i]))
+            if pos_b is None and st_flip[i] != 0:
+                b_dir = "UP" if st_flip[i] == 1 else "DOWN"
+                hmm_ok_b = (reg in UP_REGIMES) if b_dir == "UP" else (reg in DOWN_REGIMES)
+                if hmm_ok_b:
+                    pending_b = ("SUPERTREND_14_25", b_dir)
 
     return trades
 

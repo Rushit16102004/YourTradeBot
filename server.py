@@ -1135,6 +1135,118 @@ async def dismiss_sr_alert():
     return JSONResponse(content={"status": "ok", "message": "S&R alert dismissed"})
 
 
+@app.get("/api/pf9-signals")
+async def get_pf9_signals(request: Request, token: Optional[str] = None):
+    """Admin-only: returns PF9_4 Group A & Group B signals on chart + active SL/TSL/Target lines."""
+    user = _get_current_user(request, token)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    import numpy as np
+    import pandas as pd
+    from datetime import time as dtime
+    from live_execution.hmm_regime_engine import UP_REGIMES, DOWN_REGIMES
+    from live_execution.db import AutoTradeDB
+
+    with engine.state_lock:
+        df_ind = engine.df_ind.copy() if getattr(engine, "df_ind", None) is not None else None
+        hmm_cache = dict(getattr(engine, "_chart_hmm_reg_cache", {}))
+
+    markers = []
+    if df_ind is not None and len(df_ind) >= 30:
+        hi = df_ind["high"].values.astype(float)
+        lo = df_ind["low"].values.astype(float)
+        cl = df_ind["close"].values.astype(float)
+        zs = df_ind["z"].values.astype(float) if "z" in df_ind.columns else np.zeros(len(df_ind))
+        slps = df_ind["slope"].values.astype(float) if "slope" in df_ind.columns else np.zeros(len(df_ind))
+        stds = df_ind["std"].values.astype(float) if "std" in df_ind.columns else np.zeros(len(df_ind))
+        vws = df_ind["vwap"].values.astype(float) if "vwap" in df_ind.columns else np.zeros(len(df_ind))
+        vw_stds = np.maximum(df_ind["vwap_std"].values.astype(float), 1.0) if "vwap_std" in df_ind.columns else np.ones(len(df_ind))
+
+        tr_s = np.maximum(hi - lo, np.maximum(np.abs(hi - np.roll(cl, 1)), np.abs(lo - np.roll(cl, 1))))
+        atr14 = pd.Series(tr_s).ewm(alpha=1.0 / 14.0, adjust=False).mean().values
+        hl2 = 0.5 * (hi + lo)
+        ub, lb = hl2 + 2.5 * atr14, hl2 - 2.5 * atr14
+        st_d = np.ones(len(cl), dtype=np.int8)
+        fub, flb = ub.copy(), lb.copy()
+        for k in range(1, len(cl)):
+            fub[k] = ub[k] if (ub[k] < fub[k - 1] or cl[k - 1] > fub[k - 1]) else fub[k - 1]
+            flb[k] = lb[k] if (lb[k] > flb[k - 1] or cl[k - 1] < flb[k - 1]) else flb[k - 1]
+            st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
+
+        STRONG_UP = {"Expansion Up", "Markup"}
+        STRONG_DN = {"Expansion Down", "Markdown"}
+        last_z_dir = None
+        for i in range(1, len(df_ind)):
+            ts = df_ind.index[i]
+            t_only = ts.time()
+            if not (dtime(9, 20) <= t_only < dtime(14, 25)):
+                continue
+            reg = hmm_cache.get(ts, "")
+            ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
+
+            # Group A: ZFTF PF9_4
+            vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
+            z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
+            z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
+            z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
+            if z_dir is not None and z_dir != last_z_dir:
+                if (z_dir == "UP" and (not reg or reg in STRONG_UP)) or (z_dir == "DOWN" and (not reg or reg in STRONG_DN)):
+                    markers.append({
+                        "time": ts_sec,
+                        "position": "belowBar" if z_dir == "UP" else "aboveBar",
+                        "color": "#22c55e" if z_dir == "UP" else "#ef4444",
+                        "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
+                        "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
+                    })
+            last_z_dir = z_dir
+
+            # Group B: Supertrend(14, 2.5) + HMM
+            if st_d[i] != st_d[i - 1]:
+                b_dir = "UP" if st_d[i] == 1 else "DOWN"
+                if (b_dir == "UP" and (not reg or reg in UP_REGIMES)) or (b_dir == "DOWN" and (not reg or reg in DOWN_REGIMES)):
+                    markers.append({
+                        "time": ts_sec,
+                        "position": "belowBar" if b_dir == "UP" else "aboveBar",
+                        "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
+                        "shape": "circle",
+                        "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
+                    })
+
+    # Active open trades SL / TSL / Target lines
+    lines = []
+    try:
+        db = AutoTradeDB()
+        settings = db.get_settings()
+        for tr in db.get_open_trades():
+            e_spot = float(tr.get("entry_spot") or 0.0)
+            if e_spot <= 0:
+                continue
+            grp = tr["group_name"]
+            is_ce = tr["option_type"] == "CE"
+            if grp == "GROUP_A":
+                tp_p = float(settings.get("group_a_target", 230.0))
+                sl_p = float(settings.get("group_a_hard_sl", 65.0))
+                tp_lv = e_spot + tp_p if is_ce else e_spot - tp_p
+                sl_lv = e_spot - sl_p if is_ce else e_spot + sl_p
+                lines.append({"price": round(tp_lv, 2), "color": "#22c55e", "title": f"{grp} TARGET"})
+                lines.append({"price": round(sl_lv, 2), "color": "#ef4444", "title": f"{grp} SL"})
+            else:
+                tp_p = float(settings.get("group_b_target", 340.0))
+                sl_p = float(settings.get("group_b_hard_sl", 140.0))
+                csl_p = float(settings.get("group_b_candle_sl", 91.0))
+                tp_lv = e_spot + tp_p if is_ce else e_spot - tp_p
+                sl_lv = e_spot - sl_p if is_ce else e_spot + sl_p
+                csl_lv = e_spot - csl_p if is_ce else e_spot + csl_p
+                lines.append({"price": round(tp_lv, 2), "color": "#22c55e", "title": f"{grp} TARGET"})
+                lines.append({"price": round(sl_lv, 2), "color": "#ef4444", "title": f"{grp} SL"})
+                lines.append({"price": round(csl_lv, 2), "color": "#f59e0b", "title": f"{grp} CSL"})
+    except Exception:
+        pass
+
+    return JSONResponse(content={"status": "ok", "markers": markers, "lines": lines})
+
+
 @app.post("/api/telegram-test")
 async def send_telegram_test():
     """Dispatches a test notification to configured Telegram chat/group."""

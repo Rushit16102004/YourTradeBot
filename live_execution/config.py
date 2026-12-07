@@ -41,15 +41,15 @@ class GrowwConfig:
 DEFAULT_SETTINGS = {
     "lots": 1,
     "default_lot_size": 65,
-    "group_a_target": 9000.0,
-    "group_a_hard_sl": 6000.0,
-    "group_a_tsl_activate": 3500.0,
-    "group_a_tsl_trail": 2000.0,
-    "group_b_target": 3000.0,
-    "group_b_tsl_activate": 1500.0,
-    "group_b_tsl_trail": 1000.0,
-    "group_b_candle_sl": 2000.0,
-    "group_b_hard_sl": 2500.0,
+    "group_a_target": 230.0,        # PF9_4 NIFTY spot pts
+    "group_a_hard_sl": 65.0,        # PF9_4 NIFTY spot pts
+    "group_a_tsl_activate": 150.0,  # PF9_4 NIFTY spot pts
+    "group_a_tsl_trail": 60.0,      # PF9_4 NIFTY spot pts
+    "group_b_target": 340.0,        # PF9_4 NIFTY spot pts
+    "group_b_tsl_activate": 0.0,    # PF9_4 TSL Off
+    "group_b_tsl_trail": 0.0,       # PF9_4 TSL Off
+    "group_b_candle_sl": 91.0,      # PF9_4 NIFTY spot pts
+    "group_b_hard_sl": 140.0,       # PF9_4 NIFTY spot pts
     "daily_profit_limit": 6000.0,
     "daily_loss_limit": 3500.0,
     "max_trades_per_day": 0,  # 0 = Unlimited (OFF by default per admin preference)

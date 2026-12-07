@@ -354,19 +354,16 @@ class AutoTradeManager:
             filled_qty = res.filled_qty
             entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
-        # Compute premium-based Target / SL / TSL levels
+        # Compute option emergency SL / target levels from PF9_4 spot-point parameters (~0.55 ATM delta buffer)
         if group_name == "GROUP_A":
-            target_rs = float(settings.get("group_a_target", 9000.0))
-            hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
-            target_px = round_to_tick(entry_premium + (target_rs / filled_qty), contract.tick_size)
-            sl_px = round_to_tick(max(0.05, entry_premium - (hard_sl_rs / filled_qty)), contract.tick_size)
-            tsl_px = 0.0
+            spot_tp = float(settings.get("group_a_target", 230.0))
+            spot_sl = float(settings.get("group_a_hard_sl", 65.0))
         else:
-            target_rs = float(settings.get("group_b_target", 3000.0))
-            hard_sl_rs = float(settings.get("group_b_hard_sl", 2500.0))
-            target_px = round_to_tick(entry_premium + (target_rs / filled_qty), contract.tick_size)
-            sl_px = round_to_tick(max(0.05, entry_premium - (hard_sl_rs / filled_qty)), contract.tick_size)
-            tsl_px = 0.0
+            spot_tp = float(settings.get("group_b_target", 340.0))
+            spot_sl = float(settings.get("group_b_hard_sl", 140.0))
+        target_px = round_to_tick(entry_premium + spot_tp * 0.55, contract.tick_size)
+        sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), contract.tick_size)
+        tsl_px = 0.0
 
         if mode == "LIVE" and settings.get("use_broker_sl", True):
             sl_oid = self.executor.place_broker_sl_order(
@@ -584,53 +581,38 @@ class AutoTradeManager:
             highest_px = ltp
             self.db.update_trade_runtime(trade["trade_id"], {"highest_premium": highest_px})
 
-        pnl_rs = (ltp - entry_px) * qty
-        max_pnl_rs = (highest_px - entry_px) * qty
+        # PF9_4: Monitor exits in NIFTY spot points
+        e_spot = float(trade.get("entry_spot") or 0.0)
+        if e_spot <= 0 or spot_price <= 0:
+            return
+        spot_pnl = (spot_price - e_spot) if trade["option_type"] == "CE" else (e_spot - spot_price)
+        if not hasattr(self, "_max_spot_pnl"):
+            self._max_spot_pnl: Dict[str, float] = {}
+        tid = trade["trade_id"]
+        max_spot_pnl = max(self._max_spot_pnl.get(tid, 0.0), spot_pnl)
+        self._max_spot_pnl[tid] = max_spot_pnl
+
         group_name = trade["group_name"]
-
         if group_name == "GROUP_A":
-            target_rs = float(settings.get("group_a_target", 9000.0))
-            tsl_act_rs = float(settings.get("group_a_tsl_activate", 3500.0))
-            tsl_trail_rs = float(settings.get("group_a_tsl_trail", 2000.0))
-            if pnl_rs >= target_rs:
-                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
-                return
-            if trade.get("is_early_3") and float(trade.get("entry_spot", 0.0)) > 0 and spot_price > 0:
-                e_spot = float(trade["entry_spot"])
-                adverse_pts = (e_spot - spot_price) if trade["option_type"] == "CE" else (spot_price - e_spot)
-                if adverse_pts >= 70.0:
-                    self.exit_trade(trade, "EARLY_SL_70", exit_premium_override=ltp, now_ist=now_dt)
-                    return
-            else:
-                hard_sl_rs = float(settings.get("group_a_hard_sl", 6000.0))
-                if pnl_rs <= -hard_sl_rs:
-                    self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
-                    return
-            if max_pnl_rs >= tsl_act_rs:
-                tsl_exit_px = round_to_tick(highest_px - (tsl_trail_rs / qty), tick)
-                if float(trade.get("tsl_rupees") or 0.0) != tsl_exit_px:
-                    self.db.update_trade_runtime(trade["trade_id"], {"tsl_rupees": tsl_exit_px})
-                if (max_pnl_rs - pnl_rs) >= tsl_trail_rs:
-                    self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            tp_pts = float(settings.get("group_a_target", 230.0))
+            sl_pts = float(settings.get("group_a_hard_sl", 65.0))
+            tsl_act = float(settings.get("group_a_tsl_activate", 150.0))
+            tsl_trl = float(settings.get("group_a_tsl_trail", 60.0))
         else:
-            target_rs = float(settings.get("group_b_target", 3000.0))
-            hard_sl_rs = float(settings.get("group_b_hard_sl", 2500.0))
-            tsl_act_rs = float(settings.get("group_b_tsl_activate", 1500.0))
-            tsl_trail_rs = float(settings.get("group_b_tsl_trail", 1000.0))
+            tp_pts = float(settings.get("group_b_target", 340.0))
+            sl_pts = float(settings.get("group_b_hard_sl", 140.0))
+            tsl_act = float(settings.get("group_b_tsl_activate", 0.0))
+            tsl_trl = float(settings.get("group_b_tsl_trail", 0.0))
 
-            if pnl_rs >= target_rs:
-                self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
-                return
-            if pnl_rs <= -hard_sl_rs:
-                self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
-                return
-
-            if max_pnl_rs >= tsl_act_rs:
-                tsl_exit_px = round_to_tick(highest_px - (tsl_trail_rs / qty), tick)
-                if float(trade.get("tsl_rupees") or 0.0) != tsl_exit_px:
-                    self.db.update_trade_runtime(trade["trade_id"], {"tsl_rupees": tsl_exit_px})
-                if (max_pnl_rs - pnl_rs) >= tsl_trail_rs:
-                    self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+        if tp_pts > 0 and spot_pnl >= tp_pts:
+            self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            return
+        if sl_pts > 0 and spot_pnl <= -sl_pts:
+            self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            return
+        if tsl_act > 0 and tsl_trl > 0 and max_spot_pnl >= tsl_act:
+            if (max_spot_pnl - spot_pnl) >= tsl_trl:
+                self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
 
     # ------------------------------------------------------------------
     # Closed 5m Candle Processing (HMM, ZFTF Group A, S&R Group B, Candle SL)
@@ -698,39 +680,39 @@ class AutoTradeManager:
                 self.hmm.warmup(df_5m_closed, max_backfill_bars=75, now_ist=now_dt)
             regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
 
-            # 2. Group B Candle SL Check on 5m Option Candle Close
+            # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 91.0 pts)
             open_map = self._get_open_by_group()
             if "GROUP_B" in open_map:
                 gb_trade = open_map["GROUP_B"]
                 settings = self.db.get_settings()
-                csl_rs = float(settings.get("group_b_candle_sl", 2000.0))
-                opt_df = self.feed.get_option_5m_candles(
-                    gb_trade["angel_symbol"], gb_trade["angel_token"], lookback_minutes=60, closed_only=True
-                )
-                if opt_df is not None and not opt_df.empty:
-                    opt_close = float(opt_df["close"].iloc[-1])
-                    qty = int(gb_trade["quantity"])
-                    entry_px = float(gb_trade["entry_premium"])
-                    if (entry_px - opt_close) * qty >= csl_rs:
-                        self.exit_trade(gb_trade, "CANDLE_SL_HIT", exit_premium_override=opt_close, now_ist=now_dt)
+                csl_pts = float(settings.get("group_b_candle_sl", 91.0))
+                e_spot = float(gb_trade.get("entry_spot") or 0.0)
+                if e_spot > 0 and csl_pts > 0:
+                    spot_close_pnl = (spot_close - e_spot) if gb_trade["option_type"] == "CE" else (e_spot - spot_close)
+                    if spot_close_pnl <= -csl_pts:
+                        self.exit_trade(gb_trade, "CANDLE_SL_HIT", now_ist=now_dt)
 
-            # 3. Evaluate ZFTF 2-way signal on closed 5m candle (HMM Entry Filter, No Wait)
+            # 3. Evaluate Group A ZFTF (PF9_4: 09:20-14:25, Strong HMM, VWAP aligned, No Auto-Reverse)
             z = float(last_row.get("z", 0.0))
             slope = float(last_row.get("slope", 0.0))
             std = float(last_row.get("std", 0.0))
-            z_thresh = float(getattr(strat_cfg, "z_threshold", 1.2))
-            s_entry = float(getattr(strat_cfg, "slope_entry", 0.0))
-            s_exit = float(getattr(strat_cfg, "slope_exit", 0.0))
+            vwap = float(last_row.get("vwap", 0.0))
+            vwap_std = max(float(last_row.get("vwap_std", 1.0)), 1.0)
+            vw_z = (spot_close - vwap) / vwap_std if vwap > 0 else 0.0
+            z_thresh = float(getattr(strat_cfg, "z_threshold", 2.0))
+            s_entry = float(getattr(strat_cfg, "slope_entry", 0.15))
+            s_exit = float(getattr(strat_cfg, "slope_exit", -0.15))
 
+            STRONG_UP = {"Expansion Up", "Markup"}
+            STRONG_DN = {"Expansion Down", "Markdown"}
             zftf_dir: Optional[str] = None
-            if std > 0 and z > z_thresh and slope > s_entry:
+            if std > 0 and z > z_thresh and slope > s_entry and (vwap <= 0 or (spot_close > vwap and vw_z <= 2.4)):
                 zftf_dir = "UP"
-            elif std > 0 and slope < s_exit:
+            elif std > 0 and z < -z_thresh and slope < s_exit and (vwap <= 0 or (spot_close < vwap and vw_z >= -2.4)):
                 zftf_dir = "DOWN"
 
             zftf_changed = zftf_dir is not None and zftf_dir != self._last_zftf_dir
-            if zftf_dir is not None:
-                self._last_zftf_dir = zftf_dir
+            self._last_zftf_dir = zftf_dir
 
             candle_t = candle_ts.time()
             reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
@@ -738,30 +720,44 @@ class AutoTradeManager:
             if not is_fresh_candle:
                 return
 
-            if zftf_changed and zftf_dir is not None:
-                is_early_3 = dtime(9, 15) <= candle_t <= dtime(9, 25)
-                hmm_ok = (reg_label in UP_REGIMES) if zftf_dir == "UP" else (reg_label in DOWN_REGIMES)
+            in_window = dtime(9, 20) <= candle_t < dtime(14, 25)
+            if in_window and zftf_changed and zftf_dir is not None:
+                hmm_ok = (reg_label in STRONG_UP) if zftf_dir == "UP" else (reg_label in STRONG_DN)
                 open_map = self._get_open_by_group()
                 ga_open = open_map.get("GROUP_A")
-                if ga_open is not None:
-                    cur_dir = "UP" if ga_open["option_type"] == "CE" else "DOWN"
-                    if zftf_dir != cur_dir:
-                        self.exit_trade(ga_open, "REVERSE_MAIN_SIGNAL", now_ist=now_dt)
-                        if hmm_ok:
-                            self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": is_early_3}
-                        else:
-                            self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"HMM Entry Filter blocked ({reg_label})", now_ist=now_dt)
-                    else:
-                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", "Group A already in same direction", now_ist=now_dt)
-                else:
+                if ga_open is None:
                     if hmm_ok:
-                        self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": is_early_3}
+                        self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": False}
                     else:
-                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"HMM Entry Filter blocked ({reg_label})", now_ist=now_dt)
+                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"PF9_4 Strong HMM blocked ({reg_label})", now_ist=now_dt)
 
-            # 4. Evaluate Group B (S&R Breakout & Reversal — 3rd-Candle + HMM Confirmation)
-            if sr_levels:
-                self._evaluate_group_b_signals(df_5m_closed, sr_levels, candle_ts_str, spot_close, now_dt, reg_label=reg_label)
+            # 4. Evaluate Group B (PF9_4: Supertrend(14, 2.5) flip + HMM UP/DOWN_REGIMES, 09:20-14:25)
+            open_map = self._get_open_by_group()
+            if in_window and "GROUP_B" not in open_map and len(df_5m_closed) >= 20:
+                hi_arr = df_5m_closed["high"].values.astype(float)
+                lo_arr = df_5m_closed["low"].values.astype(float)
+                cl_arr = df_5m_closed["close"].values.astype(float)
+                tr_s = np.maximum(hi_arr - lo_arr, np.maximum(np.abs(hi_arr - np.roll(cl_arr, 1)), np.abs(lo_arr - np.roll(cl_arr, 1))))
+                atr14 = pd.Series(tr_s).ewm(alpha=1.0 / 14.0, adjust=False).mean().values
+                hl2 = 0.5 * (hi_arr + lo_arr)
+                ub = hl2 + 2.5 * atr14
+                lb = hl2 - 2.5 * atr14
+                st_d = np.ones(len(cl_arr), dtype=np.int8)
+                fub, flb = ub.copy(), lb.copy()
+                for _k in range(1, len(cl_arr)):
+                    fub[_k] = ub[_k] if (ub[_k] < fub[_k - 1] or cl_arr[_k - 1] > fub[_k - 1]) else fub[_k - 1]
+                    flb[_k] = lb[_k] if (lb[_k] > flb[_k - 1] or cl_arr[_k - 1] < flb[_k - 1]) else flb[_k - 1]
+                    if st_d[_k - 1] == 1:
+                        st_d[_k] = -1 if cl_arr[_k] < flb[_k] else 1
+                    else:
+                        st_d[_k] = 1 if cl_arr[_k] > fub[_k] else -1
+                if st_d[-1] != st_d[-2]:
+                    b_dir = "UP" if st_d[-1] == 1 else "DOWN"
+                    hmm_ok_b = (reg_label in UP_REGIMES) if b_dir == "UP" else (reg_label in DOWN_REGIMES)
+                    if hmm_ok_b:
+                        self._pending_group_b = {"strategy": "SUPERTREND_14_25", "direction": b_dir, "signal_time": candle_ts_str}
+                    else:
+                        self._log_signal("SUPERTREND_14_25", b_dir, spot_close, "ignored", f"HMM blocked ({reg_label})", now_ist=now_dt)
 
             # 5. Execute confirmed Group A / Group B entries immediately on the spot (no waiting for next tick!)
             exec_spot = float(live_spot_price) if (live_spot_price and live_spot_price > 1000.0) else spot_close
