@@ -90,6 +90,16 @@ async def get_auto_trade_status(request: Request):
     settings = db.get_settings()
     daily_pnl = db.get_daily_pnl_state(today)
     open_trades = db.get_open_trades()
+    try:
+        from live_execution.option_feed import OptionPremiumFeed
+        feed = OptionPremiumFeed.get_instance()
+        for ot in open_trades:
+            ltp = feed.get_option_ltp(ot.get("angel_symbol", ""), ot.get("angel_token", ""))
+            if ltp is not None and ltp > 0:
+                ot["live_ltp"] = round(float(ltp), 2)
+                ot["live_pnl"] = round((float(ltp) - float(ot["entry_premium"])) * int(ot["quantity"]), 2)
+    except Exception:
+        pass
     recent_trades = db.get_trades(date_from=today, date_to=today, limit=100)
     recent_signals = db.get_signals(date_from=today, date_to=today, limit=200)
     hmm_status = HMMRegimeEngine.get_instance().get_status()

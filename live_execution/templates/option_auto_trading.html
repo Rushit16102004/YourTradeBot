@@ -305,8 +305,8 @@
                     <td>${t.symbol}</td>
                     <td>${t.quantity}</td>
                     <td>₹${t.entry_premium}</td>
-                    <td>${t.exit_premium ? '₹' + t.exit_premium : '--'}</td>
-                    <td class="${t.net_pnl >= 0 ? 'pos' : 'neg'}">₹${Number(t.net_pnl || 0).toFixed(2)}</td>
+                    <td>${t.status === 'OPEN' ? (t.live_ltp ? '₹' + Number(t.live_ltp).toFixed(2) + ' (Live)' : '--') : (t.exit_premium ? '₹' + t.exit_premium : '--')}</td>
+                    <td class="${(t.status === 'OPEN' ? (t.live_pnl || 0) : (t.net_pnl || 0)) >= 0 ? 'pos' : 'neg'}">₹${Number(t.status === 'OPEN' ? (t.live_pnl || 0) : (t.net_pnl || 0)).toFixed(2)}</td>
                     <td>${t.status}</td>
                     <td>${t.exit_reason || ''}</td>
                     <td>${t.status === 'OPEN' ? `<button class="btn btn-estop" style="padding: 4px 10px; font-size: 11px; min-height: auto; width: auto;" onclick="manualExitTrade('${t.trade_id}', '${t.symbol}', '${t.mode}')">Exit</button>` : '--'}</td>
