@@ -207,6 +207,8 @@ class BackgroundTradingEngine:
         self._last_ind_tick_price: float = 0.0
         self._last_reconcile_boundary_bucket = None
         self._snapshot_version: int = 0
+        self._chart_hmm_reg_cache: Dict[Any, str] = {}
+        self._last_prewarm_date = None
 
         # Seed 4 months initial data (1st Priority: RAM Cache / CSV fallback)
         cached_df = self.cache_mgr.get_candles(self.api_cfg.symbol, "5m")
@@ -497,8 +499,8 @@ class BackgroundTradingEngine:
             return
         self._is_syncing = True
         try:
-            # Short 1.5s delay inside background thread only, allowing broker to finalize the closed candle
-            time.sleep(1.5)
+            # Short 0.5s delay inside background thread only, allowing broker to finalize the closed candle cleanly
+            time.sleep(0.5)
             self.sync_and_evaluate(force_alert=False)
         except Exception as ex_sync:
             logger.error("Error in async sync_and_evaluate: %s", ex_sync)
@@ -651,6 +653,18 @@ class BackgroundTradingEngine:
                     continue
                 else:
                     offline_synced = False
+                    # Morning pre-selection of today's option expiry & 50pt ATM strike + NFO WebSocket pre-subscribe
+                    today_d = now_ist.date()
+                    if self._last_prewarm_date != today_d:
+                        self._last_prewarm_date = today_d
+                        def _bg_prewarm(lp=float(self.latest_price)):
+                            try:
+                                from live_execution.trade_manager import AutoTradeManager
+                                AutoTradeManager.get_instance().prewarm_morning_and_spot(spot_price=lp)
+                            except Exception as ex_pw:
+                                logger.debug("Morning option prewarm note: %s", ex_pw)
+                        threading.Thread(target=_bg_prewarm, daemon=True).start()
+
                     # Start real-time Angel One SmartWebSocketV2 tick stream once per trading session
                     if self.client and not self.api_cfg.is_mock_mode and not self._ws_started:
                         self._ws_started = True
@@ -866,11 +880,39 @@ class BackgroundTradingEngine:
                 logger.warning("Error merging constituent volume during sync: %s", e)
             df_ind = compute_all_indicators(df_temp, self.strat_cfg)
 
-            # Re-evaluate all candles across 4-month history with HMM Regime Filter
+            now_sync_ist = datetime.now(IST)
+            curr_sync_bucket = now_sync_ist.replace(
+                minute=(now_sync_ist.minute // 5) * 5, second=0, microsecond=0
+            )
+            df_closed_only = df_ind[df_ind.index < curr_sync_bucket] if not df_ind.empty else df_ind
+            if df_closed_only.empty:
+                df_closed_only = df_ind
+
+            # FAST PATH FIRST: Isolated Option Auto Trading closed 5m candle hook (executes in <1s without waiting for chart backfill!)
+            try:
+                from live_execution.trade_manager import AutoTradeManager
+                from support_resistance import load_sr_cache_from_disk, combine_sr_levels
+                sr_cache_at = load_sr_cache_from_disk()
+                sr_lvls_at = []
+                if sr_cache_at and "periods" in sr_cache_at and not df_closed_only.empty:
+                    p_at = sr_cache_at["periods"]
+                    sr_lvls_at = p_at.get("combined") or combine_sr_levels(
+                        p_at.get("1m", []), p_at.get("2m", []), current_price=float(df_closed_only["close"].iloc[-1])
+                    )
+                AutoTradeManager.get_instance().on_closed_5m_candle(
+                    df_closed_only,
+                    self.strat_cfg,
+                    sr_levels=sr_lvls_at,
+                    live_spot_price=float(self.latest_price or 0.0),
+                )
+            except Exception as e_at_candle:
+                logger.debug("Non-fatal note in Option Auto Trading candle hook: %s", e_at_candle)
+
+            # Re-evaluate all candles across 4-month history with incremental HMM Regime Filter cache
             self.sig_mgr.signal_history.clear()
             self.sig_mgr.strategy.reset()
 
-            hmm_reg_map = {}
+            hmm_reg_map = dict(self._chart_hmm_reg_cache)
             try:
                 from live_execution.hmm_regime_engine import (
                     HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES
@@ -879,10 +921,16 @@ class BackgroundTradingEngine:
                 if hmm_eng.is_loaded and len(df_ind) >= 340:
                     feat_h = compute_hmm_features(df_ind).dropna(subset=FEATURE_COLS)
                     if len(feat_h) >= 100:
-                        P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
-                        for k in range(99, len(P_h)):
-                            st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
-                            hmm_reg_map[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
+                        need_indices = [
+                            k for k in range(99, len(feat_h))
+                            if feat_h.index[k] not in hmm_reg_map or k >= len(feat_h) - 2
+                        ]
+                        if need_indices:
+                            P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
+                            for k in need_indices:
+                                st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
+                                hmm_reg_map[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
+                            self._chart_hmm_reg_cache = hmm_reg_map
             except Exception as ex_hmm_chart:
                 logger.debug("HMM chart filter note: %s", ex_hmm_chart)
 
@@ -912,25 +960,10 @@ class BackgroundTradingEngine:
             # Evaluate closed candle predictions
             try:
                 from engine.prediction_engine import get_prediction_engine
-                if len(df_ind) > 0:
-                    get_prediction_engine().evaluate_closed_candle(df_ind.iloc[-1], df_ind)
+                if len(df_closed_only) > 0:
+                    get_prediction_engine().evaluate_closed_candle(df_closed_only.iloc[-1], df_closed_only)
             except Exception as e_candle_pred:
                 logger.debug("Non-fatal note evaluating candle predictions: %s", e_candle_pred)
-
-            # Isolated Option Auto Trading closed 5m candle hook (HMM + ZFTF + S&R)
-            try:
-                from live_execution.trade_manager import AutoTradeManager
-                from support_resistance import load_sr_cache_from_disk, combine_sr_levels
-                sr_cache_at = load_sr_cache_from_disk()
-                sr_lvls_at = []
-                if sr_cache_at and "periods" in sr_cache_at:
-                    p_at = sr_cache_at["periods"]
-                    sr_lvls_at = p_at.get("combined") or combine_sr_levels(
-                        p_at.get("1m", []), p_at.get("2m", []), current_price=float(df_ind["close"].iloc[-1])
-                    )
-                AutoTradeManager.get_instance().on_closed_5m_candle(df_ind, self.strat_cfg, sr_levels=sr_lvls_at)
-            except Exception as e_at_candle:
-                logger.debug("Non-fatal note in Option Auto Trading candle hook: %s", e_at_candle)
 
             # Bulk-index all evaluated signals into permanent RAG vector database
             try:

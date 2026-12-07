@@ -182,6 +182,10 @@ class ContractMapper:
         self.last_refresh_date: Optional[date] = None
         self.last_error: str = ""
         self.source: str = "uninitialized"
+        # Daily pre-indexed cache (selected once in morning, O(1) lookup at signal time)
+        self._daily_date: Optional[date] = None
+        self._daily_expiry: Optional[date] = None
+        self._daily_contracts: Dict[int, Dict[str, MatchedOptionContract]] = {}
 
     def _angel_cache_path(self, d: date) -> Path:
         return self.cache_dir / f"angel_nifty_options_{d.isoformat()}.csv"
@@ -326,6 +330,7 @@ class ContractMapper:
             self.last_refresh_date = as_of_date or datetime.now(IST).date()
             self.source = source
             self.last_error = ""
+            self._build_daily_chain_index_locked(self.last_refresh_date)
 
     def refresh_instruments(self, force: bool = False) -> bool:
         """
@@ -355,6 +360,7 @@ class ContractMapper:
                         self.last_refresh_date = today
                         self.source = "cached_master"
                         self.last_error = ""
+                        self._build_daily_chain_index_locked(today)
                         return True
                 except Exception as ex:
                     logger.warning("Failed reading cached instrument files: %s", ex)
@@ -387,10 +393,13 @@ class ContractMapper:
                 self.last_refresh_date = today
                 self.source = "live_master"
                 self.last_error = ""
+                self._build_daily_chain_index_locked(today)
                 logger.info(
-                    "Refreshed NIFTY option masters: Angel=%d, Groww=%d",
+                    "Refreshed NIFTY option masters: Angel=%d, Groww=%d (Daily expiry=%s, strikes=%d)",
                     len(angel_df),
                     len(groww_df),
+                    self._daily_expiry.isoformat() if self._daily_expiry else "none",
+                    len(self._daily_contracts),
                 )
                 return True
 
@@ -419,63 +428,43 @@ class ContractMapper:
             g_exp = {datetime.strptime(x, "%Y-%m-%d").date() for x in self.groww_df["expiry_date"].unique()}
             return sorted(a_exp & g_exp)
 
-    def resolve_contract(
-        self,
-        spot_price: float,
-        direction: str,
-        as_of_date: Optional[date] = None,
-    ) -> MatchedOptionContract:
-        """
-        Resolves the exact NIFTY ATM option contract matching BOTH Angel One and Groww,
-        following Tuesday expiry + holiday rules and verifying lot size.
-        """
-        with self._lock:
-            today = as_of_date or datetime.now(IST).date()
-            if self.angel_df is None or self.groww_df is None or self.angel_df.empty or self.groww_df.empty:
-                ok = self.refresh_instruments(force=False)
-                if not ok:
-                    raise RuntimeError(f"Instrument masters unavailable: {self.last_error}")
+    def _build_daily_chain_index_locked(self, today: date) -> Optional[date]:
+        """Pre-selects the day's single active weekly expiry and indexes all CE/PE strikes in O(1)."""
+        self._daily_date = today
+        self._daily_expiry = None
+        self._daily_contracts = {}
+        available = self.get_available_expiries()
+        expiry_d = select_expiry_from_available(today, available)
+        if expiry_d is None or self.angel_df is None or self.groww_df is None:
+            return None
 
-            available = self.get_available_expiries()
-            expiry_d = select_expiry_from_available(today, available)
-            if expiry_d is None:
-                raise RuntimeError("No valid upcoming NIFTY Tuesday expiry found in instrument files")
+        exp_str = expiry_d.isoformat()
+        a_sub = self.angel_df[self.angel_df["expiry_date"] == exp_str]
+        g_sub = self.groww_df[self.groww_df["expiry_date"] == exp_str]
+        if a_sub.empty or g_sub.empty:
+            return None
 
-            strike = compute_atm_strike(spot_price)
-            opt_type = normalize_option_type(direction)
-            exp_str = expiry_d.isoformat()
+        a_map: Dict[Tuple[int, str], pd.Series] = {}
+        for _, row in a_sub.iterrows():
+            key = (int(row["strike"]), str(row["option_type"]))
+            if key not in a_map:
+                a_map[key] = row
 
-            a_match = self.angel_df[
-                (self.angel_df["expiry_date"] == exp_str)
-                & (self.angel_df["strike"].astype(int) == strike)
-                & (self.angel_df["option_type"] == opt_type)
-            ]
-            if a_match.empty:
-                raise RuntimeError(f"Contract missing in Angel One master: NIFTY {exp_str} {strike} {opt_type}")
-
-            g_match = self.groww_df[
-                (self.groww_df["expiry_date"] == exp_str)
-                & (self.groww_df["strike"].astype(int) == strike)
-                & (self.groww_df["option_type"] == opt_type)
-            ]
-            if g_match.empty:
-                raise RuntimeError(f"Contract missing in Groww master: NIFTY {exp_str} {strike} {opt_type}")
-
-            a_row = a_match.iloc[0]
-            g_row = g_match.iloc[0]
-
+        contracts_by_strike: Dict[int, Dict[str, MatchedOptionContract]] = {}
+        for _, g_row in g_sub.iterrows():
+            strike = int(g_row["strike"])
+            opt_type = str(g_row["option_type"])
+            a_row = a_map.get((strike, opt_type))
+            if a_row is None:
+                continue
             a_lot = int(a_row["lot_size"])
             g_lot = int(g_row["lot_size"])
             if a_lot != g_lot:
-                raise RuntimeError(
-                    f"Lot size mismatch between Angel One ({a_lot}) and Groww ({g_lot}) for {exp_str} {strike} {opt_type}"
-                )
-
+                continue
             tick = float(g_row.get("tick_size", a_row.get("tick_size", 0.05)))
             if tick <= 0:
                 tick = 0.05
-
-            return MatchedOptionContract(
+            contracts_by_strike.setdefault(strike, {})[opt_type] = MatchedOptionContract(
                 expiry_date=exp_str,
                 strike=strike,
                 option_type=opt_type,
@@ -486,6 +475,78 @@ class ContractMapper:
                 groww_symbol=str(g_row["groww_symbol"]),
                 groww_exchange_token=str(g_row.get("groww_exchange_token", "")),
                 source=self.source,
+            )
+
+        self._daily_expiry = expiry_d
+        self._daily_contracts = contracts_by_strike
+        logger.info(
+            "Pre-selected daily NIFTY expiry %s for %s (%d strikes indexed for O(1) execution)",
+            exp_str,
+            today.isoformat(),
+            len(contracts_by_strike),
+        )
+        return expiry_d
+
+    def prepare_daily_chain(self, as_of_date: Optional[date] = None) -> Optional[date]:
+        """Ensures daily expiry & O(1) strike index are ready before signals arrive."""
+        with self._lock:
+            today = as_of_date or datetime.now(IST).date()
+            if self.angel_df is None or self.groww_df is None or self.angel_df.empty or self.groww_df.empty:
+                if not self.refresh_instruments(force=False):
+                    return None
+            if self._daily_date != today or self._daily_expiry is None or not self._daily_contracts:
+                return self._build_daily_chain_index_locked(today)
+            return self._daily_expiry
+
+    def get_prewarm_contracts(
+        self,
+        spot_price: float,
+        span_steps: int = 2,
+        as_of_date: Optional[date] = None,
+    ) -> List[MatchedOptionContract]:
+        """Returns CE & PE contracts around current 50-pt ATM strike for live WebSocket pre-subscription."""
+        with self._lock:
+            if self.prepare_daily_chain(as_of_date) is None:
+                return []
+            atm = compute_atm_strike(spot_price)
+            out: List[MatchedOptionContract] = []
+            for offset in range(-span_steps, span_steps + 1):
+                st = atm + offset * 50
+                pair = self._daily_contracts.get(st)
+                if not pair:
+                    continue
+                for opt_type in ("CE", "PE"):
+                    c = pair.get(opt_type)
+                    if c is not None:
+                        out.append(c)
+            return out
+
+    def resolve_contract(
+        self,
+        spot_price: float,
+        direction: str,
+        as_of_date: Optional[date] = None,
+    ) -> MatchedOptionContract:
+        """
+        Resolves the exact NIFTY ATM option contract matching BOTH Angel One and Groww
+        in O(1) from the morning pre-indexed daily expiry chain.
+        """
+        with self._lock:
+            today = as_of_date or datetime.now(IST).date()
+            if self.prepare_daily_chain(today) is None or self._daily_expiry is None:
+                if self.last_error:
+                    raise RuntimeError(f"Instrument masters unavailable: {self.last_error}")
+                raise RuntimeError("No valid upcoming NIFTY Tuesday expiry found in instrument files")
+
+            strike = compute_atm_strike(spot_price)
+            opt_type = normalize_option_type(direction)
+            pair = self._daily_contracts.get(strike)
+            if pair and opt_type in pair:
+                return pair[opt_type]
+
+            exp_str = self._daily_expiry.isoformat()
+            raise RuntimeError(
+                f"Contract unavailable for {exp_str} {strike} {opt_type} across Angel One & Groww masters"
             )
 
     def get_status(self) -> Dict[str, Any]:

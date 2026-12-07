@@ -54,7 +54,28 @@ class OptionPremiumFeed:
         self._lock = threading.RLock()
         # token -> (ltp, monotonic_ts, ist_datetime)
         self._ltp_cache: Dict[str, Tuple[float, float, datetime]] = {}
+        self._ws_ltp_ts: Dict[str, float] = {}
         self.last_error: str = ""
+
+    def on_ws_tick(self, angel_token: str, ltp: float) -> None:
+        """Records real-time streaming option LTP from SmartWebSocketV2 (<50ms latency)."""
+        if ltp is None or ltp <= 0:
+            return
+        tok = str(angel_token).strip()
+        if not tok:
+            return
+        px = round_to_tick(float(ltp))
+        now_m = time.monotonic()
+        with self._lock:
+            self._ltp_cache[tok] = (px, now_m, datetime.now(IST))
+            self._ws_ltp_ts[tok] = now_m
+            self.last_error = ""
+
+    def has_fresh_ws_ltp(self, angel_token: str, max_age_sec: float = 4.0) -> bool:
+        tok = str(angel_token).strip()
+        with self._lock:
+            ws_t = self._ws_ltp_ts.get(tok, 0.0)
+            return ws_t > 0.0 and (time.monotonic() - ws_t) <= max_age_sec
 
     def _get_broker(self) -> Optional[Any]:
         if self._broker_client is not None:
@@ -69,11 +90,16 @@ class OptionPremiumFeed:
     def get_option_ltp(self, angel_symbol: str, angel_token: str, force: bool = False) -> Optional[float]:
         """
         Fetches live LTP for a single active NFO option contract.
-        Returns rounded float or None if unavailable.
+        Uses live SmartWebSocketV2 tick cache first (<0.1ms, even when force=True),
+        falling back to SmartAPI REST ltpData only if no fresh WebSocket tick arrived.
         """
+        tok = str(angel_token).strip()
         with self._lock:
             now_m = time.monotonic()
-            cached = self._ltp_cache.get(angel_token)
+            cached = self._ltp_cache.get(tok)
+            ws_ts = self._ws_ltp_ts.get(tok, 0.0)
+            if cached is not None and ws_ts > 0.0 and (now_m - ws_ts) <= 4.0:
+                return cached[0]
             if not force and cached is not None:
                 val, ts_m, _ = cached
                 if (now_m - ts_m) <= self._ltp_cache_ttl_sec:

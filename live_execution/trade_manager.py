@@ -19,13 +19,18 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
-from datetime import datetime, time as dtime
+from datetime import date, datetime, time as dtime
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import pytz
 
-from live_execution.contract_mapper import ContractMapper, MatchedOptionContract
+from live_execution.contract_mapper import (
+    ContractMapper,
+    MatchedOptionContract,
+    compute_atm_strike,
+    normalize_option_type,
+)
 from live_execution.db import LiveExecDB
 from live_execution.groww_executor import (
     GrowwOrderExecutor,
@@ -91,6 +96,105 @@ class AutoTradeManager:
         self._wait_3rd_group_b: Optional[Dict[str, Any]] = None
         self._last_force_exit_date: Optional[str] = None
         self._dispatched_sr_keys: set[str] = set()
+        # Morning & dynamic 50-pt ATM strike pre-selection cache (zero lookup latency on signal)
+        self._active_atm_strike: Optional[int] = None
+        self._active_chain_date: Optional[date] = None
+        self._preselected_contracts: Dict[str, MatchedOptionContract] = {}
+        self._last_nfo_sub_key: Tuple[str, ...] = ()
+
+    def prewarm_morning_and_spot(self, spot_price: float = 0.0, now_ist: Optional[datetime] = None) -> None:
+        """Selects today's weekly expiry in the morning and pre-subscribes ATM ± 100 strikes."""
+        with self._lock:
+            now_dt = now_ist or datetime.now(IST)
+            self.mapper.prepare_daily_chain(now_dt.date())
+            if spot_price and spot_price > 1000.0:
+                self._sync_atm_tracker(spot_price, now_dt)
+
+    def _sync_atm_tracker(self, spot_price: float, now_dt: datetime) -> None:
+        """
+        Keeps active expiry & ATM CE/PE contracts pre-selected and updates live WebSocket
+        subscriptions whenever NIFTY spot moves across a 50-point strike step.
+        """
+        if not spot_price or spot_price <= 1000.0:
+            return
+        today = now_dt.date()
+        new_atm = compute_atm_strike(spot_price)
+        if (
+            self._active_chain_date == today
+            and self._active_atm_strike == new_atm
+            and "CE" in self._preselected_contracts
+            and "PE" in self._preselected_contracts
+        ):
+            return
+
+        if self.mapper.prepare_daily_chain(today) is None:
+            return
+
+        try:
+            ce_c = self.mapper.resolve_contract(spot_price=spot_price, direction="UP", as_of_date=today)
+            pe_c = self.mapper.resolve_contract(spot_price=spot_price, direction="DOWN", as_of_date=today)
+        except Exception as ex_atm:
+            logger.debug("ATM tracker sync note: %s", ex_atm)
+            return
+
+        prev_atm = self._active_atm_strike
+        self._active_chain_date = today
+        self._active_atm_strike = new_atm
+        self._preselected_contracts = {"CE": ce_c, "PE": pe_c}
+
+        if prev_atm != new_atm:
+            logger.info(
+                "Pre-selected 50pt ATM strike %s -> %d (Expiry %s | CE=%s | PE=%s)",
+                prev_atm if prev_atm is not None else "INIT",
+                new_atm,
+                ce_c.expiry_date,
+                ce_c.angel_symbol,
+                pe_c.angel_symbol,
+            )
+
+        # Subscribe ATM ± 100 options + any active position tokens to live SmartWebSocketV2
+        try:
+            tokens: List[str] = []
+            for c in self.mapper.get_prewarm_contracts(spot_price, span_steps=2, as_of_date=today):
+                tokens.append(str(c.angel_token))
+            for ot in self.db.get_open_trades():
+                tok = str(ot.get("angel_token") or "").strip()
+                if tok:
+                    tokens.append(tok)
+            sub_key = tuple(sorted(set(tokens)))
+            if sub_key and sub_key != self._last_nfo_sub_key:
+                broker = self.feed._get_broker()
+                if broker is not None and hasattr(broker, "subscribe_nfo_option_tokens"):
+                    broker.subscribe_nfo_option_tokens(list(sub_key), on_option_tick=self.feed.on_ws_tick)
+                    self._last_nfo_sub_key = sub_key
+        except Exception as ex_sub:
+            logger.debug("NFO WebSocket pre-subscribe note: %s", ex_sub)
+
+    def _flush_pending_entries(self, spot_price: float, now_dt: datetime) -> None:
+        if self._pending_group_a is not None:
+            p = self._pending_group_a
+            self._pending_group_a = None
+            self._execute_entry(
+                "GROUP_A",
+                "ZFTF",
+                p["direction"],
+                spot_price,
+                p["signal_time"],
+                now_ist=now_dt,
+                is_early_3=bool(p.get("is_early_3", False)),
+            )
+
+        if self._pending_group_b is not None:
+            p = self._pending_group_b
+            self._pending_group_b = None
+            self._execute_entry(
+                "GROUP_B",
+                p["strategy"],
+                p["direction"],
+                spot_price,
+                p["signal_time"],
+                now_ist=now_dt,
+            )
 
     # ------------------------------------------------------------------
     # Helper Checks
@@ -198,7 +302,14 @@ class AutoTradeManager:
         lots = max(1, int(settings.get("lots", 1)))
 
         try:
-            contract: MatchedOptionContract = self.mapper.resolve_contract(
+            opt_type = normalize_option_type(direction)
+            req_atm = compute_atm_strike(spot_price)
+            cached_c = (
+                self._preselected_contracts.get(opt_type)
+                if (self._active_chain_date == now_dt.date() and self._active_atm_strike == req_atm)
+                else None
+            )
+            contract: MatchedOptionContract = cached_c or self.mapper.resolve_contract(
                 spot_price=spot_price, direction=direction, as_of_date=now_dt.date()
             )
         except Exception as ex:
@@ -432,6 +543,7 @@ class AutoTradeManager:
         with self._lock:
             now_dt = now_ist or datetime.now(IST)
             today_str = now_dt.strftime("%Y-%m-%d")
+            self._sync_atm_tracker(spot_price, now_dt)
             settings = self.db.get_settings()
 
             # 1. Force Exit at 3:20 PM
@@ -445,31 +557,8 @@ class AutoTradeManager:
                     self._last_force_exit_date = today_str
                 return
 
-            # 2. Execute pending next-candle-open entries
-            if self._pending_group_a is not None:
-                p = self._pending_group_a
-                self._pending_group_a = None
-                self._execute_entry(
-                    "GROUP_A",
-                    "ZFTF",
-                    p["direction"],
-                    spot_price,
-                    p["signal_time"],
-                    now_ist=now_dt,
-                    is_early_3=bool(p.get("is_early_3", False)),
-                )
-
-            if self._pending_group_b is not None:
-                p = self._pending_group_b
-                self._pending_group_b = None
-                self._execute_entry(
-                    "GROUP_B",
-                    p["strategy"],
-                    p["direction"],
-                    spot_price,
-                    p["signal_time"],
-                    now_ist=now_dt,
-                )
+            # 2. Execute any remaining pending entries immediately
+            self._flush_pending_entries(spot_price, now_dt)
 
             # 3. Monitor open trades on live option premium
             for trade in self.db.get_open_trades():
@@ -552,6 +641,7 @@ class AutoTradeManager:
         strat_cfg: Any,
         sr_levels: Optional[List[Dict[str, Any]]] = None,
         now_ist: Optional[datetime] = None,
+        live_spot_price: Optional[float] = None,
     ) -> None:
         """
         Called once per newly closed 5m NIFTY candle:
@@ -662,6 +752,11 @@ class AutoTradeManager:
             # 4. Evaluate Group B (S&R Breakout & Reversal — 3rd-Candle + HMM Confirmation)
             if sr_levels:
                 self._evaluate_group_b_signals(df_5m_closed, sr_levels, candle_ts_str, spot_close, now_dt, reg_label=reg_label)
+
+            # 5. Execute confirmed Group A / Group B entries immediately on the spot (no waiting for next tick!)
+            exec_spot = float(live_spot_price) if (live_spot_price and live_spot_price > 1000.0) else spot_close
+            self._sync_atm_tracker(exec_spot, now_dt)
+            self._flush_pending_entries(exec_spot, now_dt)
 
     def _evaluate_group_b_signals(
         self,

@@ -44,6 +44,12 @@ class AngelSmartApiClient:
         self._ws_thread: Optional[threading.Thread] = None
         self._ws_dispatch_thread: Optional[threading.Thread] = None
         self._ws_latest_price: Optional[float] = None
+        self._ws_spot_token: str = "99926000"
+        self._ws_connected: bool = False
+        self._nfo_lock = threading.Lock()
+        self._nfo_tokens: set = set()
+        self._nfo_tick_callback = None
+        self._nfo_pending_ticks: Dict[str, float] = {}
         self._ws_tick_event = threading.Event()
 
     def _call_smart_api(self, fn, *args, min_interval: float = 0.40, is_candle_api: bool = False, **kwargs):
@@ -409,6 +415,7 @@ class AngelSmartApiClient:
     def stop_live_tick_stream(self) -> None:
         """Stops the SmartWebSocketV2 live streaming thread gracefully."""
         self._ws_running = False
+        self._ws_connected = False
         self._ws_tick_event.set()
         if self._ws_client is not None:
             try:
@@ -416,6 +423,30 @@ class AngelSmartApiClient:
             except Exception:
                 pass
             self._ws_client = None
+
+    def subscribe_nfo_option_tokens(self, tokens: List[str], on_option_tick=None) -> None:
+        """
+        Dynamically keeps the active ATM ± 100 NIFTY option tokens subscribed on SmartWebSocketV2
+        (NFO exchangeType=2) so entry & exit LTPs stream live in <50ms without REST polling.
+        """
+        new_set = {str(t).strip() for t in tokens if t and str(t).strip()}
+        with self._nfo_lock:
+            if on_option_tick is not None:
+                self._nfo_tick_callback = on_option_tick
+            to_add = sorted(new_set - self._nfo_tokens)
+            to_del = sorted(self._nfo_tokens - new_set)
+            self._nfo_tokens = new_set
+
+        sws = self._ws_client
+        if sws is not None and self._ws_connected:
+            try:
+                if to_del:
+                    sws.unsubscribe("optick", 1, [{"exchangeType": 2, "tokens": to_del}])
+                if to_add:
+                    sws.subscribe("optick", 1, [{"exchangeType": 2, "tokens": to_add}])
+                    logger.info("SmartWebSocketV2 subscribed NFO option tokens: %s", to_add)
+            except Exception as e_opt_sub:
+                logger.debug("SmartWebSocketV2 NFO dynamic subscribe note: %s", e_opt_sub)
 
     def start_live_tick_stream(
         self,
@@ -426,7 +457,7 @@ class AngelSmartApiClient:
         """
         Starts an autonomous Angel One SmartWebSocketV2 daemon thread that streams
         every live exchange LTP tick (<50ms latency) directly into on_tick_callback(price)
-        via a non-blocking latest-value dispatcher so WebSocket frames never queue up stale.
+        and subscribed NFO option callbacks via a non-blocking latest-value dispatcher.
         """
         if self._ws_running and self._ws_thread and self._ws_thread.is_alive():
             return
@@ -440,6 +471,7 @@ class AngelSmartApiClient:
         ex_type_map = {"NSE": 1, "NFO": 2, "BSE": 3, "BFO": 4, "MCX": 5}
         ex_type = ex_type_map.get(ex_upper, 1)
         tok_str = str(token or "99926000")
+        self._ws_spot_token = tok_str
         self._ws_running = True
         self._ws_tick_event.clear()
 
@@ -451,6 +483,19 @@ class AngelSmartApiClient:
                 if not triggered:
                     continue
                 self._ws_tick_event.clear()
+
+                with self._nfo_lock:
+                    nfo_batch = dict(self._nfo_pending_ticks)
+                    self._nfo_pending_ticks.clear()
+                    nfo_cb = self._nfo_tick_callback
+
+                if nfo_cb is not None and nfo_batch:
+                    for opt_tok, opt_px in nfo_batch.items():
+                        try:
+                            nfo_cb(opt_tok, opt_px)
+                        except Exception as e_ocb:
+                            logger.debug("SmartWebSocketV2 NFO callback note: %s", e_ocb)
+
                 price = self._ws_latest_price
                 if price is not None and price > 1000.0:
                     try:
@@ -481,9 +526,15 @@ class AngelSmartApiClient:
                     self._ws_client = sws
 
                     def _on_open(wsapp):
+                        self._ws_connected = True
                         try:
-                            sws.subscribe("niftytick", 1, [{"exchangeType": ex_type, "tokens": [tok_str]}])
-                            logger.info("SmartWebSocketV2 subscribed live LTP stream for %s:%s", ex_upper, tok_str)
+                            sub_list = [{"exchangeType": ex_type, "tokens": [tok_str]}]
+                            with self._nfo_lock:
+                                nfo_list = sorted(self._nfo_tokens)
+                            if nfo_list:
+                                sub_list.append({"exchangeType": 2, "tokens": nfo_list})
+                            sws.subscribe("niftytick", 1, sub_list)
+                            logger.info("SmartWebSocketV2 subscribed live LTP stream for %s:%s (+%d NFO options)", ex_upper, tok_str, len(nfo_list))
                         except Exception as e_sub:
                             logger.debug("SmartWebSocketV2 subscribe error: %s", e_sub)
 
@@ -495,7 +546,14 @@ class AngelSmartApiClient:
                             if raw_ltp is None:
                                 return
                             price = float(raw_ltp) / 100.0
-                            if price > 1000.0:
+                            pkt_ex = message.get("exchange_type")
+                            pkt_tok = str(message.get("token") or "").strip()
+                            if pkt_ex == 2 or (pkt_tok and pkt_tok != self._ws_spot_token):
+                                if price > 0.05 and pkt_tok:
+                                    with self._nfo_lock:
+                                        self._nfo_pending_ticks[pkt_tok] = round(price, 2)
+                                    self._ws_tick_event.set()
+                            elif price > 1000.0:
                                 self.last_ws_tick_ts = time.monotonic()
                                 self._ws_latest_price = round(price, 2)
                                 self._ws_tick_event.set()
@@ -506,6 +564,7 @@ class AngelSmartApiClient:
                         logger.debug("SmartWebSocketV2 error note: %s", error)
 
                     def _on_close(wsapp, *args):
+                        self._ws_connected = False
                         logger.debug("SmartWebSocketV2 closed; will reconnect if active.")
 
                     sws.on_open = _on_open
@@ -518,6 +577,7 @@ class AngelSmartApiClient:
                 except Exception as e_ws:
                     logger.debug("SmartWebSocketV2 stream cycle note: %s", e_ws)
                 finally:
+                    self._ws_connected = False
                     self._ws_client = None
 
                 if self._ws_running:
