@@ -1138,8 +1138,7 @@ async def dismiss_sr_alert():
 @app.get("/api/pf9-signals")
 async def get_pf9_signals(request: Request, token: Optional[str] = None):
     """Admin-only: returns PF9_4 Group A & Group B signals on chart + active SL/TSL/Target lines."""
-    user = _get_current_user(request, token)
-    if not user or user.get("role") != "admin":
+    if not is_admin_request(request):
         raise HTTPException(status_code=403, detail="Admin access required")
 
     import numpy as np
