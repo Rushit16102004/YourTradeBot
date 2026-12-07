@@ -396,7 +396,30 @@ class HMMRegimeEngine:
                 return False, "HMM not warmed up yet (no closed regime signal)"
             return True, ""
 
-    def warmup(self, df_5m_closed: pd.DataFrame, max_backfill_bars: int = 75) -> int:
+    @staticmethod
+    def _filter_strictly_closed_bars(df: pd.DataFrame, now_ist: Optional[datetime] = None) -> pd.DataFrame:
+        """Drops any currently forming 5m candle (>= current open 5m bucket in IST)."""
+        if df is None or df.empty:
+            return df
+        ref_now = now_ist or datetime.now(IST)
+        if ref_now.tzinfo is None:
+            ref_now = IST.localize(ref_now)
+        else:
+            ref_now = ref_now.astimezone(IST)
+        curr_open_bucket = ref_now.replace(minute=(ref_now.minute // 5) * 5, second=0, microsecond=0)
+        idx = pd.to_datetime(df.index)
+        if idx.tz is None:
+            cmp_bucket = curr_open_bucket.replace(tzinfo=None)
+        else:
+            cmp_bucket = curr_open_bucket
+        return df.loc[idx < cmp_bucket]
+
+    def warmup(
+        self,
+        df_5m_closed: pd.DataFrame,
+        max_backfill_bars: int = 75,
+        now_ist: Optional[datetime] = None,
+    ) -> int:
         """
         Warms up on historical closed 5m candles (needs >= 360 bars for 200-bar zscore + 100 Viterbi window).
         Causally decodes up to last `max_backfill_bars` without overwriting existing DB records.
@@ -408,6 +431,7 @@ class HMMRegimeEngine:
                     self._notify_failure(self.last_error)
                     return 0
 
+            df_5m_closed = self._filter_strictly_closed_bars(df_5m_closed, now_ist=now_ist)
             if df_5m_closed is None or len(df_5m_closed) < 340:
                 self.is_healthy = False
                 self.last_error = f"Insufficient warm-up candles ({0 if df_5m_closed is None else len(df_5m_closed)} < 340)"
@@ -461,9 +485,15 @@ class HMMRegimeEngine:
                 self._notify_failure(self.last_error)
                 return 0
 
-    def evaluate_closed_candle(self, df_5m_up_to_closed: pd.DataFrame, switch_status: str = "OFF") -> Optional[Dict[str, Any]]:
+    def evaluate_closed_candle(
+        self,
+        df_5m_up_to_closed: pd.DataFrame,
+        switch_status: str = "OFF",
+        now_ist: Optional[datetime] = None,
+    ) -> Optional[Dict[str, Any]]:
         """
         Causally predicts the regime for ONLY the last closed candle in `df_5m_up_to_closed`.
+        Strictly excludes any unclosed forming candle (>= current 5m bucket).
         Stores in hmm_regimes (INSERT OR IGNORE) and logs to signals_log if new.
         """
         with self._lock:
@@ -473,6 +503,7 @@ class HMMRegimeEngine:
                     self._notify_failure(self.last_error)
                     return None
 
+            df_5m_up_to_closed = self._filter_strictly_closed_bars(df_5m_up_to_closed, now_ist=now_ist)
             if df_5m_up_to_closed is None or len(df_5m_up_to_closed) < 340:
                 self.is_healthy = False
                 self.last_error = f"Insufficient closed candles for HMM ({0 if df_5m_up_to_closed is None else len(df_5m_up_to_closed)} < 340)"

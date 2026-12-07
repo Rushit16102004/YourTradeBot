@@ -681,8 +681,8 @@ class BackgroundTradingEngine:
                 # Ensure the current 5-minute forming candle bucket exists immediately on clock boundary
                 self.ensure_forming_candle(now_ist)
 
-                # Background historical sync on 5-minute candle boundary (Non-blocking daemon thread)
-                if wait_secs <= 2 or wait_secs >= 298:
+                # Background historical sync strictly AFTER 5-minute candle closes (never at :58/:59 pre-close)
+                if 0 <= sec_in_5m <= 5:
                     curr_bucket = now_ist.replace(
                         minute=(now_ist.minute // 5) * 5,
                         second=0,
@@ -903,6 +903,7 @@ class BackgroundTradingEngine:
                     df_closed_only,
                     self.strat_cfg,
                     sr_levels=sr_lvls_at,
+                    now_ist=now_sync_ist,
                     live_spot_price=float(self.latest_price or 0.0),
                 )
             except Exception as e_at_candle:

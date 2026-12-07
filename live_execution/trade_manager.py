@@ -652,9 +652,19 @@ class AutoTradeManager:
         5. Evaluates ZFTF 2-way signal (UP & DOWN) and S&R Breakout/Reversal (Breakout wins).
         """
         with self._lock:
-            if df_5m_closed is None or len(df_5m_closed) < 20:
+            if df_5m_closed is None or df_5m_closed.empty:
                 return
             now_dt = now_ist or datetime.now(IST)
+            if now_dt.tzinfo is None:
+                now_dt = IST.localize(now_dt)
+            else:
+                now_dt = now_dt.astimezone(IST)
+            curr_open_bucket = now_dt.replace(minute=(now_dt.minute // 5) * 5, second=0, microsecond=0)
+            idx_closed = pd.to_datetime(df_5m_closed.index)
+            cmp_bucket = curr_open_bucket.replace(tzinfo=None) if idx_closed.tz is None else curr_open_bucket
+            df_5m_closed = df_5m_closed.loc[idx_closed < cmp_bucket]
+            if df_5m_closed is None or len(df_5m_closed) < 20:
+                return
             last_row = df_5m_closed.iloc[-1]
             candle_ts = pd.to_datetime(df_5m_closed.index[-1])
             candle_ts_str = candle_ts.strftime("%Y-%m-%d %H:%M:%S")
@@ -685,8 +695,8 @@ class AutoTradeManager:
 
             # 1. Auto-warmup HMM on startup if needed, then causal HMM Regime Evaluation
             if hasattr(self.hmm, "is_healthy") and not self.hmm.is_healthy and len(df_5m_closed) >= 340:
-                self.hmm.warmup(df_5m_closed, max_backfill_bars=75)
-            regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st)
+                self.hmm.warmup(df_5m_closed, max_backfill_bars=75, now_ist=now_dt)
+            regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
 
             # 2. Group B Candle SL Check on 5m Option Candle Close
             open_map = self._get_open_by_group()
