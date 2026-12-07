@@ -15822,6 +15822,9 @@ function showIndicatorLineActionPill(ind, point) {
                 btn.style.background = 'rgba(245, 158, 11, 0.22)';
                 btn.style.borderColor = '#f59e0b';
                 btn.style.color = '#fbbf24';
+                if (candleSeries) candleSeries.setMarkers([]);
+                _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
+                _pf9PriceLines = [];
                 try {
                     const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
                     const d = await res.json();
