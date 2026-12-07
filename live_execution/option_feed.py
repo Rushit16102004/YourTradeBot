@@ -45,7 +45,7 @@ class OptionPremiumFeed:
     def __init__(
         self,
         broker_client: Optional[Any] = None,
-        ltp_cache_ttl_sec: float = 1.5,
+        ltp_cache_ttl_sec: float = 15.0,
         mock_ltp_fn: Optional[Callable[[str, str], Optional[float]]] = None,
     ):
         self._broker_client = broker_client
@@ -115,6 +115,10 @@ class OptionPremiumFeed:
             except Exception as ex:
                 self.last_error = f"Option LTP fetch failed for {angel_symbol}: {ex}"
                 logger.warning(self.last_error)
+                # Backoff on error so rapid ticks don't hammer SmartAPI
+                if cached is not None:
+                    self._ltp_cache[angel_token] = (cached[0], now_m, cached[2])
+                    return cached[0]
             return None
 
     def get_option_5m_candles(
