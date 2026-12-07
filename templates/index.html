@@ -1962,6 +1962,10 @@
         // Comprehensive Signal Markers Renderer (BUY @ ₹... & SELL @ ₹...)
         function renderSignalMarkers(signalsList) {
             if (!candleSeries) return;
+            if (_pf9ModeActive) {
+                if (typeof refreshPf9Overlay === 'function') refreshPf9Overlay(false);
+                return;
+            }
             const markers = [];
             
             if (isSignalsEnabled) {
@@ -15808,6 +15812,30 @@ function showIndicatorLineActionPill(ind, point) {
         let _pf9ModeActive = false;
         let _pf9PriceLines = [];
         let _pf9SavedState = null;
+        let _pf9LastFetchMs = 0;
+
+        async function refreshPf9Overlay(force = false) {
+            if (!_pf9ModeActive || !candleSeries) return;
+            const now = Date.now();
+            if (!force && (now - _pf9LastFetchMs) < 15000) return;
+            _pf9LastFetchMs = now;
+            const token = localStorage.getItem('auth_token');
+            if (!token) return;
+            try {
+                const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
+                const d = await res.json();
+                if (_pf9ModeActive && candleSeries && d.status === 'ok') {
+                    const pf9m = (d.markers || []).slice().sort((a, b) => a.time - b.time);
+                    candleSeries.setMarkers(pf9m);
+                    _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
+                    _pf9PriceLines = (d.lines || []).map(ln => candleSeries.createPriceLine({
+                        price: ln.price, color: ln.color, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: ln.title
+                    }));
+                } else if (d.status !== 'ok') {
+                    console.warn('PF9_4 API error:', d);
+                }
+            } catch (err) { console.error('PF9_4 load error:', err); }
+        }
 
         async function togglePf9Mode(e) {
             if (e) e.stopPropagation();
@@ -15854,19 +15882,7 @@ function showIndicatorLineActionPill(ind, point) {
                 if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
                 if (typeof updateSignalsButtonUI === 'function') updateSignalsButtonUI();
                 if (typeof updateSRButtonUI === 'function') updateSRButtonUI();
-                try {
-                    const res = await fetch('/api/pf9-signals?token=' + encodeURIComponent(token));
-                    const d = await res.json();
-                    if (candleSeries && d.status === 'ok') {
-                        const pf9m = (d.markers || []).slice().sort((a, b) => a.time - b.time);
-                        candleSeries.setMarkers(pf9m);
-                        _pf9PriceLines = (d.lines || []).map(ln => candleSeries.createPriceLine({
-                            price: ln.price, color: ln.color, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: ln.title
-                        }));
-                    } else {
-                        console.warn('PF9_4 API error:', d);
-                    }
-                } catch (err) { console.error('PF9_4 load error:', err); }
+                await refreshPf9Overlay(true);
             } else {
                 btn.textContent = 'PF9_4: OFF';
                 btn.style.background = 'rgba(148, 163, 184, 0.14)';

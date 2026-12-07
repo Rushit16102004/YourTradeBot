@@ -1137,22 +1137,65 @@ async def dismiss_sr_alert():
 
 @app.get("/api/pf9-signals")
 async def get_pf9_signals(request: Request, token: Optional[str] = None):
-    """Admin-only: returns PF9_4 Group A & Group B signals on chart + active SL/TSL/Target lines."""
+    """Admin-only: returns PF9_4 Group A & Group B signals (3m CSV history + live signals) + active SL/TSL/Target lines."""
     if not is_admin_request(request):
         raise HTTPException(status_code=403, detail="Admin access required")
 
+    import csv
+    import os
     import numpy as np
     import pandas as pd
     from datetime import time as dtime
     from live_execution.hmm_regime_engine import UP_REGIMES, DOWN_REGIMES
-    from live_execution.db import AutoTradeDB
+    from live_execution.db import LiveExecDB
 
+    markers = []
+    seen_markers = set()
+    max_csv_ts = 0
+
+    # 1. Load permanent historical signals from back_test_data/pf9_4_last_3m_trades.csv
+    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "back_test_data", "pf9_4_last_3m_trades.csv")
+    if os.path.exists(csv_path):
+        try:
+            with open(csv_path, "r", encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    et_str = (row.get("entry_time") or "").strip()
+                    if not et_str:
+                        continue
+                    ts_sec = int(pd.Timestamp(et_str).timestamp())
+                    if ts_sec > max_csv_ts:
+                        max_csv_ts = ts_sec
+                    grp = (row.get("group") or "").strip().upper()
+                    d_dir = (row.get("direction") or "").strip().upper()
+                    key = (ts_sec, grp)
+                    if key in seen_markers:
+                        continue
+                    seen_markers.add(key)
+                    if grp == "GROUP_A":
+                        markers.append({
+                            "time": ts_sec,
+                            "position": "belowBar" if d_dir == "UP" else "aboveBar",
+                            "color": "#22c55e" if d_dir == "UP" else "#ef4444",
+                            "shape": "arrowUp" if d_dir == "UP" else "arrowDown",
+                            "text": f"GRP A {'BUY' if d_dir == 'UP' else 'SELL'}",
+                        })
+                    else:
+                        markers.append({
+                            "time": ts_sec,
+                            "position": "belowBar" if d_dir == "UP" else "aboveBar",
+                            "color": "#38bdf8" if d_dir == "UP" else "#f59e0b",
+                            "shape": "circle",
+                            "text": f"GRP B ST {'BUY' if d_dir == 'UP' else 'SELL'}",
+                        })
+        except Exception:
+            pass
+
+    # 2. Compute live/ongoing PF9_4 signals from 5m snapshot for bars after max_csv_ts (persistent history)
     snapshot = engine.get_snapshot(timeframe="5m")
     df_ind = snapshot.get("df")
     with engine.state_lock:
         hmm_cache = dict(getattr(engine, "_chart_hmm_reg_cache", {}))
 
-    markers = []
     if df_ind is not None and len(df_ind) >= 30:
         hi = df_ind["high"].values.astype(float)
         lo = df_ind["low"].values.astype(float)
@@ -1190,33 +1233,41 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
             z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
-            if z_dir is not None and z_dir != last_z_dir:
+            if z_dir is not None and z_dir != last_z_dir and ts_sec > max_csv_ts:
                 if (z_dir == "UP" and (not reg or reg in STRONG_UP)) or (z_dir == "DOWN" and (not reg or reg in STRONG_DN)):
-                    markers.append({
-                        "time": ts_sec,
-                        "position": "belowBar" if z_dir == "UP" else "aboveBar",
-                        "color": "#22c55e" if z_dir == "UP" else "#ef4444",
-                        "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                        "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
-                    })
+                    key = (ts_sec, "GROUP_A")
+                    if key not in seen_markers:
+                        seen_markers.add(key)
+                        markers.append({
+                            "time": ts_sec,
+                            "position": "belowBar" if z_dir == "UP" else "aboveBar",
+                            "color": "#22c55e" if z_dir == "UP" else "#ef4444",
+                            "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
+                            "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
+                        })
             last_z_dir = z_dir
 
             # Group B: Supertrend(14, 2.5) + HMM
-            if st_d[i] != st_d[i - 1]:
+            if st_d[i] != st_d[i - 1] and ts_sec > max_csv_ts:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
                 if (b_dir == "UP" and (not reg or reg in UP_REGIMES)) or (b_dir == "DOWN" and (not reg or reg in DOWN_REGIMES)):
-                    markers.append({
-                        "time": ts_sec,
-                        "position": "belowBar" if b_dir == "UP" else "aboveBar",
-                        "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
-                        "shape": "circle",
-                        "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
-                    })
+                    key = (ts_sec, "GROUP_B")
+                    if key not in seen_markers:
+                        seen_markers.add(key)
+                        markers.append({
+                            "time": ts_sec,
+                            "position": "belowBar" if b_dir == "UP" else "aboveBar",
+                            "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
+                            "shape": "circle",
+                            "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
+                        })
+
+    markers.sort(key=lambda m: m["time"])
 
     # Active open trades SL / TSL / Target lines
     lines = []
     try:
-        db = AutoTradeDB()
+        db = LiveExecDB()
         settings = db.get_settings()
         for tr in db.get_open_trades():
             e_spot = float(tr.get("entry_spot") or 0.0)

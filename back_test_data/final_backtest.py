@@ -85,7 +85,16 @@ def load_data(csv_path: Path, strat_cfg: StrategyConfig, hmm_eng: HMMRegimeEngin
     return df_ind, regime_map, sr_signals
 
 
-def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_daily_limits: bool) -> List[Dict[str, Any]]:
+def simulate(
+    df_ind,
+    regime_map,
+    sr_signals,
+    strat_cfg,
+    dataset_name: str,
+    use_daily_limits: bool,
+    b_tsl_act: float = 0.0,
+    b_tsl_trl: float = 0.0,
+) -> List[Dict[str, Any]]:
     opens = df_ind["open"].values
     highs = df_ind["high"].values
     lows = df_ind["low"].values
@@ -210,7 +219,7 @@ def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_d
                     record_close(pos_a, ex_px, "TSL_HIT")
                     pos_a = None
 
-        # 4. Group B (PF9_4: SL=140, CSL=91, TP=340, TSL=Off)
+        # 4. Group B (PF9_4: SL=140, CSL=91, TP=340, TSL=Off by default if 0, auto-active if > 0)
         if pos_b is not None:
             ep, d_dir = pos_b["ep"], pos_b["dir"]
             tp_pts = 340.0
@@ -228,6 +237,11 @@ def simulate(df_ind, regime_map, sr_signals, strat_cfg, dataset_name: str, use_d
             elif fav >= tp_pts:
                 ex_px = (ep + tp_pts) if d_dir == "UP" else (ep - tp_pts)
                 record_close(pos_b, ex_px, "TP_HIT_340")
+                pos_b = None
+            elif b_tsl_act > 0 and b_tsl_trl > 0 and pos_b["max_pts"] >= b_tsl_act and (pos_b["max_pts"] - close_pts) >= b_tsl_trl:
+                trail_pts = pos_b["max_pts"] - b_tsl_trl
+                ex_px = (ep + trail_pts) if d_dir == "UP" else (ep - trail_pts)
+                record_close(pos_b, ex_px, "TSL_HIT")
                 pos_b = None
             elif close_pts <= -csl_pts:
                 record_close(pos_b, float(closes[i]), "CANDLE_SL_91")
@@ -288,7 +302,7 @@ def main() -> None:
 
     all_trades: List[Dict[str, Any]] = []
     report: Dict[str, Any] = {}
-    for dname, fname in [("2020_2025", "2020_2025.csv"), ("unseen_12_25_to_7_26", "12_25_to_7_26.csv")]:
+    for dname, fname in [("2020_2025", "2020_2025.csv"), ("angel_last_3m_5m", "angel_last_3m_5m.csv")]:
         df_ind, reg_map, sr_sig = load_data(out_dir / fname, cfg, hmm)
         report[dname] = {}
         for use_lim in (True,):
