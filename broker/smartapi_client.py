@@ -37,27 +37,45 @@ class AngelSmartApiClient:
         self._api_lock = threading.RLock()
         self._last_api_call_ts: float = 0.0
         self._rate_limit_until: float = 0.0
+        self._candle_rate_limit_until: float = 0.0
         self.last_ws_tick_ts: float = 0.0
         self._ws_running: bool = False
         self._ws_client = None
         self._ws_thread: Optional[threading.Thread] = None
+        self._ws_dispatch_thread: Optional[threading.Thread] = None
+        self._ws_latest_price: Optional[float] = None
+        self._ws_tick_event = threading.Event()
 
-    def _call_smart_api(self, fn, *args, min_interval: float = 0.40, **kwargs):
+    def _call_smart_api(self, fn, *args, min_interval: float = 0.40, is_candle_api: bool = False, **kwargs):
         """Serializes SmartAPI HTTP calls with spacing & cooldown to prevent rate-limit errors."""
         with self._api_lock:
             now_m = time.monotonic()
-            if now_m < self._rate_limit_until:
+            if is_candle_api and now_m < self._candle_rate_limit_until:
+                raise RuntimeError("SmartAPI candle cooldown active after rate limit")
+            if (not is_candle_api) and now_m < self._rate_limit_until:
                 raise RuntimeError("SmartAPI cooldown active after rate limit")
             wait_gap = min_interval - (now_m - self._last_api_call_ts)
             if wait_gap > 0:
                 time.sleep(wait_gap)
             self._last_api_call_ts = time.monotonic()
             try:
-                return fn(*args, **kwargs)
+                res = fn(*args, **kwargs)
+                if isinstance(res, dict) and not res.get("status"):
+                    err_code = str(res.get("errorcode") or res.get("errorCode") or "").upper()
+                    msg_l = str(res.get("message") or "").lower()
+                    if err_code == "AB1021" or "too many requests" in msg_l or "exceeding access rate" in msg_l or "access denied" in msg_l:
+                        if is_candle_api:
+                            self._candle_rate_limit_until = time.monotonic() + 12.0
+                        else:
+                            self._rate_limit_until = time.monotonic() + 4.0
+                return res
             except Exception as ex:
                 msg = str(ex).lower()
-                if "exceeding access rate" in msg or "access denied" in msg or "rate" in msg:
-                    self._rate_limit_until = time.monotonic() + 3.0
+                if "exceeding access rate" in msg or "access denied" in msg or "too many requests" in msg or "rate" in msg:
+                    if is_candle_api:
+                        self._candle_rate_limit_until = time.monotonic() + 12.0
+                    else:
+                        self._rate_limit_until = time.monotonic() + 4.0
                 raise
 
     def ensure_valid_session(self) -> bool:
@@ -250,11 +268,11 @@ class AngelSmartApiClient:
                 "fromdate": from_date,
                 "todate": to_date,
             }
-            resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
-            if resp and (resp.get("errorCode") == "AG8001" or "Invalid Token" in str(resp.get("message", ""))):
+            resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.80, is_candle_api=True)
+            if resp and (resp.get("errorCode") == "AG8001" or "Invalid Token" in str(res_msg := resp.get("message", ""))):
                 self.is_connected = False
                 if self.authenticate():
-                    resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
+                    resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.80, is_candle_api=True)
             if resp and resp.get("status") and resp.get("data"):
                 cols = ["timestamp", "open", "high", "low", "close", "volume"]
                 df = pd.DataFrame(resp["data"], columns=cols)
@@ -272,12 +290,19 @@ class AngelSmartApiClient:
             logger.debug("Today SmartAPI candle reconcile note: %s", ex)
         return None
 
-    def get_historical_candles(self, exchange: str = "NSE", token: str = "99926000", interval: str = "FIVE_MINUTE", days: int = 90) -> pd.DataFrame:
+    def get_historical_candles(
+        self,
+        exchange: str = "NSE",
+        token: str = "99926000",
+        interval: str = "FIVE_MINUTE",
+        days: int = 90,
+        allow_yf_fallback: bool = True,
+    ) -> Optional[pd.DataFrame]:
         """
         Fetches official historical candles for the specified number of days (default: 90 days / 4 months).
         Defaults to 5-minute (FIVE_MINUTE / 5m) candles.
         Attempts SmartAPI getCandleData first; if rate-limited or restricted,
-        seamlessly falls back to real live NIFTY 50 candles (^NSEI) from NSE market feed.
+        falls back to real live NIFTY 50 candles (^NSEI) only when allow_yf_fallback=True.
         """
         smart_interval = "FIVE_MINUTE" if str(interval).lower() in ("five_minute", "5m") else str(interval)
 
@@ -296,13 +321,13 @@ class AngelSmartApiClient:
                     "fromdate": from_date,
                     "todate": to_date
                 }
-                resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
+                resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.80, is_candle_api=True)
                 # Auto-recover on daily token expiry (AG8001 / Invalid Token)
                 if resp and (resp.get("errorCode") == "AG8001" or "Invalid Token" in str(resp.get("message", ""))):
                     logger.warning("Angel One token expired during getCandleData. Re-authenticating immediately...")
                     self.is_connected = False
                     if self.authenticate():
-                        resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.50)
+                        resp = self._call_smart_api(self.smart_connect.getCandleData, params, min_interval=0.80, is_candle_api=True)
 
                 if resp and resp.get("status") and resp.get("data"):
                     cols = ["timestamp", "open", "high", "low", "close", "volume"]
@@ -320,8 +345,13 @@ class AngelSmartApiClient:
                     self.last_candle_source = "smartapi"
                     logger.info("Loaded %d historical %s candles directly from Angel One SmartAPI", len(df), smart_interval)
                     return df
+                elif resp and not resp.get("status"):
+                    logger.warning("Angel One getCandleData rejected: %s", resp.get("message") or resp)
             except Exception as ex:
-                logger.warning("Angel One getCandleData notice: %s. Using authentic NSE market feed.", ex)
+                logger.warning("Angel One getCandleData notice: %s.", ex)
+
+        if not allow_yf_fallback:
+            return None
 
         # 2. Authentic Real Market Feed Fallback (^NSEI for NIFTY 50)
         try:
@@ -379,6 +409,7 @@ class AngelSmartApiClient:
     def stop_live_tick_stream(self) -> None:
         """Stops the SmartWebSocketV2 live streaming thread gracefully."""
         self._ws_running = False
+        self._ws_tick_event.set()
         if self._ws_client is not None:
             try:
                 self._ws_client.close_connection()
@@ -394,7 +425,8 @@ class AngelSmartApiClient:
     ) -> None:
         """
         Starts an autonomous Angel One SmartWebSocketV2 daemon thread that streams
-        every live exchange LTP tick (<50ms latency) directly into on_tick_callback(price).
+        every live exchange LTP tick (<50ms latency) directly into on_tick_callback(price)
+        via a non-blocking latest-value dispatcher so WebSocket frames never queue up stale.
         """
         if self._ws_running and self._ws_thread and self._ws_thread.is_alive():
             return
@@ -409,6 +441,22 @@ class AngelSmartApiClient:
         ex_type = ex_type_map.get(ex_upper, 1)
         tok_str = str(token or "99926000")
         self._ws_running = True
+        self._ws_tick_event.clear()
+
+        def _dispatch_loop():
+            while self._ws_running:
+                triggered = self._ws_tick_event.wait(timeout=1.0)
+                if not self._ws_running:
+                    break
+                if not triggered:
+                    continue
+                self._ws_tick_event.clear()
+                price = self._ws_latest_price
+                if price is not None and price > 1000.0:
+                    try:
+                        on_tick_callback(price)
+                    except Exception as e_cb:
+                        logger.debug("SmartWebSocketV2 dispatch callback note: %s", e_cb)
 
         def _ws_loop():
             backoff = 2.0
@@ -449,7 +497,8 @@ class AngelSmartApiClient:
                             price = float(raw_ltp) / 100.0
                             if price > 1000.0:
                                 self.last_ws_tick_ts = time.monotonic()
-                                on_tick_callback(round(price, 2))
+                                self._ws_latest_price = round(price, 2)
+                                self._ws_tick_event.set()
                         except Exception as e_tick:
                             logger.debug("SmartWebSocketV2 tick callback note: %s", e_tick)
 
@@ -475,5 +524,8 @@ class AngelSmartApiClient:
                     time.sleep(backoff)
                     backoff = min(15.0, backoff * 1.5)
 
+        if not (self._ws_dispatch_thread and self._ws_dispatch_thread.is_alive()):
+            self._ws_dispatch_thread = threading.Thread(target=_dispatch_loop, daemon=True, name="SmartApiWsDispatch")
+            self._ws_dispatch_thread.start()
         self._ws_thread = threading.Thread(target=_ws_loop, daemon=True, name="SmartApiWsTicks")
         self._ws_thread.start()

@@ -541,6 +541,7 @@ async def serve_manifest():
 
 # Ultra-High-Speed In-Memory Cache for /api/data
 _market_data_cache: Dict[str, Any] = {}
+_cpr_daily_cache: Dict[str, Any] = {"date": None, "cpr": {}}
 @app.get("/api/data")
 async def get_market_data(
     timeframe: str = Query("5m", description="Candle timeframe: 5m, 15m, 1h, 1d"),
@@ -559,6 +560,10 @@ async def get_market_data(
         logger.info("Manual force sync requested from UI")
         await asyncio.to_thread(engine.sync_and_evaluate, force_alert=False)
 
+    fast_cache_key = f"fast_{timeframe}_{limit}_{getattr(engine, '_snapshot_version', -1)}"
+    if not force and fast_cache_key in _market_data_cache:
+        return JSONResponse(content=_market_data_cache[fast_cache_key])
+
     snapshot = engine.get_snapshot(timeframe=timeframe)
     df: pd.DataFrame = snapshot.get("df", pd.DataFrame())
     cur_price: float = float(snapshot.get("price", 22730.0))
@@ -572,8 +577,9 @@ async def get_market_data(
         if not df.empty else ""
     )
     cur_chg = round(float(snapshot.get("change", 0.0)), 2)
-    cache_key = f"{timeframe}_{len(df)}_{last_idx_str}_{last_ohlc_sig}_{round(cur_price, 2)}_{cur_chg}_{state.signal if state else 0}_{len(history)}"
+    cache_key = f"{timeframe}_{len(df)}_{last_idx_str}_{last_ohlc_sig}_{round(cur_price, 2)}_{cur_chg}_{state.signal if state else 0}_{len(history)}_{limit}"
     if not force and cache_key in _market_data_cache:
+        _market_data_cache[fast_cache_key] = _market_data_cache[cache_key]
         return JSONResponse(content=_market_data_cache[cache_key])
 
     # Format 4-month candles for ultra-high-speed client-side rendering (Vectorized, 80x faster than iterrows)
@@ -741,6 +747,7 @@ async def get_market_data(
     if len(_market_data_cache) > 10:
         _market_data_cache.clear()
     _market_data_cache[cache_key] = resp_content
+    _market_data_cache[fast_cache_key] = resp_content
 
     return JSONResponse(content=resp_content)
 
@@ -909,6 +916,7 @@ async def websocket_live_ticks(websocket: WebSocket, timeframe: str = Query("5m"
                 break
             payload = engine.get_live_tick_snapshot(timeframe=active_tf)
             c = payload.get("candle") or {}
+            pc = payload.get("prev_candle") or {}
             sig = (
                 active_tf,
                 payload.get("tick_seq"),
@@ -918,6 +926,11 @@ async def websocket_live_ticks(websocket: WebSocket, timeframe: str = Query("5m"
                 c.get("high"),
                 c.get("low"),
                 c.get("close"),
+                pc.get("time"),
+                pc.get("open"),
+                pc.get("high"),
+                pc.get("low"),
+                pc.get("close"),
                 (payload.get("state") or {}).get("signal"),
             )
             now_m = time.monotonic()
@@ -925,7 +938,7 @@ async def websocket_live_ticks(websocket: WebSocket, timeframe: str = Query("5m"
                 await websocket.send_json(payload)
                 last_sent_sig = sig
                 last_hb_ts = now_m
-            await asyncio.sleep(0.10)
+            await asyncio.sleep(0.20)
     except WebSocketDisconnect:
         pass
     except Exception as ex_ws:
@@ -976,15 +989,19 @@ async def get_macro_metrics(request: Request):
             return str(val)
 
         try:
-            snapshot = engine.get_snapshot(timeframe="5m") or {}
-            breadth = snapshot.get("market_breadth", {"advances": 25, "declines": 25, "total": 50})
+            live_snap = engine.get_live_tick_snapshot(timeframe="5m") or {}
+            breadth = live_snap.get("market_breadth", {"advances": 25, "declines": 25, "total": 50})
         except Exception:
-            snapshot = {}
             breadth = {"advances": 25, "declines": 25, "total": 50}
 
         try:
-            from indicators.indicators import calculate_daily_cpr_details
-            cpr_info = calculate_daily_cpr_details(snapshot.get("df"))
+            today_key = datetime.now(IST).strftime("%Y-%m-%d")
+            if _cpr_daily_cache.get("date") != today_key or not _cpr_daily_cache.get("cpr"):
+                from indicators.indicators import calculate_daily_cpr_details
+                snap_full = engine.get_snapshot(timeframe="5m") or {}
+                _cpr_daily_cache["cpr"] = calculate_daily_cpr_details(snap_full.get("df"))
+                _cpr_daily_cache["date"] = today_key
+            cpr_info = _cpr_daily_cache.get("cpr", {})
         except Exception:
             cpr_info = {}
 

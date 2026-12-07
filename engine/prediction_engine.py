@@ -37,6 +37,9 @@ class PredictionEngine:
         self.lock = threading.Lock()
         self.rag_db = RAGDatabase.get_instance()
         self.last_candle_eval_time = None
+        self._active_cache: Optional[List[Dict[str, Any]]] = None
+        self._active_cache_ts: float = 0.0
+        self._last_db_flush_ts: float = 0.0
         logger.info("Prediction & Error Post-Mortem Engine initialized.")
 
     @classmethod
@@ -83,6 +86,7 @@ class PredictionEngine:
 
         with self.lock:
             save_prediction(data)
+            self._active_cache = None
 
         try:
             self.rag_db.add_prediction(data)
@@ -133,12 +137,24 @@ class PredictionEngine:
     def evaluate_live_tick(self, ltp: float, timestamp: Any = None):
         """
         Fast path evaluated on incoming live ticks to track MAE/MFE and immediate Target/SL hits.
+        Uses RAM cache and throttled SQLite writes so WebSocket ticks never block on disk I/O.
         """
         if ltp <= 0:
             return
 
-        active_preds = get_active_predictions(limit=100)
+        now_m = time.monotonic()
+        with self.lock:
+            if self._active_cache is None or (now_m - self._active_cache_ts) >= 5.0:
+                self._active_cache = get_active_predictions(limit=100)
+                self._active_cache_ts = now_m
+            active_preds = list(self._active_cache)
+
+        if not active_preds:
+            return
+
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        flush_mae_to_db = (now_m - self._last_db_flush_ts) >= 15.0
+        resolved_any = False
 
         for p in active_preds:
             pid = p["id"]
@@ -155,28 +171,44 @@ class PredictionEngine:
             if direction in ("BUY", "CALL", "LONG"):
                 adverse = entry - ltp
                 favorable = ltp - entry
-                mae = max(mae, adverse)
-                mfe = max(mfe, favorable)
+                new_mae = max(mae, adverse)
+                new_mfe = max(mfe, favorable)
 
                 if ltp >= target:
-                    self._resolve_prediction(p, status="TARGET_HIT", exit_price=target, exit_time=now_str, mae=mae, mfe=mfe)
+                    self._resolve_prediction(p, status="TARGET_HIT", exit_price=target, exit_time=now_str, mae=new_mae, mfe=new_mfe)
+                    resolved_any = True
                 elif ltp <= stop:
-                    self._resolve_prediction(p, status="SL_HIT", exit_price=stop, exit_time=now_str, mae=mae, mfe=mfe)
+                    self._resolve_prediction(p, status="SL_HIT", exit_price=stop, exit_time=now_str, mae=new_mae, mfe=new_mfe)
+                    resolved_any = True
                 else:
-                    update_prediction(pid, {"mae_pts": round(mae, 2), "mfe_pts": round(mfe, 2)})
+                    p["mae_pts"] = round(new_mae, 2)
+                    p["mfe_pts"] = round(new_mfe, 2)
+                    if flush_mae_to_db and (new_mae > mae + 0.05 or new_mfe > mfe + 0.05):
+                        update_prediction(pid, {"mae_pts": p["mae_pts"], "mfe_pts": p["mfe_pts"]})
 
             elif direction in ("SELL", "PUT", "SHORT"):
                 adverse = ltp - entry
                 favorable = entry - ltp
-                mae = max(mae, adverse)
-                mfe = max(mfe, favorable)
+                new_mae = max(mae, adverse)
+                new_mfe = max(mfe, favorable)
 
                 if ltp <= target:
-                    self._resolve_prediction(p, status="TARGET_HIT", exit_price=target, exit_time=now_str, mae=mae, mfe=mfe)
+                    self._resolve_prediction(p, status="TARGET_HIT", exit_price=target, exit_time=now_str, mae=new_mae, mfe=new_mfe)
+                    resolved_any = True
                 elif ltp >= stop:
-                    self._resolve_prediction(p, status="SL_HIT", exit_price=stop, exit_time=now_str, mae=mae, mfe=mfe)
+                    self._resolve_prediction(p, status="SL_HIT", exit_price=stop, exit_time=now_str, mae=new_mae, mfe=new_mfe)
+                    resolved_any = True
                 else:
-                    update_prediction(pid, {"mae_pts": round(mae, 2), "mfe_pts": round(mfe, 2)})
+                    p["mae_pts"] = round(new_mae, 2)
+                    p["mfe_pts"] = round(new_mfe, 2)
+                    if flush_mae_to_db and (new_mae > mae + 0.05 or new_mfe > mfe + 0.05):
+                        update_prediction(pid, {"mae_pts": p["mae_pts"], "mfe_pts": p["mfe_pts"]})
+
+        if flush_mae_to_db:
+            self._last_db_flush_ts = now_m
+        if resolved_any:
+            with self.lock:
+                self._active_cache = None
 
     def evaluate_closed_candle(self, closed_row: Any, df_ind: Any = None):
         """

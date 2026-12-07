@@ -220,6 +220,7 @@ class RAGDatabase:
             ids = []
             docs = []
             metas = []
+            seen_ids = set()
             for s in signals:
                 ts = s.get("timestamp") or s.get("time_str") or str(pd.Timestamp.now())
                 ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if hasattr(ts, "strftime") else str(ts)
@@ -229,6 +230,9 @@ class RAGDatabase:
                 entry_str = f", Entry: ₹{float(entry):.2f}" if entry is not None else ""
                 reason = s.get("reason") or s.get("sub_type", "MOMENTUM")
                 sig_id = str(s.get("id") or f"sig_{ts_str[:19].replace(' ', '_').replace(':', '')}_{sig_type}")
+                if sig_id in seen_ids:
+                    continue
+                seen_ids.add(sig_id)
 
                 doc = f"Trade Signal {sig_type} at ₹{price:.2f} on {ts_str}{entry_str}. Trigger Reason: {reason}."
                 meta = {
@@ -242,7 +246,11 @@ class RAGDatabase:
                 metas.append(meta)
 
             if ids:
+                if getattr(self, "_last_bulk_sig_count", -1) == len(ids) and getattr(self, "_last_bulk_last_id", None) == ids[-1]:
+                    return len(ids)
                 self.col_signals.upsert(ids=ids, documents=docs, metadatas=metas)
+                self._last_bulk_sig_count = len(ids)
+                self._last_bulk_last_id = ids[-1]
                 logger.info("Bulk-indexed %d signals into RAG signals_memory.", len(ids))
                 return len(ids)
         except Exception as e:

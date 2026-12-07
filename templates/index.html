@@ -3738,6 +3738,7 @@
                 }
                 lastDataSignature = sig;
 
+                if (typeof data.price === 'number' && data.price > 1000) lastKnownLtp = data.price;
                 chartData = data;
                 renderChart(data);
                 updateUI(data);
@@ -3759,6 +3760,7 @@
         let pendingLivePayload = null;
         let isLiveFrameScheduled = false;
         let lastLiveTickAtMs = 0;
+        let lastKnownLtp = null;
 
         function scheduleLiveCandleFrame(data) {
             pendingLivePayload = data;
@@ -3831,13 +3833,15 @@
             }
         }
 
-        async function catchUpMissedCandles() {
+        async function catchUpMissedCandles(reconcileRecent = false) {
             if (isCatchingUpCandles || isFetchingData) return;
             if (!chart || !candleSeries || !activeCandles || activeCandles.length === 0) {
                 return fetchData(false);
             }
             const lastBar = activeCandles[activeCandles.length - 1];
-            const afterTs = lastBar && lastBar.time ? lastBar.time : 0;
+            const dtSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
+            const rawAfterTs = lastBar && lastBar.time ? lastBar.time : 0;
+            const afterTs = reconcileRecent && rawAfterTs > 0 ? Math.max(0, rawAfterTs - dtSec * 3) : rawAfterTs;
             isCatchingUpCandles = true;
             try {
                 const resp = await fetch(`/api/candles/since?timeframe=${encodeURIComponent(currentTimeframe)}&after=${afterTs}`);
@@ -3845,6 +3849,7 @@
                 const data = await resp.json();
                 if (!data || data.status !== 'ok') return;
 
+                if (typeof data.price === 'number' && data.price > 1000) lastKnownLtp = data.price;
                 updateUI(data);
                 const inc = Array.isArray(data.candles) ? data.candles : [];
                 if (inc.length >= 200) {
@@ -3853,6 +3858,8 @@
 
                 let addedNewBar = false;
                 let updatedTail = false;
+                let updatedClosedBar = false;
+                const prevLastTime = lastBar && lastBar.time ? lastBar.time : 0;
                 for (const bar of inc) {
                     if (!bar || !bar.time) continue;
                     if (currentTimeframe !== '1d') {
@@ -3863,15 +3870,25 @@
                     }
                     const existing = activeCandlesMap ? activeCandlesMap.get(bar.time) : null;
                     if (existing) {
+                        const ohlcChanged = (
+                            existing.open !== bar.open ||
+                            existing.high !== bar.high ||
+                            existing.low !== bar.low ||
+                            existing.close !== bar.close
+                        );
                         Object.assign(existing, bar);
-                        candleSeries.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
-                        if (smaSeries && bar.mean != null) {
-                            smaSeries.update({ time: bar.time, value: Number(bar.mean) });
-                            smaSeries.lastValue = Number(bar.mean);
+                        if (bar.time >= prevLastTime && !addedNewBar) {
+                            candleSeries.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+                            if (smaSeries && bar.mean != null) {
+                                smaSeries.update({ time: bar.time, value: Number(bar.mean) });
+                                smaSeries.lastValue = Number(bar.mean);
+                            }
+                            if (vwapSeries && bar.vwap != null) vwapSeries.update({ time: bar.time, value: Number(bar.vwap) });
+                            if (vwapUpper2Series && bar.vwap_upper_2 != null) vwapUpper2Series.update({ time: bar.time, value: Number(bar.vwap_upper_2) });
+                            if (vwapLower2Series && bar.vwap_lower_2 != null) vwapLower2Series.update({ time: bar.time, value: Number(bar.vwap_lower_2) });
+                        } else if (ohlcChanged) {
+                            updatedClosedBar = true;
                         }
-                        if (vwapSeries && bar.vwap != null) vwapSeries.update({ time: bar.time, value: Number(bar.vwap) });
-                        if (vwapUpper2Series && bar.vwap_upper_2 != null) vwapUpper2Series.update({ time: bar.time, value: Number(bar.vwap_upper_2) });
-                        if (vwapLower2Series && bar.vwap_lower_2 != null) vwapLower2Series.update({ time: bar.time, value: Number(bar.vwap_lower_2) });
                         updatedTail = true;
                     } else if (!activeCandles.length || bar.time > activeCandles[activeCandles.length - 1].time) {
                         const newBar = Object.assign({}, bar);
@@ -3890,6 +3907,14 @@
                         if (vwapUpper2Series && bar.vwap_upper_2 != null) vwapUpper2Series.update({ time: bar.time, value: Number(bar.vwap_upper_2) });
                         if (vwapLower2Series && bar.vwap_lower_2 != null) vwapLower2Series.update({ time: bar.time, value: Number(bar.vwap_lower_2) });
                         addedNewBar = true;
+                    }
+                }
+
+                if (updatedClosedBar) {
+                    const savedRange = chart.timeScale().getVisibleLogicalRange();
+                    candleSeries.setData(activeCandles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+                    if (savedRange && savedRange.from != null && savedRange.to != null) {
+                        try { chart.timeScale().setVisibleLogicalRange(savedRange); } catch (e) {}
                     }
                 }
 
@@ -3924,7 +3949,31 @@
         function applyLiveCandlePayload(data) {
             if (!data || !data.candle || !chart || !candleSeries || !activeCandles || activeCandles.length === 0) return;
 
+            if (typeof data.price === 'number' && data.price > 1000) lastKnownLtp = data.price;
             updateUI(data);
+
+            // Reconcile the immediately preceding closed candle against official Angel One exchange OHLC
+            const prevLive = data.prev_candle;
+            if (prevLive && prevLive.time && activeCandlesMap) {
+                const prevExisting = activeCandlesMap.get(prevLive.time);
+                const tailTime = activeCandles[activeCandles.length - 1] ? activeCandles[activeCandles.length - 1].time : 0;
+                if (prevExisting && prevLive.time < tailTime) {
+                    const prevChanged = (
+                        prevExisting.open !== prevLive.open ||
+                        prevExisting.high !== prevLive.high ||
+                        prevExisting.low !== prevLive.low ||
+                        prevExisting.close !== prevLive.close
+                    );
+                    if (prevChanged) {
+                        Object.assign(prevExisting, prevLive);
+                        const savedRange = chart.timeScale().getVisibleLogicalRange();
+                        candleSeries.setData(activeCandles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+                        if (savedRange && savedRange.from != null && savedRange.to != null) {
+                            try { chart.timeScale().setVisibleLogicalRange(savedRange); } catch (e) {}
+                        }
+                    }
+                }
+            }
 
             const live = data.candle;
 
@@ -4032,9 +4081,9 @@
 
                 setTimeout(() => {
                     if (!isCatchingUpCandles && !isFetchingData) {
-                        catchUpMissedCandles();
+                        catchUpMissedCandles(true);
                     }
-                }, 2500);
+                }, 4000);
             }
         }
 
