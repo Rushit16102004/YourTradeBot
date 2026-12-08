@@ -1250,13 +1250,7 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
             t_only = ts.time()
             ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
 
-            # EOD square-off at 15:10
-            if t_only >= dtime(15, 10):
-                pos_a = None
-                pos_b = None
-                continue
-
-            # Check Group A exit while pos_a is active
+            # Check Group A exit while pos_a is active (overnight positional, no EOD exit)
             if pos_a is not None:
                 ep, d_dir = pos_a["ep"], pos_a["dir"]
                 fav = (hi[i] - ep) if d_dir == "UP" else (ep - lo[i])

@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -527,6 +527,115 @@ class AutoTradeManager:
                 notify_admin_alert("Force Exit Incomplete", f"Closed={closed}, Failed={failed} ({reason})")
             return {"closed": closed, "failed": failed}
 
+    def _check_expiry_rollover(self, spot_price: float, now_dt: datetime, settings: Dict[str, Any]) -> None:
+        """
+        Monday EOD (or expiry-eve) rollover: if an open trade's expiry is today or tomorrow,
+        exit the expiring contract and immediately enter ATM on the next weekly expiry.
+        """
+        today_d = now_dt.date()
+        for trade in self.db.get_open_trades():
+            exp_str = str(trade.get("expiry") or "").strip()
+            if not exp_str:
+                continue
+            try:
+                exp_d = datetime.strptime(exp_str, "%Y-%m-%d").date()
+            except Exception:
+                continue
+            if exp_d > today_d + timedelta(days=1):
+                continue
+
+            direction = "UP" if str(trade.get("option_type", "CE")).upper() == "CE" else "DOWN"
+            group_name = str(trade.get("group_name", "GROUP_A"))
+            strategy = str(trade.get("strategy", "ROLLOVER"))
+            mode = str(trade.get("mode", "PAPER"))
+            try:
+                next_contract = self.mapper.resolve_next_expiry_contract(
+                    spot_price=spot_price, direction=direction, after_expiry=exp_d
+                )
+            except Exception as ex:
+                notify_admin_alert("Expiry Rollover Lookup Failed", f"{trade['trade_id']}: {ex}")
+                continue
+
+            if not self.exit_trade(trade, "EXPIRY_ROLLOVER_EXIT", now_ist=now_dt):
+                continue
+
+            est_ltp = self.feed.get_option_ltp(next_contract.angel_symbol, next_contract.angel_token, force=True)
+            if est_ltp is None or est_ltp <= 0:
+                notify_admin_alert("Expiry Rollover Entry Failed", f"{next_contract.groww_symbol}: LTP unavailable")
+                continue
+
+            lots = max(1, int(trade.get("lots") or settings.get("lots", 1)))
+            qty = lots * int(next_contract.lot_size)
+            new_tid = f"{group_name[:2]}_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6].upper()}"
+            entry_premium = round_to_tick(est_ltp, next_contract.tick_size)
+            groww_order_ids = ""
+            broker_sl_oid = ""
+            filled_qty = qty
+
+            if mode == "LIVE":
+                res = self.executor.place_market_order(
+                    trade_id=new_tid,
+                    groww_symbol=next_contract.groww_symbol,
+                    quantity=qty,
+                    transaction_type="BUY",
+                    estimated_price=entry_premium,
+                )
+                if not res.success:
+                    notify_admin_alert("LIVE Rollover BUY Failed", f"{next_contract.groww_symbol}: {res.message}")
+                    continue
+                groww_order_ids = res.groww_order_id
+                filled_qty = res.filled_qty
+                entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
+
+            spot_tp = float(settings.get("group_a_target", 230.0)) if group_name == "GROUP_A" else float(settings.get("group_b_target", 340.0))
+            spot_sl = float(settings.get("group_a_hard_sl", 65.0)) if group_name == "GROUP_A" else float(settings.get("group_b_hard_sl", 140.0))
+            target_px = round_to_tick(entry_premium + spot_tp * 0.55, next_contract.tick_size)
+            sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), next_contract.tick_size)
+
+            if mode == "LIVE" and settings.get("use_broker_sl", True):
+                sl_oid = self.executor.place_broker_sl_order(
+                    trade_id=new_tid,
+                    groww_symbol=next_contract.groww_symbol,
+                    quantity=filled_qty,
+                    trigger_price=sl_px,
+                )
+                if sl_oid:
+                    broker_sl_oid = sl_oid
+                    groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
+
+            cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+            self.db.open_trade({
+                "trade_id": new_tid,
+                "date": now_dt.strftime("%Y-%m-%d"),
+                "mode": mode,
+                "group_name": group_name,
+                "strategy": strategy,
+                "groww_order_ids": groww_order_ids,
+                "signal_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "entry_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "symbol": next_contract.groww_symbol,
+                "angel_symbol": next_contract.angel_symbol,
+                "angel_token": next_contract.angel_token,
+                "groww_symbol": next_contract.groww_symbol,
+                "expiry": next_contract.expiry_date,
+                "strike": next_contract.strike,
+                "option_type": next_contract.option_type,
+                "lots": lots,
+                "quantity": filled_qty,
+                "tick_size": next_contract.tick_size,
+                "entry_spot": round(float(spot_price), 2),
+                "entry_premium": entry_premium,
+                "highest_premium": entry_premium,
+                "target_price": target_px,
+                "sl_price": sl_px,
+                "tsl_price": 0.0,
+                "tsl_active": False,
+                "broker_sl_order_id": broker_sl_oid,
+                "regime_entry": cur_reg,
+                "status": "OPEN",
+            })
+            logger.info("[%s] EXPIRY ROLLOVER %s -> %s @ %.2f", mode, trade["groww_symbol"], next_contract.groww_symbol, entry_premium)
+
     # ------------------------------------------------------------------
     # Live Tick Monitoring (Target, Hard SL, TSL, 3:10 PM Force Exit, Pending Opens)
     # ------------------------------------------------------------------
@@ -543,16 +652,12 @@ class AutoTradeManager:
             self._sync_atm_tracker(spot_price, now_dt)
             settings = self.db.get_settings()
 
-            # 1. Force Exit at 3:20 PM
-            force_t = _parse_hhmm(settings.get("force_exit_time", "15:20"), 15, 20)
-            if now_dt.time() >= force_t and self._last_force_exit_date != today_str:
-                self._pending_group_a = None
-                self._pending_group_b = None
-                self._wait_3rd_group_b = None
-                res = self.force_exit_all(reason="TIME_EXIT_15_20", now_ist=now_dt)
-                if res["failed"] == 0:
-                    self._last_force_exit_date = today_str
-                return
+            # 1. Positional Mode: NO regular EOD exit.
+            # On Monday EOD (15:20) / expiry-eve (expiry <= today + 1 day), roll expiring open trades to next week's ATM expiry.
+            roll_t = _parse_hhmm(settings.get("force_exit_time", "15:20"), 15, 20)
+            if now_dt.time() >= roll_t and getattr(self, "_last_rollover_date", None) != today_str:
+                self._check_expiry_rollover(spot_price, now_dt, settings)
+                self._last_rollover_date = today_str
 
             # 2. Execute any remaining pending entries immediately
             self._flush_pending_entries(spot_price, now_dt)

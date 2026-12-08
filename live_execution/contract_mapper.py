@@ -549,6 +549,56 @@ class ContractMapper:
                 f"Contract unavailable for {exp_str} {strike} {opt_type} across Angel One & Groww masters"
             )
 
+    def resolve_next_expiry_contract(
+        self,
+        spot_price: float,
+        direction: str,
+        after_expiry: date,
+    ) -> MatchedOptionContract:
+        """
+        Resolves the ATM option contract for the NEXT weekly expiry strictly after `after_expiry`
+        (used for Monday EOD expiry rollover into next week's contract).
+        """
+        with self._lock:
+            if self.angel_df is None or self.groww_df is None or self.angel_df.empty or self.groww_df.empty:
+                if not self.refresh_instruments(force=False):
+                    raise RuntimeError(f"Instrument masters unavailable: {self.last_error}")
+
+            avail = sorted(e for e in self.get_available_expiries() if e > after_expiry)
+            if not avail:
+                raise RuntimeError(f"No upcoming NIFTY expiry found after {after_expiry.isoformat()}")
+            next_exp_str = avail[0].isoformat()
+            strike = compute_atm_strike(spot_price)
+            opt_type = normalize_option_type(direction)
+
+            a_sub = self.angel_df[
+                (self.angel_df["expiry_date"] == next_exp_str)
+                & (self.angel_df["strike"] == strike)
+                & (self.angel_df["option_type"] == opt_type)
+            ]
+            g_sub = self.groww_df[
+                (self.groww_df["expiry_date"] == next_exp_str)
+                & (self.groww_df["strike"] == strike)
+                & (self.groww_df["option_type"] == opt_type)
+            ]
+            if a_sub.empty or g_sub.empty:
+                raise RuntimeError(f"Rollover contract unavailable for {next_exp_str} {strike} {opt_type}")
+            a_row = a_sub.iloc[0]
+            g_row = g_sub.iloc[0]
+            tick = float(g_row.get("tick_size", a_row.get("tick_size", 0.05)) or 0.05)
+            return MatchedOptionContract(
+                expiry_date=next_exp_str,
+                strike=strike,
+                option_type=opt_type,
+                lot_size=int(a_row["lot_size"]),
+                tick_size=tick if tick > 0 else 0.05,
+                angel_symbol=str(a_row["angel_symbol"]),
+                angel_token=str(a_row["angel_token"]),
+                groww_symbol=str(g_row["groww_symbol"]),
+                groww_exchange_token=str(g_row.get("groww_exchange_token", "")),
+                source=self.source,
+            )
+
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
             today = datetime.now(IST).date()

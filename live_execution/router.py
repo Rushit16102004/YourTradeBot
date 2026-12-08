@@ -318,12 +318,16 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         "group_a_target",
         "group_a_hard_sl",
         "group_b_target",
-        "group_b_tsl_activate",
-        "group_b_tsl_trail",
         "group_b_candle_sl",
         "group_b_hard_sl",
         "daily_profit_limit",
         "daily_loss_limit",
+    )
+    float_nonneg_fields = (
+        "group_a_tsl_activate",
+        "group_a_tsl_trail",
+        "group_b_tsl_activate",
+        "group_b_tsl_trail",
     )
 
     for f in int_positive_fields:
@@ -345,6 +349,13 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
             val = float(body[f])
             if val <= 0:
                 raise HTTPException(status_code=400, detail=f"{f} must be greater than 0")
+            validated[f] = round(val, 2)
+
+    for f in float_nonneg_fields:
+        if f in body:
+            val = float(body[f])
+            if val < 0:
+                raise HTTPException(status_code=400, detail=f"{f} cannot be negative (0 = OFF)")
             validated[f] = round(val, 2)
 
     if "use_broker_sl" in body:
