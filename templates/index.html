@@ -3872,7 +3872,7 @@
                         const istDate = new Date((bar.time + 19800) * 1000);
                         const istHour = istDate.getUTCHours();
                         const istMin = istDate.getUTCMinutes();
-                        if (istHour > 15 || (istHour === 15 && istMin > 10)) continue;
+                        if (istHour > 15 || (istHour === 15 && istMin > 30)) continue;
                     }
                     const existing = activeCandlesMap ? activeCandlesMap.get(bar.time) : null;
                     if (existing) {
@@ -3987,7 +3987,7 @@
                 const istDate = new Date((live.time + 19800) * 1000);
                 const istHour = istDate.getUTCHours();
                 const istMin = istDate.getUTCMinutes();
-                if (istHour > 15 || (istHour === 15 && istMin > 10)) {
+                if (istHour > 15 || (istHour === 15 && istMin > 30)) {
                     return;
                 }
             }
