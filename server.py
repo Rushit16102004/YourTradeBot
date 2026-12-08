@@ -1229,65 +1229,26 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
             flb[k] = lb[k] if (lb[k] > flb[k - 1] or cl[k - 1] < flb[k - 1]) else flb[k - 1]
             st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
 
-        a_tp = float(settings.get("group_a_target", 230.0))
-        a_sl = float(settings.get("group_a_hard_sl", 65.0))
-        a_tsl_act = float(settings.get("group_a_tsl_activate", 150.0))
-        a_tsl_trl = float(settings.get("group_a_tsl_trail", 60.0))
-        b_tp = float(settings.get("group_b_target", 340.0))
-        b_sl = float(settings.get("group_b_hard_sl", 140.0))
-        b_csl = float(settings.get("group_b_candle_sl", 91.0))
-        b_tsl_act = float(settings.get("group_b_tsl_activate", 0.0))
-        b_tsl_trl = float(settings.get("group_b_tsl_trail", 0.0))
-
         STRONG_UP = {"Expansion Up", "Markup"}
         STRONG_DN = {"Expansion Down", "Markdown"}
         last_z_dir = None
-        pos_a = None
-        pos_b = None
 
         for i in range(1, len(df_ind)):
             ts = df_ind.index[i]
             t_only = ts.time()
             ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
 
-            # Check Group A exit while pos_a is active (overnight positional, no EOD exit)
-            if pos_a is not None:
-                ep, d_dir = pos_a["ep"], pos_a["dir"]
-                fav = (hi[i] - ep) if d_dir == "UP" else (ep - lo[i])
-                adv = (ep - lo[i]) if d_dir == "UP" else (hi[i] - ep)
-                if fav > pos_a["max_pts"]:
-                    pos_a["max_pts"] = fav
-                close_pts = (cl[i] - ep) if d_dir == "UP" else (ep - cl[i])
-                if (a_sl > 0 and adv >= a_sl) or (a_tp > 0 and fav >= a_tp) or (
-                    a_tsl_act > 0 and a_tsl_trl > 0 and pos_a["max_pts"] >= a_tsl_act and (pos_a["max_pts"] - close_pts) >= a_tsl_trl
-                ):
-                    pos_a = None
-
-            # Check Group B exit while pos_b is active
-            if pos_b is not None:
-                ep, d_dir = pos_b["ep"], pos_b["dir"]
-                fav = (hi[i] - ep) if d_dir == "UP" else (ep - lo[i])
-                adv = (ep - lo[i]) if d_dir == "UP" else (hi[i] - ep)
-                if fav > pos_b["max_pts"]:
-                    pos_b["max_pts"] = fav
-                close_pts = (cl[i] - ep) if d_dir == "UP" else (ep - cl[i])
-                if (b_sl > 0 and adv >= b_sl) or (b_tp > 0 and fav >= b_tp) or (
-                    b_tsl_act > 0 and b_tsl_trl > 0 and pos_b["max_pts"] >= b_tsl_act and (pos_b["max_pts"] - close_pts) >= b_tsl_trl
-                ) or (b_csl > 0 and close_pts <= -b_csl):
-                    pos_b = None
-
             if not (dtime(9, 20) <= t_only < dtime(14, 25)):
                 continue
             reg = hmm_cache.get(ts, "")
 
-            # Group A: ZFTF PF9_4 (only emit when pos_a is None and after CSV history)
+            # Group A: ZFTF PF9_4 (display every valid signal, not gated by open position)
             vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
             z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
-            if z_dir is not None and z_dir != last_z_dir and ts_sec > max_a_exit_ts and pos_a is None:
+            if z_dir is not None and z_dir != last_z_dir:
                 if (z_dir == "UP" and (not reg or reg in STRONG_UP)) or (z_dir == "DOWN" and (not reg or reg in STRONG_DN)):
-                    pos_a = {"dir": z_dir, "ep": float(cl[i]), "max_pts": 0.0}
                     key = (ts_sec, "GROUP_A")
                     if key not in seen_markers:
                         seen_markers.add(key)
@@ -1300,11 +1261,10 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
                         })
             last_z_dir = z_dir
 
-            # Group B: Supertrend(14, 2.5) + HMM (only emit when pos_b is None and after CSV history)
-            if st_d[i] != st_d[i - 1] and ts_sec > max_b_exit_ts and pos_b is None:
+            # Group B: Supertrend(14, 2.5) + HMM (display every valid signal, not gated by open position)
+            if st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
                 if (b_dir == "UP" and (not reg or reg in UP_REGIMES)) or (b_dir == "DOWN" and (not reg or reg in DOWN_REGIMES)):
-                    pos_b = {"dir": b_dir, "ep": float(cl[i]), "max_pts": 0.0}
                     key = (ts_sec, "GROUP_B")
                     if key not in seen_markers:
                         seen_markers.add(key)
