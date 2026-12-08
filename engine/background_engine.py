@@ -637,9 +637,18 @@ class BackgroundTradingEngine:
                                 last_c_dt = pd.to_datetime(last_c_ts)
                                 if last_c_dt.tzinfo is None:
                                     last_c_dt = IST.localize(last_c_dt)
-                                gap = (now_ist.date() - last_c_dt.astimezone(IST).date()).days
+                                last_c_ist = last_c_dt.astimezone(IST)
+                                gap = (now_ist.date() - last_c_ist.date()).days
                                 if gap <= 1 or (gap <= 4 and now_ist.weekday() in (0, 5, 6)):
                                     needs_sync = False
+                                # Ensure final 15:25-15:30 candle is synced & dispatched to all models right after 15:30 close
+                                if (
+                                    sess.get("is_trading_day")
+                                    and (now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 30))
+                                    and last_c_ist.date() == now_ist.date()
+                                    and (last_c_ist.hour < 15 or (last_c_ist.hour == 15 and last_c_ist.minute < 25))
+                                ):
+                                    needs_sync = True
                             if needs_sync:
                                 logger.info("Market is CLOSED but candle cache needs offline catchup. Syncing once...")
                                 self.sync_and_evaluate(force_alert=False)
