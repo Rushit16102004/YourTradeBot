@@ -326,8 +326,8 @@ class BackgroundTradingEngine:
                 self.pre_market_price = ltp
                 return
 
-            # Strictly stop creating/mutating intraday candles after 15:10 IST to match UI & avoid settlement spikes
-            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 10):
+            # Strictly stop creating/mutating intraday candles after 15:30 IST
+            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 30):
                 return
 
             last_idx = None
@@ -458,7 +458,7 @@ class BackgroundTradingEngine:
         sess = get_market_session_info(now_ist)
         if sess["is_pre_market"] or sess["phase"] == "CLOSED":
             return
-        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 10):
+        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 30):
             return
 
         with self.state_lock:
@@ -704,7 +704,7 @@ class BackgroundTradingEngine:
                 )
                 if (
                     not sess["is_pre_market"]
-                    and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute <= 10))
+                    and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute <= 30))
                     and (due_post_close or tick_counter % 20 == 8)
                 ):
                     if due_post_close:
@@ -1037,7 +1037,7 @@ class BackgroundTradingEngine:
                 # Preserve newer forming candle & fresh live ticks that arrived while sync_and_evaluate ran!
                 if not self.latest_df_5m.empty and not df_ind.empty:
                     last_live_idx = pd.to_datetime(self.latest_df_5m.index[-1])
-                    if (last_live_idx.hour < 15 or (last_live_idx.hour == 15 and last_live_idx.minute <= 10)):
+                    if (last_live_idx.hour < 15 or (last_live_idx.hour == 15 and last_live_idx.minute <= 30)):
                         if last_live_idx > df_ind.index[-1]:
                             df_ind.loc[last_live_idx] = self.latest_df_5m.iloc[-1].copy()
                         elif last_live_idx == df_ind.index[-1] and ws_fresh_now and self.latest_price > 1000.0:
@@ -1736,7 +1736,7 @@ class BackgroundTradingEngine:
                 return None
             dt_v = pd.to_datetime(idx_v)
             is_intraday = tf_clean not in ("1d", "d")
-            if is_intraday and (dt_v.hour > 15 or (dt_v.hour == 15 and dt_v.minute > 10)):
+            if is_intraday and (dt_v.hour > 15 or (dt_v.hour == 15 and dt_v.minute > 30)):
                 return None
             return {
                 "time": int(idx_v.timestamp()) if hasattr(idx_v, "timestamp") else int(pd.to_datetime(idx_v).timestamp()),

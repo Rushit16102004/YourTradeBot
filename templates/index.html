@@ -4138,12 +4138,12 @@
 
             candles.forEach(c => {
                 if (!c.time) return;
-                // For intraday charts (5m, 15m, 1h), filter out any candles starting strictly after 15:10 IST to prevent erratic settlement bars
+                // For intraday charts (5m, 15m, 1h), filter out any candles starting strictly after 15:30 IST
                 if (currentTimeframe !== '1d') {
                     const istDate = new Date((c.time + 19800) * 1000);
                     const istHour = istDate.getUTCHours();
                     const istMin = istDate.getUTCMinutes();
-                    if (istHour > 15 || (istHour === 15 && istMin > 10)) {
+                    if (istHour > 15 || (istHour === 15 && istMin > 30)) {
                         return;
                     }
                 }
@@ -4332,8 +4332,8 @@
                             if (!pt.t || !isFinite(pt.p)) return;
                             const istDate = new Date((pt.t + 19800) * 1000);
                             const istMin = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
-                            // If a 5m/15m line endpoint points into post-15:10 IST settlement hours, purge it
-                            if ((patTf === '5m' || patTf === '15m') && (istMin > 15 * 60 + 10 || istMin < 9 * 60 + 15)) {
+                            // If a 5m/15m line endpoint points into post-15:30 IST hours, purge it
+                            if ((patTf === '5m' || patTf === '15m') && (istMin > 15 * 60 + 30 || istMin < 9 * 60 + 15)) {
                                 if (s.patternId) badPatternIds.add(s.patternId);
                             }
                             // For H&S / Double / Triple vertices on matching timeframe, verify vertex matches actual candle envelope
