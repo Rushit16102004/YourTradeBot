@@ -764,19 +764,25 @@ class AutoTradeManager:
             candle_dt_tz = candle_ts if candle_ts.tzinfo is not None else IST.localize(candle_ts)
             is_fresh_candle = (now_dt - candle_dt_tz.astimezone(IST)).total_seconds() <= 600.0
 
-            # Seed _last_zftf_dir from prior closed candle on first run after restart
+            # Seed _last_zftf_dir from prior in-window (09:20-14:25) closed candle on first run after restart
             if self._last_zftf_dir is None and len(df_5m_closed) >= 2:
                 prev_row = df_5m_closed.iloc[-2]
-                p_z = float(prev_row.get("z", 0.0))
-                p_slp = float(prev_row.get("slope", 0.0))
-                p_std = float(prev_row.get("std", 0.0))
-                zt = float(getattr(strat_cfg, "z_threshold", 1.2))
-                se = float(getattr(strat_cfg, "slope_entry", 0.0))
-                sx = float(getattr(strat_cfg, "slope_exit", 0.0))
-                if p_std > 0 and p_z > zt and p_slp > se:
-                    self._last_zftf_dir = "UP"
-                elif p_std > 0 and p_slp < sx:
-                    self._last_zftf_dir = "DOWN"
+                prev_t = pd.to_datetime(df_5m_closed.index[-2]).time()
+                if dtime(9, 20) <= prev_t < dtime(14, 25):
+                    p_z = float(prev_row.get("z", 0.0))
+                    p_slp = float(prev_row.get("slope", 0.0))
+                    p_std = float(prev_row.get("std", 0.0))
+                    p_cl = float(prev_row.get("close", 0.0))
+                    p_vw = float(prev_row.get("vwap", 0.0))
+                    p_vws = max(float(prev_row.get("vwap_std", 1.0)), 1.0)
+                    p_vwz = (p_cl - p_vw) / p_vws if p_vw > 0 else 0.0
+                    zt = float(getattr(strat_cfg, "z_threshold", 2.0))
+                    se = float(getattr(strat_cfg, "slope_entry", 0.15))
+                    sx = float(getattr(strat_cfg, "slope_exit", -0.15))
+                    if p_std > 0 and p_z > zt and p_slp > se and (p_vw <= 0 or (p_cl > p_vw and p_vwz <= 2.4)):
+                        self._last_zftf_dir = "UP"
+                    elif p_std > 0 and p_z < -zt and p_slp < sx and (p_vw <= 0 or (p_cl < p_vw and p_vwz >= -2.4)):
+                        self._last_zftf_dir = "DOWN"
 
             spot_close = float(last_row["close"])
             switch_st = "ON" if self.db.get_live_switch() else "OFF"
@@ -817,16 +823,18 @@ class AutoTradeManager:
             elif std > 0 and z < -z_thresh and slope < s_exit and (vwap <= 0 or (spot_close < vwap and vw_z >= -2.4)):
                 zftf_dir = "DOWN"
 
-            zftf_changed = zftf_dir is not None and zftf_dir != self._last_zftf_dir
-            self._last_zftf_dir = zftf_dir
-
             candle_t = candle_ts.time()
             reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
+            in_window = dtime(9, 20) <= candle_t < dtime(14, 25)
+
+            zftf_changed = False
+            if in_window:
+                zftf_changed = zftf_dir is not None and zftf_dir != self._last_zftf_dir
+                self._last_zftf_dir = zftf_dir
 
             if not is_fresh_candle:
                 return
 
-            in_window = dtime(9, 20) <= candle_t < dtime(14, 25)
             if in_window and zftf_changed and zftf_dir is not None:
                 hmm_ok = (reg_label in STRONG_UP) if zftf_dir == "UP" else (reg_label in STRONG_DN)
                 open_map = self._get_open_by_group()
@@ -836,6 +844,8 @@ class AutoTradeManager:
                         self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": False}
                     else:
                         self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"PF9_4 Strong HMM blocked ({reg_label})", now_ist=now_dt)
+                else:
+                    self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", "Group A already has an open position", now_ist=now_dt)
 
             # 4. Evaluate Group B (PF9_4: Supertrend(14, 2.5) flip + HMM UP/DOWN_REGIMES, 09:20-14:25)
             open_map = self._get_open_by_group()
