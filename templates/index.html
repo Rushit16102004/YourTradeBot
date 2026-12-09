@@ -9513,11 +9513,6 @@ function showIndicatorLineActionPill(ind, point) {
         }
 
         function plotSpecificPattern(tf, patternId) {
-            const isAdmin = currentUser && currentUser.role === 'admin';
-            if (!isAdmin) {
-                showPatternMaintenanceModal();
-                return;
-            }
             if (!latestMTFPatternsData || !latestMTFPatternsData.timeframes) return;
             const tfData = latestMTFPatternsData.timeframes[tf];
             if (!tfData) return;
@@ -9629,11 +9624,6 @@ function showIndicatorLineActionPill(ind, point) {
         }
 
         function plotAllDetectedPatterns() {
-            const isAdmin = currentUser && currentUser.role === 'admin';
-            if (!isAdmin) {
-                showPatternMaintenanceModal();
-                return;
-            }
             if (!latestMTFPatternsData || !latestMTFPatternsData.timeframes) {
                 alert("Multi-timeframe pattern scan data not ready yet. Please wait 2 seconds.");
                 return;
@@ -9758,11 +9748,6 @@ function showIndicatorLineActionPill(ind, point) {
         }
 
         function togglePlotDetectedPattern() {
-            const isAdmin = currentUser && currentUser.role === 'admin';
-            if (!isAdmin) {
-                showPatternMaintenanceModal();
-                return;
-            }
             if (isPatternPlottedOnChart) {
                 clearPlottedPattern();
             } else if (activeDetectedPattern) {
