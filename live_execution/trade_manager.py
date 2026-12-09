@@ -33,8 +33,8 @@ from live_execution.contract_mapper import (
     normalize_option_type,
 )
 from live_execution.db import LiveExecDB
-from live_execution.groww_executor import (
-    GrowwOrderExecutor,
+from live_execution.angel_executor import (
+    AngelOrderExecutor,
     calculate_option_charges,
     notify_admin_alert,
 )
@@ -79,13 +79,13 @@ class AutoTradeManager:
         hmm_engine: Optional[HMMRegimeEngine] = None,
         contract_mapper: Optional[ContractMapper] = None,
         option_feed: Optional[OptionPremiumFeed] = None,
-        executor: Optional[GrowwOrderExecutor] = None,
+        executor: Optional[AngelOrderExecutor] = None,
     ):
         self.db = db or LiveExecDB.get_instance()
         self.hmm = hmm_engine or HMMRegimeEngine.get_instance()
         self.mapper = contract_mapper or ContractMapper.get_instance()
         self.feed = option_feed or OptionPremiumFeed.get_instance()
-        self.executor = executor or GrowwOrderExecutor.get_instance()
+        self.executor = executor or AngelOrderExecutor.get_instance()
 
         self._lock = threading.RLock()
         self._last_processed_candle_ts: Optional[str] = None
@@ -233,11 +233,14 @@ class AutoTradeManager:
         if now_ist.time() >= cutoff:
             return False, mode, f"After {cutoff.strftime('%H:%M')} IST no-new-entry cutoff"
 
-        open_map = self._get_open_by_group()
-        if group_name in open_map:
-            return False, mode, f"{group_name} already has an open position"
-        if len(open_map) >= 2:
-            return False, mode, "Max 2 total open positions reached"
+        open_counts: Dict[str, int] = {}
+        for t in self.db.get_open_trades():
+            g = t.get("group_name", "")
+            open_counts[g] = open_counts.get(g, 0) + 1
+        max_open_key = "group_a_max_open" if group_name == "GROUP_A" else "group_b_max_open"
+        max_open = max(1, int(settings.get(max_open_key, 1) or 1))
+        if open_counts.get(group_name, 0) >= max_open:
+            return False, mode, f"{group_name} max open positions ({max_open}) reached"
 
         today = now_ist.strftime("%Y-%m-%d")
         pnl_state = self.db.get_daily_pnl_state(today).get(mode, {})
@@ -300,7 +303,8 @@ class AutoTradeManager:
             return None
 
         settings = self.db.get_settings()
-        lots = max(1, int(settings.get("lots", 1)))
+        lots_key = "group_a_lots" if group_name == "GROUP_A" else "group_b_lots"
+        lots = max(1, int(settings.get(lots_key, settings.get("lots", 1)) or 1))
 
         try:
             opt_type = normalize_option_type(direction)
@@ -336,7 +340,8 @@ class AutoTradeManager:
         if mode == "LIVE":
             res = self.executor.place_market_order(
                 trade_id=trade_id,
-                groww_symbol=contract.groww_symbol,
+                angel_symbol=contract.angel_symbol,
+                angel_token=contract.angel_token,
                 quantity=qty,
                 transaction_type="BUY",
                 estimated_price=entry_premium,
@@ -347,11 +352,11 @@ class AutoTradeManager:
                     direction,
                     spot_price,
                     "failed",
-                    f"Groww BUY {res.status}: {res.message}",
+                    f"Angel One BUY {res.status}: {res.message}",
                     now_ist=now_dt,
                 )
                 return None
-            groww_order_ids = res.groww_order_id
+            groww_order_ids = res.broker_order_id
             filled_qty = res.filled_qty
             entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
@@ -369,7 +374,8 @@ class AutoTradeManager:
         if mode == "LIVE" and settings.get("use_broker_sl", True):
             sl_oid = self.executor.place_broker_sl_order(
                 trade_id=trade_id,
-                groww_symbol=contract.groww_symbol,
+                angel_symbol=contract.angel_symbol,
+                angel_token=contract.angel_token,
                 quantity=filled_qty,
                 trigger_price=sl_px,
             )
@@ -387,10 +393,10 @@ class AutoTradeManager:
             "groww_order_ids": groww_order_ids,
             "signal_time": signal_time,
             "entry_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-            "symbol": contract.groww_symbol,
+            "symbol": contract.angel_symbol,
             "angel_symbol": contract.angel_symbol,
             "angel_token": contract.angel_token,
-            "groww_symbol": contract.groww_symbol,
+            "groww_symbol": contract.angel_symbol,
             "expiry": contract.expiry_date,
             "strike": contract.strike,
             "option_type": contract.option_type,
@@ -419,11 +425,11 @@ class AutoTradeManager:
             direction,
             spot_price,
             action_str,
-            f"Entered {contract.groww_symbol} @ ₹{entry_premium:.2f} (qty={filled_qty})",
+            f"Entered {contract.angel_symbol} @ ₹{entry_premium:.2f} (qty={filled_qty})",
             linked_trade_id=trade_id,
             now_ist=now_dt,
         )
-        logger.info("[%s] %s %s %s @ %.2f (qty=%d)", mode, group_name, strategy, contract.groww_symbol, entry_premium, filled_qty)
+        logger.info("[%s] %s %s %s @ %.2f (qty=%d)", mode, group_name, strategy, contract.angel_symbol, entry_premium, filled_qty)
         return trade_rec
 
     def exit_trade(
@@ -459,17 +465,18 @@ class AutoTradeManager:
                     self.executor.cancel_broker_sl_order(trade_id, sl_oid)
                 res = self.executor.place_market_order(
                     trade_id=trade_id,
-                    groww_symbol=trade["groww_symbol"],
+                    angel_symbol=trade["angel_symbol"],
+                    angel_token=trade["angel_token"],
                     quantity=qty,
                     transaction_type="SELL",
                 )
                 if not res.success:
-                    notify_admin_alert("LIVE EXIT FAILED", f"{trade_id} ({trade['groww_symbol']}): {res.message}")
+                    notify_admin_alert("LIVE EXIT FAILED", f"{trade_id} ({trade['angel_symbol']}): {res.message}")
                     return False
                 if res.avg_fill_price > 0:
                     exit_px = res.avg_fill_price
-                if res.groww_order_id:
-                    order_ids = f"{order_ids},{res.groww_order_id}" if order_ids else res.groww_order_id
+                if res.broker_order_id:
+                    order_ids = f"{order_ids},{res.broker_order_id}" if order_ids else res.broker_order_id
 
             gross_pnl = round((exit_px - entry_px) * qty, 2)
             charges = calculate_option_charges(entry_px, exit_px, qty)
@@ -504,7 +511,7 @@ class AutoTradeManager:
             logger.info(
                 "[%s] EXIT %s (%s) @ %.2f | Net P&L: ₹%.2f | Day Total: ₹%.2f",
                 mode,
-                trade["groww_symbol"],
+                trade["angel_symbol"],
                 exit_reason,
                 exit_px,
                 net_pnl,
@@ -562,10 +569,11 @@ class AutoTradeManager:
 
             est_ltp = self.feed.get_option_ltp(next_contract.angel_symbol, next_contract.angel_token, force=True)
             if est_ltp is None or est_ltp <= 0:
-                notify_admin_alert("Expiry Rollover Entry Failed", f"{next_contract.groww_symbol}: LTP unavailable")
+                notify_admin_alert("Expiry Rollover Entry Failed", f"{next_contract.angel_symbol}: LTP unavailable")
                 continue
 
-            lots = max(1, int(trade.get("lots") or settings.get("lots", 1)))
+            lots_key = "group_a_lots" if group_name == "GROUP_A" else "group_b_lots"
+            lots = max(1, int(trade.get("lots") or settings.get(lots_key, settings.get("lots", 1))))
             qty = lots * int(next_contract.lot_size)
             new_tid = f"{group_name[:2]}_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6].upper()}"
             entry_premium = round_to_tick(est_ltp, next_contract.tick_size)
@@ -576,15 +584,16 @@ class AutoTradeManager:
             if mode == "LIVE":
                 res = self.executor.place_market_order(
                     trade_id=new_tid,
-                    groww_symbol=next_contract.groww_symbol,
+                    angel_symbol=next_contract.angel_symbol,
+                    angel_token=next_contract.angel_token,
                     quantity=qty,
                     transaction_type="BUY",
                     estimated_price=entry_premium,
                 )
                 if not res.success:
-                    notify_admin_alert("LIVE Rollover BUY Failed", f"{next_contract.groww_symbol}: {res.message}")
+                    notify_admin_alert("LIVE Rollover BUY Failed", f"{next_contract.angel_symbol}: {res.message}")
                     continue
-                groww_order_ids = res.groww_order_id
+                groww_order_ids = res.broker_order_id
                 filled_qty = res.filled_qty
                 entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
@@ -596,7 +605,8 @@ class AutoTradeManager:
             if mode == "LIVE" and settings.get("use_broker_sl", True):
                 sl_oid = self.executor.place_broker_sl_order(
                     trade_id=new_tid,
-                    groww_symbol=next_contract.groww_symbol,
+                    angel_symbol=next_contract.angel_symbol,
+                    angel_token=next_contract.angel_token,
                     quantity=filled_qty,
                     trigger_price=sl_px,
                 )
@@ -605,7 +615,7 @@ class AutoTradeManager:
                     groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
 
             cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
-            self.db.open_trade({
+            self.db.insert_trade({
                 "trade_id": new_tid,
                 "date": now_dt.strftime("%Y-%m-%d"),
                 "mode": mode,
@@ -614,28 +624,32 @@ class AutoTradeManager:
                 "groww_order_ids": groww_order_ids,
                 "signal_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "entry_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                "symbol": next_contract.groww_symbol,
+                "symbol": next_contract.angel_symbol,
                 "angel_symbol": next_contract.angel_symbol,
                 "angel_token": next_contract.angel_token,
-                "groww_symbol": next_contract.groww_symbol,
+                "groww_symbol": next_contract.angel_symbol,
                 "expiry": next_contract.expiry_date,
                 "strike": next_contract.strike,
                 "option_type": next_contract.option_type,
                 "lots": lots,
                 "quantity": filled_qty,
-                "tick_size": next_contract.tick_size,
-                "entry_spot": round(float(spot_price), 2),
                 "entry_premium": entry_premium,
                 "highest_premium": entry_premium,
-                "target_price": target_px,
-                "sl_price": sl_px,
-                "tsl_price": 0.0,
-                "tsl_active": False,
-                "broker_sl_order_id": broker_sl_oid,
-                "regime_entry": cur_reg,
+                "target_rupees": target_px,
+                "sl_rupees": sl_px,
+                "tsl_rupees": 0.0,
                 "status": "OPEN",
+                "regime_entry": cur_reg,
+                "regime_exit_count": 0,
+                "last_regime_candle_ts": "",
+                "broker_sl_order_id": broker_sl_oid,
+                "tick_size": next_contract.tick_size,
+                "meta": {
+                    "is_early_3": False,
+                    "entry_spot": round(float(spot_price), 2),
+                },
             })
-            logger.info("[%s] EXPIRY ROLLOVER %s -> %s @ %.2f", mode, trade["groww_symbol"], next_contract.groww_symbol, entry_premium)
+            logger.info("[%s] EXPIRY ROLLOVER %s -> %s @ %.2f", mode, trade["angel_symbol"], next_contract.angel_symbol, entry_premium)
 
     # ------------------------------------------------------------------
     # Live Tick Monitoring (Target, Hard SL, TSL, 3:10 PM Force Exit, Pending Opens)
@@ -793,11 +807,11 @@ class AutoTradeManager:
             regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
 
             # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 91.0 pts)
-            open_map = self._get_open_by_group()
-            if "GROUP_B" in open_map:
-                gb_trade = open_map["GROUP_B"]
-                settings = self.db.get_settings()
-                csl_pts = float(settings.get("group_b_candle_sl", 91.0))
+            settings = self.db.get_settings()
+            csl_pts = float(settings.get("group_b_candle_sl", 91.0))
+            for gb_trade in self.db.get_open_trades():
+                if gb_trade.get("group_name") != "GROUP_B":
+                    continue
                 e_spot = float(gb_trade.get("entry_spot") or 0.0)
                 if e_spot > 0 and csl_pts > 0:
                     spot_close_pnl = (spot_close - e_spot) if gb_trade["option_type"] == "CE" else (e_spot - spot_close)
@@ -835,21 +849,25 @@ class AutoTradeManager:
             if not is_fresh_candle:
                 return
 
+            open_counts: Dict[str, int] = {}
+            for _t in self.db.get_open_trades():
+                _g = _t.get("group_name", "")
+                open_counts[_g] = open_counts.get(_g, 0) + 1
+            max_open_a = max(1, int(settings.get("group_a_max_open", 1) or 1))
+            max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
+
             if in_window and zftf_changed and zftf_dir is not None:
                 hmm_ok = (reg_label in STRONG_UP) if zftf_dir == "UP" else (reg_label in STRONG_DN)
-                open_map = self._get_open_by_group()
-                ga_open = open_map.get("GROUP_A")
-                if ga_open is None:
+                if open_counts.get("GROUP_A", 0) < max_open_a:
                     if hmm_ok:
                         self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": False}
                     else:
                         self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"PF9_4 Strong HMM blocked ({reg_label})", now_ist=now_dt)
                 else:
-                    self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", "Group A already has an open position", now_ist=now_dt)
+                    self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"Group A max open ({max_open_a}) reached", now_ist=now_dt)
 
             # 4. Evaluate Group B (PF9_4: Supertrend(14, 2.5) flip + HMM UP/DOWN_REGIMES, 09:20-14:25)
-            open_map = self._get_open_by_group()
-            if in_window and "GROUP_B" not in open_map and len(df_5m_closed) >= 20:
+            if in_window and open_counts.get("GROUP_B", 0) < max_open_b and len(df_5m_closed) >= 20:
                 hi_arr = df_5m_closed["high"].values.astype(float)
                 lo_arr = df_5m_closed["low"].values.astype(float)
                 cl_arr = df_5m_closed["close"].values.astype(float)

@@ -1,7 +1,7 @@
 """
 Configuration and defaults for live_execution Option Auto Trading.
-Groww credentials are read strictly from environment variables (.env) and are left
-blank until provided by the admin. Never hardcoded or exposed to frontend/logs.
+Angel One SmartAPI credentials are read strictly from environment variables (.env).
+Never hardcoded or exposed to frontend/logs.
 """
 from __future__ import annotations
 
@@ -26,20 +26,23 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 
 
 @dataclass(frozen=True)
-class GrowwConfig:
-    api_key: str = os.getenv("GROWW_API_KEY", "")
-    api_secret: str = os.getenv("GROWW_API_SECRET", "")
-    totp_secret: str = os.getenv("GROWW_TOTP_SECRET", "")
-    access_token: str = os.getenv("GROWW_ACCESS_TOKEN", "")
-    static_ip: str = os.getenv("GROWW_STATIC_IP", "130.210.26.32")
+class AngelExecConfig:
+    api_key: str = os.getenv("ANGEL_API_KEY", "")
+    client_id: str = os.getenv("ANGEL_CLIENT_ID", "")
+    password: str = os.getenv("ANGEL_PASSWORD", "")
+    totp_secret: str = os.getenv("ANGEL_TOTP_SECRET", "")
 
     @property
     def is_configured(self) -> bool:
-        return bool((self.api_key and (self.api_secret or self.totp_secret)) or self.access_token)
+        return bool(self.api_key and self.client_id and self.password and self.totp_secret)
 
 
 DEFAULT_SETTINGS = {
     "lots": 1,
+    "group_a_lots": 1,
+    "group_a_max_open": 1,
+    "group_b_lots": 1,
+    "group_b_max_open": 1,
     "default_lot_size": 65,
     "group_a_target": 230.0,        # PF9_4 NIFTY spot pts
     "group_a_hard_sl": 65.0,        # PF9_4 NIFTY spot pts

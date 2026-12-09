@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 import database.user_db as user_db
-from live_execution.config import DEFAULT_SETTINGS, TEMPLATES_DIR, GrowwConfig
+from live_execution.config import DEFAULT_SETTINGS, TEMPLATES_DIR, AngelExecConfig
 from live_execution.contract_mapper import ContractMapper
 from live_execution.db import LiveExecDB
 from live_execution.hmm_regime_engine import HMMRegimeEngine
@@ -85,7 +85,7 @@ async def get_auto_trade_status(request: Request):
     admin_user = _extract_admin_user(request)
     db = LiveExecDB.get_instance()
     today = _today_ist()
-    groww_cfg = GrowwConfig()
+    angel_cfg = AngelExecConfig()
 
     settings = db.get_settings()
     daily_pnl = db.get_daily_pnl_state(today)
@@ -115,8 +115,7 @@ async def get_auto_trade_status(request: Request):
             "live_trading_on": db.get_live_switch(),
             "paused": bool(settings.get("paused", False)),
             "emergency_stopped": bool(settings.get("emergency_stopped", False)),
-            "groww_configured": groww_cfg.is_configured,
-            "groww_static_ip": groww_cfg.static_ip,
+            "angel_configured": angel_cfg.is_configured,
             "settings": settings,
             "daily_pnl": daily_pnl,
             "open_trades": open_trades,
@@ -302,7 +301,7 @@ async def manual_exit_trade(trade_id: str, request: Request):
 
     ok = AutoTradeManager.get_instance().exit_trade(target, exit_reason="MANUAL_ADMIN_EXIT")
     if not ok:
-        raise HTTPException(status_code=502, detail=f"Failed to exit trade '{trade_id}' on Groww")
+        raise HTTPException(status_code=502, detail=f"Failed to exit trade '{trade_id}' on Angel One")
     return JSONResponse(content={"status": "ok", "trade_id": trade_id, "exit_reason": "MANUAL_ADMIN_EXIT"})
 
 
@@ -312,7 +311,13 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
     db = LiveExecDB.get_instance()
 
     validated: Dict[str, Any] = {}
-    int_positive_fields = ("lots",)
+    int_positive_fields = (
+        "lots",
+        "group_a_lots",
+        "group_a_max_open",
+        "group_b_lots",
+        "group_b_max_open",
+    )
     int_nonneg_fields = ("max_trades_per_day",)
     float_positive_fields = (
         "group_a_target",

@@ -73,7 +73,7 @@
     <div class="topbar">
         <div class="title-group">
             <h1>⚡ Option Auto Trading <span class="badge badge-paper" id="hdr-mode-badge">PAPER MODE</span></h1>
-            <p id="hdr-subtitle">Admin-Only • Angel One Data + Groww Execution • NIFTY 50 (5m IST)</p>
+            <p id="hdr-subtitle">Admin-Only • Angel One Data & Execution • NIFTY 50 (5m IST)</p>
         </div>
         <div class="controls-bar">
             <a href="/" class="btn btn-back">← Back to Chart</a>
@@ -93,7 +93,8 @@
             <div class="group-box">
                 <div class="card-title" style="color: var(--blue);">Group A Settings (ZFTF PF9_4 — Spot Points)</div>
                 <div class="form-grid">
-                    <div class="field"><label>Lots (1 lot = 65 qty)</label><input id="set-lots" type="number" min="1" max="50" /></div>
+                    <div class="field"><label>Group A Lots (1 lot = 65 qty)</label><input id="set-ga-lots" type="number" min="1" max="50" /></div>
+                    <div class="field"><label>Group A Max Open Positions</label><input id="set-ga-max-open" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group A Target (pts)</label><input id="set-ga-target" type="number" step="1" /></div>
                     <div class="field"><label>Group A Hard SL (pts)</label><input id="set-ga-sl" type="number" step="1" /></div>
                     <div class="field"><label>Group A TSL Activate (pts)</label><input id="set-ga-tsl-act" type="number" step="1" /></div>
@@ -110,6 +111,8 @@
             <div class="group-box">
                 <div class="card-title" style="color: var(--green);">Group B Settings (Supertrend 14, 2.5 + HMM — Spot Points)</div>
                 <div class="form-grid">
+                    <div class="field"><label>Group B Lots (1 lot = 65 qty)</label><input id="set-gb-lots" type="number" min="1" max="50" /></div>
+                    <div class="field"><label>Group B Max Open Positions</label><input id="set-gb-max-open" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group B Target (pts)</label><input id="set-gb-target" type="number" step="1" /></div>
                     <div class="field"><label>Group B Hard SL (pts)</label><input id="set-gb-hsl" type="number" step="1" /></div>
                     <div class="field"><label>Group B TSL Activate (pts)</label><input id="set-gb-tsl-act" type="number" step="1" /></div>
@@ -152,7 +155,7 @@
             <div class="notice" id="val-regime-meta">Run warm-up or wait for 5m close</div>
         </div>
         <div class="card">
-            <div class="card-title">Groww Broker, Contracts & Safety</div>
+            <div class="card-title">Angel One Broker, Contracts & Safety</div>
             <div class="big-val" id="val-groww-status" style="font-size: 16px; color: var(--amber);">Keys Not Configured</div>
             <div class="notice" id="val-safety-meta">Static IP: 130.210.26.32 • Default Switch: OFF</div>
             <div class="notice" id="val-contract-meta">Expiry: -- • Lot Size: --</div>
@@ -269,9 +272,9 @@
             }
 
             const gEl = document.getElementById('val-groww-status');
-            gEl.textContent = d.groww_configured ? 'Groww API Ready' : 'Keys Not Configured';
-            gEl.style.color = d.groww_configured ? 'var(--green)' : 'var(--amber)';
-            document.getElementById('val-safety-meta').textContent = `Static IP: ${d.groww_static_ip} • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
+            gEl.textContent = d.angel_configured ? 'Angel One API Ready' : 'Keys Not Configured';
+            gEl.style.color = d.angel_configured ? 'var(--green)' : 'var(--amber)';
+            document.getElementById('val-safety-meta').textContent = `Broker: Angel One SmartAPI • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
             const cs = d.contract_status || {};
             const expTxt = cs.next_expiry ? `${cs.next_expiry} (Lot ${cs.verified_lot_size || '--'})` : (cs.loaded ? 'No Expiry' : 'Masters Not Loaded');
             const holTxt = cs.is_holiday ? ` • HOLIDAY (${cs.holiday_name})` : '';
@@ -279,7 +282,10 @@
 
             const s = d.settings || {};
             if (document.activeElement.tagName !== 'INPUT') {
-                document.getElementById('set-lots').value = s.lots ?? 1;
+                document.getElementById('set-ga-lots').value = s.group_a_lots ?? s.lots ?? 1;
+                document.getElementById('set-ga-max-open').value = s.group_a_max_open ?? 1;
+                document.getElementById('set-gb-lots').value = s.group_b_lots ?? 1;
+                document.getElementById('set-gb-max-open').value = s.group_b_max_open ?? 1;
                 document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
                 document.getElementById('set-ga-target').value = s.group_a_target ?? 230;
                 document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 65;
@@ -348,7 +354,7 @@
         async function toggleLiveSwitch() {
             const wantOn = !(currentState && currentState.live_trading_on);
             if (wantOn) {
-                const ok = confirm("⚠️ Confirm turning Today's Live Trading ON?\n\nNew valid signals will place REAL Groww orders. Running Paper trades remain Paper.");
+                const ok = confirm("⚠️ Confirm turning Today's Live Trading ON?\n\nNew valid signals will place REAL Angel One orders. Running Paper trades remain Paper.");
                 if (!ok) return;
             }
             const resp = await fetch('/api/auto-trade/switch?token=' + encodeURIComponent(token), {
@@ -378,7 +384,11 @@
 
         async function saveSettings() {
             const payload = {
-                lots: Number(document.getElementById('set-lots').value),
+                lots: Number(document.getElementById('set-ga-lots').value),
+                group_a_lots: Number(document.getElementById('set-ga-lots').value),
+                group_a_max_open: Number(document.getElementById('set-ga-max-open').value),
+                group_b_lots: Number(document.getElementById('set-gb-lots').value),
+                group_b_max_open: Number(document.getElementById('set-gb-max-open').value),
                 max_trades_per_day: Number(document.getElementById('set-max-trades').value),
                 group_a_target: Number(document.getElementById('set-ga-target').value),
                 group_a_hard_sl: Number(document.getElementById('set-ga-sl').value),

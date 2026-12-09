@@ -1,6 +1,5 @@
 """
-Cross-Broker Contract Mapper (Angel One SmartAPI <-> Groww Trade API)
-& Weekly Tuesday Expiry Engine for NIFTY Options.
+Angel One SmartAPI Contract Mapper & Weekly Tuesday Expiry Engine for NIFTY Options.
 
 Rules implemented:
 - NIFTY options only (NFO / OPTIDX).
@@ -9,13 +8,11 @@ Rules implemented:
 - Weekly Tuesday expiry:
   * Wed, Thu, Fri, Sat, Sun, Mon -> coming Tuesday.
   * On Tuesday -> next week's Tuesday (NEVER today's expiry).
-  * For market holidays -> use the actual expiry date from the instrument file.
-- Verify lot size from the latest instrument file (default 65 if offline/mocked,
-  strictly verified across both brokers when live masters are loaded).
+  * For market holidays -> use the actual expiry date from the Angel One instrument file.
+- Verify lot size from the latest Angel One OpenAPIScripMaster.json.
 """
 from __future__ import annotations
 
-import json
 import logging
 import threading
 from dataclasses import dataclass, asdict
@@ -27,7 +24,7 @@ import pandas as pd
 import pytz
 import requests
 
-from live_execution.config import DATA_DIR, GrowwConfig
+from live_execution.config import DATA_DIR
 
 logger = logging.getLogger("ContractMapper")
 IST = pytz.timezone("Asia/Kolkata")
@@ -35,7 +32,6 @@ IST = pytz.timezone("Asia/Kolkata")
 ANGEL_SCRIP_MASTER_URL = (
     "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 )
-GROWW_INSTRUMENTS_CSV_URL = "https://growwapi-assets.groww.in/instruments/instrument.csv"
 
 
 def _load_nse_holidays() -> Dict[str, str]:
@@ -51,12 +47,10 @@ class MatchedOptionContract:
     expiry_date: str          # YYYY-MM-DD
     strike: int               # e.g. 24500
     option_type: str          # "CE" or "PE"
-    lot_size: int             # verified from instrument file (e.g. 65)
+    lot_size: int             # verified from Angel One instrument file (e.g. 65)
     tick_size: float          # e.g. 0.05
     angel_symbol: str         # e.g. NIFTY08DEC2624500CE
     angel_token: str          # e.g. "45123"
-    groww_symbol: str         # e.g. NIFTY26D0824500CE or NIFTY08DEC2624500CE
-    groww_exchange_token: str
     source: str               # "live_master" | "cached_master"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -334,99 +328,64 @@ class ContractMapper:
 
     def refresh_instruments(self, force: bool = False) -> bool:
         """
-        Loads today's Angel One & Groww NIFTY option instruments.
+        Loads today's Angel One NIFTY option instruments.
         Uses daily disk cache unless force=True or today's file is absent.
         """
         with self._lock:
             today = datetime.now(IST).date()
             angel_cache = self._angel_cache_path(today)
-            groww_cache = self._groww_cache_path(today)
 
             if (
                 not force
                 and self.last_refresh_date == today
                 and self.angel_df is not None
-                and self.groww_df is not None
                 and not self.angel_df.empty
-                and not self.groww_df.empty
             ):
                 return True
 
-            if not force and angel_cache.exists() and groww_cache.exists():
+            if not force and angel_cache.exists():
                 try:
                     self.angel_df = pd.read_csv(angel_cache, dtype={"angel_token": str})
-                    self.groww_df = pd.read_csv(groww_cache, dtype={"groww_exchange_token": str})
-                    if not self.angel_df.empty and not self.groww_df.empty:
+                    if not self.angel_df.empty:
                         self.last_refresh_date = today
                         self.source = "cached_master"
                         self.last_error = ""
                         self._build_daily_chain_index_locked(today)
                         return True
                 except Exception as ex:
-                    logger.warning("Failed reading cached instrument files: %s", ex)
+                    logger.warning("Failed reading cached Angel One instrument file: %s", ex)
 
-            # Download fresh masters
-            errors: List[str] = []
-            angel_df = pd.DataFrame()
-            groww_df = pd.DataFrame()
-
+            # Download fresh Angel One Scrip Master
             try:
                 resp = requests.get(ANGEL_SCRIP_MASTER_URL, timeout=25)
                 resp.raise_for_status()
                 angel_df = self.normalize_angel_records(resp.json())
                 if not angel_df.empty:
                     angel_df.to_csv(angel_cache, index=False)
+                    self.angel_df = angel_df
+                    self.last_refresh_date = today
+                    self.source = "live_master"
+                    self.last_error = ""
+                    self._build_daily_chain_index_locked(today)
+                    logger.info(
+                        "Refreshed Angel One NIFTY option master: %d contracts (Daily expiry=%s, strikes=%d)",
+                        len(angel_df),
+                        self._daily_expiry.isoformat() if self._daily_expiry else "none",
+                        len(self._daily_contracts),
+                    )
+                    return True
+                self.last_error = "Empty Angel One instrument master"
+                return False
             except Exception as ex:
-                errors.append(f"Angel master fetch failed: {ex}")
-
-            try:
-                groww_raw = self._fetch_groww_raw_instruments()
-                groww_df = self.normalize_groww_dataframe(groww_raw)
-                if not groww_df.empty:
-                    groww_df.to_csv(groww_cache, index=False)
-            except Exception as ex:
-                errors.append(f"Groww master fetch failed: {ex}")
-
-            if not angel_df.empty and not groww_df.empty:
-                self.angel_df = angel_df
-                self.groww_df = groww_df
-                self.last_refresh_date = today
-                self.source = "live_master"
-                self.last_error = ""
-                self._build_daily_chain_index_locked(today)
-                logger.info(
-                    "Refreshed NIFTY option masters: Angel=%d, Groww=%d (Daily expiry=%s, strikes=%d)",
-                    len(angel_df),
-                    len(groww_df),
-                    self._daily_expiry.isoformat() if self._daily_expiry else "none",
-                    len(self._daily_contracts),
-                )
-                return True
-
-            self.last_error = "; ".join(errors) or "Empty instrument master(s)"
-            logger.error("Instrument refresh failed: %s", self.last_error)
-            return False
-
-    def _fetch_groww_raw_instruments(self) -> pd.DataFrame:
-        cfg = GrowwConfig()
-        if cfg.access_token:
-            try:
-                from growwapi import GrowwAPI
-                client = GrowwAPI(cfg.access_token)
-                return client.get_all_instruments()
-            except Exception as ex:
-                logger.warning("growwapi get_all_instruments fallback to CSV URL: %s", ex)
-        return pd.read_csv(GROWW_INSTRUMENTS_CSV_URL, low_memory=False)
+                self.last_error = f"Angel master fetch failed: {ex}"
+                logger.error("Instrument refresh failed: %s", self.last_error)
+                return False
 
     def get_available_expiries(self) -> List[date]:
         with self._lock:
-            if self.angel_df is None or self.groww_df is None:
+            if self.angel_df is None or self.angel_df.empty:
                 return []
-            if self.angel_df.empty or self.groww_df.empty:
-                return []
-            a_exp = {datetime.strptime(x, "%Y-%m-%d").date() for x in self.angel_df["expiry_date"].unique()}
-            g_exp = {datetime.strptime(x, "%Y-%m-%d").date() for x in self.groww_df["expiry_date"].unique()}
-            return sorted(a_exp & g_exp)
+            return sorted({datetime.strptime(x, "%Y-%m-%d").date() for x in self.angel_df["expiry_date"].unique()})
 
     def _build_daily_chain_index_locked(self, today: date) -> Optional[date]:
         """Pre-selects the day's single active weekly expiry and indexes all CE/PE strikes in O(1)."""
@@ -435,33 +394,20 @@ class ContractMapper:
         self._daily_contracts = {}
         available = self.get_available_expiries()
         expiry_d = select_expiry_from_available(today, available)
-        if expiry_d is None or self.angel_df is None or self.groww_df is None:
+        if expiry_d is None or self.angel_df is None:
             return None
 
         exp_str = expiry_d.isoformat()
         a_sub = self.angel_df[self.angel_df["expiry_date"] == exp_str]
-        g_sub = self.groww_df[self.groww_df["expiry_date"] == exp_str]
-        if a_sub.empty or g_sub.empty:
+        if a_sub.empty:
             return None
 
-        a_map: Dict[Tuple[int, str], pd.Series] = {}
-        for _, row in a_sub.iterrows():
-            key = (int(row["strike"]), str(row["option_type"]))
-            if key not in a_map:
-                a_map[key] = row
-
         contracts_by_strike: Dict[int, Dict[str, MatchedOptionContract]] = {}
-        for _, g_row in g_sub.iterrows():
-            strike = int(g_row["strike"])
-            opt_type = str(g_row["option_type"])
-            a_row = a_map.get((strike, opt_type))
-            if a_row is None:
-                continue
+        for _, a_row in a_sub.iterrows():
+            strike = int(a_row["strike"])
+            opt_type = str(a_row["option_type"])
             a_lot = int(a_row["lot_size"])
-            g_lot = int(g_row["lot_size"])
-            if a_lot != g_lot:
-                continue
-            tick = float(g_row.get("tick_size", a_row.get("tick_size", 0.05)))
+            tick = float(a_row.get("tick_size", 0.05))
             if tick <= 0:
                 tick = 0.05
             contracts_by_strike.setdefault(strike, {})[opt_type] = MatchedOptionContract(
@@ -472,15 +418,13 @@ class ContractMapper:
                 tick_size=tick,
                 angel_symbol=str(a_row["angel_symbol"]),
                 angel_token=str(a_row["angel_token"]),
-                groww_symbol=str(g_row["groww_symbol"]),
-                groww_exchange_token=str(g_row.get("groww_exchange_token", "")),
                 source=self.source,
             )
 
         self._daily_expiry = expiry_d
         self._daily_contracts = contracts_by_strike
         logger.info(
-            "Pre-selected daily NIFTY expiry %s for %s (%d strikes indexed for O(1) execution)",
+            "Pre-selected daily NIFTY expiry %s for %s (%d strikes indexed for O(1) Angel One execution)",
             exp_str,
             today.isoformat(),
             len(contracts_by_strike),
@@ -491,7 +435,7 @@ class ContractMapper:
         """Ensures daily expiry & O(1) strike index are ready before signals arrive."""
         with self._lock:
             today = as_of_date or datetime.now(IST).date()
-            if self.angel_df is None or self.groww_df is None or self.angel_df.empty or self.groww_df.empty:
+            if self.angel_df is None or self.angel_df.empty:
                 if not self.refresh_instruments(force=False):
                     return None
             if self._daily_date != today or self._daily_expiry is None or not self._daily_contracts:
@@ -560,9 +504,9 @@ class ContractMapper:
         (used for Monday EOD expiry rollover into next week's contract).
         """
         with self._lock:
-            if self.angel_df is None or self.groww_df is None or self.angel_df.empty or self.groww_df.empty:
+            if self.angel_df is None or self.angel_df.empty:
                 if not self.refresh_instruments(force=False):
-                    raise RuntimeError(f"Instrument masters unavailable: {self.last_error}")
+                    raise RuntimeError(f"Angel One instrument master unavailable: {self.last_error}")
 
             avail = sorted(e for e in self.get_available_expiries() if e > after_expiry)
             if not avail:
@@ -576,16 +520,10 @@ class ContractMapper:
                 & (self.angel_df["strike"] == strike)
                 & (self.angel_df["option_type"] == opt_type)
             ]
-            g_sub = self.groww_df[
-                (self.groww_df["expiry_date"] == next_exp_str)
-                & (self.groww_df["strike"] == strike)
-                & (self.groww_df["option_type"] == opt_type)
-            ]
-            if a_sub.empty or g_sub.empty:
+            if a_sub.empty:
                 raise RuntimeError(f"Rollover contract unavailable for {next_exp_str} {strike} {opt_type}")
             a_row = a_sub.iloc[0]
-            g_row = g_sub.iloc[0]
-            tick = float(g_row.get("tick_size", a_row.get("tick_size", 0.05)) or 0.05)
+            tick = float(a_row.get("tick_size", 0.05) or 0.05)
             return MatchedOptionContract(
                 expiry_date=next_exp_str,
                 strike=strike,
@@ -594,8 +532,6 @@ class ContractMapper:
                 tick_size=tick if tick > 0 else 0.05,
                 angel_symbol=str(a_row["angel_symbol"]),
                 angel_token=str(a_row["angel_token"]),
-                groww_symbol=str(g_row["groww_symbol"]),
-                groww_exchange_token=str(g_row.get("groww_exchange_token", "")),
                 source=self.source,
             )
 
@@ -611,16 +547,10 @@ class ContractMapper:
                 if not sub.empty:
                     lot_size = int(sub.iloc[0]["lot_size"])
             return {
-                "loaded": bool(
-                    self.angel_df is not None
-                    and self.groww_df is not None
-                    and not self.angel_df.empty
-                    and not self.groww_df.empty
-                ),
+                "loaded": bool(self.angel_df is not None and not self.angel_df.empty),
                 "source": self.source,
                 "last_refresh_date": self.last_refresh_date.isoformat() if self.last_refresh_date else "",
                 "angel_count": 0 if self.angel_df is None else len(self.angel_df),
-                "groww_count": 0 if self.groww_df is None else len(self.groww_df),
                 "next_expiry": next_exp.isoformat() if next_exp else "",
                 "verified_lot_size": lot_size,
                 "is_holiday": is_hol,
