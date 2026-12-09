@@ -320,9 +320,9 @@ def calculate_daily_cpr_details(df: pd.DataFrame, now_ist: datetime = None) -> d
         else:
             idx_ist = idx
 
-        # Restrict strictly to pure NSE session window (09:15 - 15:10 IST) to exclude post-close settlement spikes
+        # Restrict strictly to pure NSE session window (09:15 - 15:30 IST)
         times_str = idx_ist.strftime("%H:%M")
-        reg_mask = (times_str >= "09:15") & (times_str <= "15:10")
+        reg_mask = (times_str >= "09:15") & (times_str <= "15:30")
         if reg_mask.any():
             df_work = df[reg_mask]
             idx_work = idx_ist[reg_mask]

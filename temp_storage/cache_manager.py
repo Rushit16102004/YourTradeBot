@@ -59,7 +59,7 @@ def sanitize_intraday_df(df: Optional[pd.DataFrame], timeframe: str = "5m") -> O
     if tf_clean not in ("1d", "d"):
         valid_mask = (
             ((clean.index.hour > 9) | ((clean.index.hour == 9) & (clean.index.minute >= 15)))
-            & ((clean.index.hour < 15) | ((clean.index.hour == 15) & (clean.index.minute <= 10)))
+            & ((clean.index.hour < 15) | ((clean.index.hour == 15) & (clean.index.minute <= 30)))
         )
         clean = clean.loc[valid_mask]
 
@@ -213,8 +213,8 @@ class CandleCacheManager:
         self._last_tick_time = tick_time
         key_5m = (symbol, "5m")
 
-        # After 15:10 IST, do not form/append erratic candles; only record official close price
-        if tick_time.hour > 15 or (tick_time.hour == 15 and tick_time.minute > 10):
+        # After 15:30 IST, do not form/append erratic candles; only record official close price
+        if tick_time.hour > 15 or (tick_time.hour == 15 and tick_time.minute > 30):
             self._session_close_price = price
             return
 
