@@ -117,16 +117,17 @@ class AngelOrderExecutor:
             if self._client is not None:
                 return True, ""
 
-            # Prefer reusing the live AngelOneClient session if already authenticated
+            # Prefer reusing the live AngelSmartApiClient session if already authenticated
             try:
-                from broker.smartapi_client import AngelOneClient
-                ao = AngelOneClient.get_instance()
-                if ao.ensure_daily_session() and ao.smart_connect is not None:
+                from engine.background_engine import BackgroundTradingEngine
+                eng = BackgroundTradingEngine.get_instance()
+                ao = getattr(eng, "client", None)
+                if ao is not None and ao.ensure_daily_session() and getattr(ao, "smart_connect", None) is not None:
                     self._client = ao.smart_connect
                     self._last_auth_date = datetime.now(IST).date()
                     return True, ""
             except Exception as ex_shared:
-                logger.debug("Shared AngelOneClient session reuse note: %s", ex_shared)
+                logger.debug("Shared AngelSmartApiClient session reuse note: %s", ex_shared)
 
             cfg = AngelExecConfig()
             if not cfg.is_configured:
