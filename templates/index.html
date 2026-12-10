@@ -977,6 +977,7 @@
                 <button type="button" id="btn-mobile-option-auto-trade" class="mobile-nav-btn" onclick="openOptionAutoTrading(event)" title="Option Auto Trading (Admin Only)" style="display: none; background: rgba(34, 197, 94, 0.18); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80;">
                     <span>⚡</span> <span>Auto Trade</span>
                 </button>
+                <button type="button" id="btn-mobile-pf9-mode" class="mobile-nav-btn" onclick="togglePf9Mode(event)" title="PF9_4 Live Execution Signals Overlay (Admin Only)" style="display: none; background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; font-weight: 800;">PF9_4: OFF</button>
 
                 <!-- 👤 Mobile Guest Log In Button -->
                 <button type="button" id="btn-mobile-guest-login" class="mobile-nav-btn mobile-login-btn" onclick="openAuthModal('login')" title="Log In or Register">
@@ -15830,12 +15831,16 @@ function showIndicatorLineActionPill(ind, point) {
                 return;
             }
             const btn = document.getElementById('btn-admin-pf9-mode');
+            const mBtn = document.getElementById('btn-mobile-pf9-mode');
             _pf9ModeActive = !_pf9ModeActive;
             if (_pf9ModeActive) {
-                btn.textContent = 'PF9_4: ON';
-                btn.style.background = 'rgba(245, 158, 11, 0.22)';
-                btn.style.borderColor = '#f59e0b';
-                btn.style.color = '#fbbf24';
+                [btn, mBtn].forEach(b => {
+                    if (!b) return;
+                    b.textContent = 'PF9_4: ON';
+                    b.style.background = 'rgba(245, 158, 11, 0.22)';
+                    b.style.borderColor = '#f59e0b';
+                    b.style.color = '#fbbf24';
+                });
                 _pf9SavedState = {
                     isVWAPEnabled, isBandsEnabled, isSMAEnabled, isSignalsEnabled,
                     isSREnabled, isLocalSREnabled, isStructureEnabled, drawingsHidden,
@@ -15869,10 +15874,13 @@ function showIndicatorLineActionPill(ind, point) {
                 if (typeof updateSRButtonUI === 'function') updateSRButtonUI();
                 await refreshPf9Overlay(true);
             } else {
-                btn.textContent = 'PF9_4: OFF';
-                btn.style.background = 'rgba(148, 163, 184, 0.14)';
-                btn.style.borderColor = 'rgba(148, 163, 184, 0.45)';
-                btn.style.color = '#cbd5e1';
+                [btn, mBtn].forEach(b => {
+                    if (!b) return;
+                    b.textContent = 'PF9_4: OFF';
+                    b.style.background = 'rgba(148, 163, 184, 0.14)';
+                    b.style.borderColor = 'rgba(148, 163, 184, 0.45)';
+                    b.style.color = '#cbd5e1';
+                });
                 _pf9PriceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch(_) {} });
                 _pf9PriceLines = [];
                 if (_pf9SavedState) {
@@ -16047,6 +16055,7 @@ function showIndicatorLineActionPill(ind, point) {
             const adminBadge = document.getElementById('admin-analytics-badge');
             const mobileAdminBtn = document.getElementById('btn-mobile-admin-stats');
             const mobileAutoTradeBtn = document.getElementById('btn-mobile-option-auto-trade');
+            const mobilePf9Btn = document.getElementById('btn-mobile-pf9-mode');
             if (!token) {
                 currentUser = null;
                 if (guestBtn) { guestBtn.style.setProperty('display', 'inline-flex', 'important'); guestBtn.classList.remove('is-hidden'); }
@@ -16056,6 +16065,7 @@ function showIndicatorLineActionPill(ind, point) {
                 if (adminBadge) adminBadge.style.display = 'none';
                 if (mobileAdminBtn) mobileAdminBtn.style.display = 'none';
                 if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'none';
+                if (mobilePf9Btn) mobilePf9Btn.style.display = 'none';
                 if (adminStatsTimer) { clearInterval(adminStatsTimer); adminStatsTimer = null; }
                 const patBtn = document.getElementById('btn-patterns-dropdown');
                 if (patBtn) {
@@ -16086,12 +16096,14 @@ function showIndicatorLineActionPill(ind, point) {
                             if (adminBadge) adminBadge.style.display = 'inline-flex';
                             if (mobileAdminBtn) mobileAdminBtn.style.display = 'inline-flex';
                             if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'inline-flex';
+                            if (mobilePf9Btn) mobilePf9Btn.style.display = 'inline-flex';
                             fetchAdminVisitorStats();
                             if (!adminStatsTimer) adminStatsTimer = setInterval(fetchAdminVisitorStats, 30000);
                         } else {
                             if (adminBadge) adminBadge.style.display = 'none';
                             if (mobileAdminBtn) mobileAdminBtn.style.display = 'none';
                             if (mobileAutoTradeBtn) mobileAutoTradeBtn.style.display = 'none';
+                            if (mobilePf9Btn) mobilePf9Btn.style.display = 'none';
                             if (adminStatsTimer) { clearInterval(adminStatsTimer); adminStatsTimer = null; }
                         }
                         const patBtn = document.getElementById('btn-patterns-dropdown');
