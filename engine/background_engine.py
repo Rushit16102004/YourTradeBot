@@ -81,7 +81,7 @@ def get_market_session_info(now_ist: Optional[datetime] = None) -> Dict[str, Any
 
     t_sec = now_ist.hour * 3600 + now_ist.minute * 60 + now_ist.second
     is_pre_market = is_trading_day and (9 * 3600 <= t_sec < 9 * 3600 + 15 * 60)
-    is_live_market = is_trading_day and (9 * 3600 + 15 * 60 <= t_sec <= 15 * 3600 + 30 * 60)
+    is_live_market = is_trading_day and (9 * 3600 + 15 * 60 <= t_sec <= 15 * 3600 + 45 * 60)
     
     phase = "CLOSED"
     if is_live_market:
@@ -326,8 +326,8 @@ class BackgroundTradingEngine:
                 self.pre_market_price = ltp
                 return
 
-            # Strictly stop creating/mutating intraday candles after 15:30 IST
-            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 30):
+            # Strictly stop creating/mutating intraday candles after 15:40 IST (EOD LTP keeps updating until 15:45)
+            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 40):
                 return
 
             last_idx = None
@@ -458,7 +458,7 @@ class BackgroundTradingEngine:
         sess = get_market_session_info(now_ist)
         if sess["is_pre_market"] or sess["phase"] == "CLOSED":
             return
-        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 30):
+        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 40):
             return
 
         with self.state_lock:
@@ -641,12 +641,12 @@ class BackgroundTradingEngine:
                                 gap = (now_ist.date() - last_c_ist.date()).days
                                 if gap <= 1 or (gap <= 4 and now_ist.weekday() in (0, 5, 6)):
                                     needs_sync = False
-                                # Ensure final 15:25-15:30 candle is synced & dispatched to all models right after 15:30 close
+                                # Ensure final candles up to 15:40 are synced & dispatched after 15:45 EOD close
                                 if (
                                     sess.get("is_trading_day")
-                                    and (now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 30))
+                                    and (now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 45))
                                     and last_c_ist.date() == now_ist.date()
-                                    and (last_c_ist.hour < 15 or (last_c_ist.hour == 15 and last_c_ist.minute < 25))
+                                    and (last_c_ist.hour < 15 or (last_c_ist.hour == 15 and last_c_ist.minute < 40))
                                 ):
                                     needs_sync = True
                             if needs_sync:
@@ -718,7 +718,7 @@ class BackgroundTradingEngine:
                 )
                 if (
                     not sess["is_pre_market"]
-                    and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute <= 30))
+                    and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute <= 40))
                     and (due_post_close or tick_counter % 20 == 8)
                 ):
                     if due_post_close:
@@ -1091,7 +1091,7 @@ class BackgroundTradingEngine:
                 # Preserve newer forming candle & fresh live ticks that arrived while sync_and_evaluate ran!
                 if not self.latest_df_5m.empty and not df_ind.empty:
                     last_live_idx = pd.to_datetime(self.latest_df_5m.index[-1])
-                    if (last_live_idx.hour < 15 or (last_live_idx.hour == 15 and last_live_idx.minute <= 30)):
+                    if (last_live_idx.hour < 15 or (last_live_idx.hour == 15 and last_live_idx.minute <= 40)):
                         if last_live_idx > df_ind.index[-1]:
                             df_ind.loc[last_live_idx] = self.latest_df_5m.iloc[-1].copy()
                         elif last_live_idx == df_ind.index[-1] and ws_fresh_now and self.latest_price > 1000.0:
@@ -1790,7 +1790,7 @@ class BackgroundTradingEngine:
                 return None
             dt_v = pd.to_datetime(idx_v)
             is_intraday = tf_clean not in ("1d", "d")
-            if is_intraday and (dt_v.hour > 15 or (dt_v.hour == 15 and dt_v.minute > 30)):
+            if is_intraday and (dt_v.hour > 15 or (dt_v.hour == 15 and dt_v.minute > 40)):
                 return None
             return {
                 "time": int(idx_v.timestamp()) if hasattr(idx_v, "timestamp") else int(pd.to_datetime(idx_v).timestamp()),

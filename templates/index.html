@@ -3873,7 +3873,7 @@
                         const istDate = new Date((bar.time + 19800) * 1000);
                         const istHour = istDate.getUTCHours();
                         const istMin = istDate.getUTCMinutes();
-                        if (istHour > 15 || (istHour === 15 && istMin > 30)) continue;
+                        if (istHour > 15 || (istHour === 15 && istMin > 40)) continue;
                     }
                     const existing = activeCandlesMap ? activeCandlesMap.get(bar.time) : null;
                     if (existing) {
@@ -3988,7 +3988,7 @@
                 const istDate = new Date((live.time + 19800) * 1000);
                 const istHour = istDate.getUTCHours();
                 const istMin = istDate.getUTCMinutes();
-                if (istHour > 15 || (istHour === 15 && istMin > 30)) {
+                if (istHour > 15 || (istHour === 15 && istMin > 40)) {
                     return;
                 }
             }
@@ -4139,12 +4139,12 @@
 
             candles.forEach(c => {
                 if (!c.time) return;
-                // For intraday charts (5m, 15m, 1h), filter out any candles starting strictly after 15:30 IST
+                // For intraday charts (5m, 15m, 1h), filter out any candles starting strictly after 15:40 IST
                 if (currentTimeframe !== '1d') {
                     const istDate = new Date((c.time + 19800) * 1000);
                     const istHour = istDate.getUTCHours();
                     const istMin = istDate.getUTCMinutes();
-                    if (istHour > 15 || (istHour === 15 && istMin > 30)) {
+                    if (istHour > 15 || (istHour === 15 && istMin > 40)) {
                         return;
                     }
                 }
@@ -4333,8 +4333,8 @@
                             if (!pt.t || !isFinite(pt.p)) return;
                             const istDate = new Date((pt.t + 19800) * 1000);
                             const istMin = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
-                            // If a 5m/15m line endpoint points into post-15:30 IST hours, purge it
-                            if ((patTf === '5m' || patTf === '15m') && (istMin > 15 * 60 + 30 || istMin < 9 * 60 + 15)) {
+                            // If a 5m/15m line endpoint points into post-15:40 IST hours, purge it
+                            if ((patTf === '5m' || patTf === '15m') && (istMin > 15 * 60 + 40 || istMin < 9 * 60 + 15)) {
                                 if (s.patternId) badPatternIds.add(s.patternId);
                             }
                             // For H&S / Double / Triple vertices on matching timeframe, verify vertex matches actual candle envelope
@@ -7662,7 +7662,7 @@ function showIndicatorLineActionPill(ind, point) {
                 if (h === 24) h = 0;
                 if (dow === 'Sat' || dow === 'Sun') return false;
                 const tot = h * 3600 + m * 60 + s;
-                return tot >= 9 * 3600 + 15 * 60 && tot < 15 * 3600 + 30 * 60;
+                return tot >= 9 * 3600 + 15 * 60 && tot < 15 * 3600 + 45 * 60;
             } catch (err) {
                 return false;
             }
@@ -13059,7 +13059,7 @@ function showIndicatorLineActionPill(ind, point) {
             // Pre-Market: 09:00:00 to 09:14:59 IST (totalSeconds: 32400 to 33299)
             const isPreMarket = !isWeekend && !isHoliday && (totalSeconds >= 9 * 3600 && totalSeconds < 9 * 3600 + 15 * 60);
             // Live Market: 09:15:00 to 15:30:00 IST (totalSeconds: 33300 to 55800)
-            const isLiveMarket = !isWeekend && !isHoliday && (totalSeconds >= 9 * 3600 + 15 * 60 && totalSeconds < 15 * 3600 + 30 * 60);
+            const isLiveMarket = !isWeekend && !isHoliday && (totalSeconds >= 9 * 3600 + 15 * 60 && totalSeconds < 15 * 3600 + 45 * 60);
             const isClosed = !isPreMarket && !isLiveMarket;
 
             const timeStr = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;

@@ -289,7 +289,7 @@ class AngelSmartApiClient:
                     df["timestamp"] = df["timestamp"].dt.tz_convert(IST)
                 df.set_index("timestamp", inplace=True)
                 times = df.index.strftime("%H:%M")
-                df = df[(times >= "09:15") & (times <= "15:30")].copy()
+                df = df[(times >= "09:15") & (times <= "15:40")].copy()
                 self.last_candle_source = "smartapi"
                 return df
         except Exception as ex:
@@ -345,7 +345,7 @@ class AngelSmartApiClient:
                         df["timestamp"] = df["timestamp"].dt.tz_convert(IST)
                     df.set_index("timestamp", inplace=True)
                     times = df.index.strftime("%H:%M")
-                    df = df[(times >= "09:15") & (times <= "15:30")].copy()
+                    df = df[(times >= "09:15") & (times <= "15:40")].copy()
                     unique_days = sorted(df.index.normalize().unique())[-days:]
                     df = df[df.index.normalize().isin(unique_days)].copy()
                     self.last_candle_source = "smartapi"
@@ -379,9 +379,9 @@ class AngelSmartApiClient:
                 else:
                     df_real.index = df_real.index.tz_convert("Asia/Kolkata")
 
-                # Filter regular trading hours strictly up to 15:30 IST
+                # Filter regular trading hours strictly up to 15:40 IST
                 times = df_real.index.strftime("%H:%M")
-                df_real = df_real[(times >= "09:15") & (times <= "15:30")].copy()
+                df_real = df_real[(times >= "09:15") & (times <= "15:40")].copy()
 
                 # If 4 months (>60 trading days) requested, check if cache or 1h data has older history
                 if days > 60:

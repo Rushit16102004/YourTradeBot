@@ -612,8 +612,8 @@ async def get_market_data(
         is_intraday = timeframe.lower() not in ("1d", "d")
         for i in range(n):
             idx_dt = pd.to_datetime(index_vals[i])
-            # Filter out any candles strictly after 15:30 IST
-            if is_intraday and (idx_dt.hour > 15 or (idx_dt.hour == 15 and idx_dt.minute > 30)):
+            # Filter out any candles strictly after 15:40 IST
+            if is_intraday and (idx_dt.hour > 15 or (idx_dt.hour == 15 and idx_dt.minute > 40)):
                 continue
 
             m_val = means[i]
@@ -651,7 +651,7 @@ async def get_market_data(
         "exit_reason": state.exit_reason if state else None,
     }
 
-    # Format confirmed signal history (exclude any off-session >15:30 IST timestamps on intraday charts)
+    # Format confirmed signal history (exclude any off-session >15:40 IST timestamps on intraday charts)
     is_intraday_tf = timeframe.lower() not in ("1d", "d")
     valid_candle_times = {c["time"] for c in candles} if candles else set()
     signals = []
@@ -668,7 +668,7 @@ async def get_market_data(
                 ts_dt_ist.hour < 9
                 or (ts_dt_ist.hour == 9 and ts_dt_ist.minute < 15)
                 or ts_dt_ist.hour > 15
-                or (ts_dt_ist.hour == 15 and ts_dt_ist.minute > 30)
+                or (ts_dt_ist.hour == 15 and ts_dt_ist.minute > 40)
             ):
                 continue
             sig_sec = int(ts_dt_ist.timestamp())
@@ -817,7 +817,7 @@ async def get_candles_since(
 
         for i in range(start_pos, len(df)):
             idx_dt = pd.to_datetime(df.index[i])
-            if is_intraday and (idx_dt.hour > 15 or (idx_dt.hour == 15 and idx_dt.minute > 30)):
+            if is_intraday and (idx_dt.hour > 15 or (idx_dt.hour == 15 and idx_dt.minute > 40)):
                 continue
             m_val, z_val, s_val, v_val, vu2_val, vl2_val, vma_val = (
                 means[i], zs[i], slopes[i], vwaps[i], vwap_upper_2s[i], vwap_lower_2s[i], volume_mas[i]
