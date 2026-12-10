@@ -700,8 +700,13 @@ class BackgroundTradingEngine:
                     if self.last_processed_candle_ts != curr_bucket:
                         with self.state_lock:
                             self.last_processed_candle_ts = curr_bucket
-                        # Run deep historical sync asynchronously in background so live quote & tick polling NEVER freezes
+                        # Run fast-path live execution (<1s from RAM tail) in parallel with deep chart sync
                         if not sess["is_pre_market"]:
+                            threading.Thread(
+                                target=self._fast_execute_closed_candle,
+                                args=(now_ist, curr_bucket),
+                                daemon=True,
+                            ).start()
                             threading.Thread(target=self._run_async_sync_and_evaluate, daemon=True).start()
 
                 # Reconcile today's official SmartAPI O/H/L/C every ~20s AND ~4s after each 5m boundary (keeps rate limit clean)
@@ -783,6 +788,46 @@ class BackgroundTradingEngine:
             except Exception as e:
                 logger.error("Error in background trading loop: %s", e, exc_info=True)
                 time.sleep(5)
+
+    def _fast_execute_closed_candle(self, now_ist: datetime, curr_bucket: datetime) -> None:
+        """
+        Sub-second fast path at 5m candle close: evaluates only the last ~420 bars in RAM
+        for HMM + PF9_4 Group A/B live execution without waiting for 90-day sync/CSV write.
+        """
+        try:
+            with self.state_lock:
+                if self.latest_df_5m.empty or len(self.latest_df_5m) < 340:
+                    return
+                cols = [c for c in ("open", "high", "low", "close", "volume") if c in self.latest_df_5m.columns]
+                df_tail = self.latest_df_5m.iloc[-420:][cols].copy()
+                live_p = float(self.latest_price or 0.0)
+
+            idx_t = pd.to_datetime(df_tail.index)
+            cmp_b = curr_bucket.replace(tzinfo=None) if idx_t.tz is None else curr_bucket
+            df_closed = df_tail.loc[idx_t < cmp_b].copy()
+            if len(df_closed) < 340:
+                return
+
+            last_ts = pd.to_datetime(df_closed.index[-1])
+            if (cmp_b - last_ts).total_seconds() > 360.0:
+                return
+
+            if "volume" in df_closed.columns and float(df_closed["volume"].iloc[-1]) <= 0:
+                rv = self._get_cached_bucket_volume(last_ts)
+                if rv > 0:
+                    df_closed.at[df_closed.index[-1], "volume"] = rv
+
+            df_ind_tail = compute_all_indicators(df_closed, self.strat_cfg)
+            from live_execution.trade_manager import AutoTradeManager
+            AutoTradeManager.get_instance().on_closed_5m_candle(
+                df_ind_tail,
+                self.strat_cfg,
+                sr_levels=[],
+                now_ist=now_ist,
+                live_spot_price=live_p,
+            )
+        except Exception as ex_fast:
+            logger.debug("Fast-path 5m execution note: %s", ex_fast)
 
     def sync_and_evaluate(self, force_alert: bool = False):
         """Fetches 4 months of candles, computes indicators, evaluates signals, and alerts Telegram."""

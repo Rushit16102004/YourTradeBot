@@ -323,7 +323,7 @@ class AutoTradeManager:
             return None
 
         qty = lots * int(contract.lot_size)
-        est_ltp = self.feed.get_option_ltp(contract.angel_symbol, contract.angel_token, force=True)
+        est_ltp = self.feed.get_option_ltp(contract.angel_symbol, contract.angel_token, force=False)
         if est_ltp is None or est_ltp <= 0:
             err_msg = f"Option LTP unavailable for {contract.angel_symbol}: {self.feed.last_error}"
             self._log_signal(strategy, direction, spot_price, "failed", err_msg, now_ist=now_dt)
