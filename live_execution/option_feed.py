@@ -96,7 +96,14 @@ class OptionPremiumFeed:
         tok = str(angel_token).strip()
         with self._lock:
             now_m = time.monotonic()
+            now_ist = datetime.now(IST)
+            market_open_today = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
             cached = self._ltp_cache.get(tok)
+            if cached is not None and now_ist >= market_open_today and cached[2] < market_open_today:
+                # Never serve yesterday's or pre-market option LTP once 09:15 NFO market is open
+                cached = None
+                self._ltp_cache.pop(tok, None)
+                self._ws_ltp_ts.pop(tok, None)
             ws_ts = self._ws_ltp_ts.get(tok, 0.0)
             if cached is not None and ws_ts > 0.0 and (now_m - ws_ts) <= 4.0:
                 return cached[0]

@@ -194,49 +194,59 @@ def simulate(
             wait_3rd_b = None
             continue
 
-        # 3. Group A (PF9_4: SL=65, TP=230, TSL act=150 trail=60)
+        # 3. Group A (PF9_4: SL=65, TP=230, TSL act=150 trail=60; gap-open exits at opens[i])
         if pos_a is not None:
             ep, d_dir = pos_a["ep"], pos_a["dir"]
             tp_pts = 230.0
             sl_pts = 65.0
+            gap_fav = (opens[i] - ep) if d_dir == "UP" else (ep - opens[i])
+            gap_adv = (ep - opens[i]) if d_dir == "UP" else (opens[i] - ep)
             fav = (highs[i] - ep) if d_dir == "UP" else (ep - lows[i])
             adv = (ep - lows[i]) if d_dir == "UP" else (highs[i] - ep)
             if fav > pos_a["max_pts"]:
                 pos_a["max_pts"] = fav
             if adv >= sl_pts:
-                ex_px = (ep - sl_pts) if d_dir == "UP" else (ep + sl_pts)
+                ex_px = float(opens[i]) if gap_adv >= sl_pts else ((ep - sl_pts) if d_dir == "UP" else (ep + sl_pts))
                 record_close(pos_a, ex_px, "HARD_SL_65")
                 pos_a = None
             elif fav >= tp_pts:
-                ex_px = (ep + tp_pts) if d_dir == "UP" else (ep - tp_pts)
+                ex_px = float(opens[i]) if gap_fav >= tp_pts else ((ep + tp_pts) if d_dir == "UP" else (ep - tp_pts))
                 record_close(pos_a, ex_px, "TP_HIT_230")
                 pos_a = None
             elif pos_a["max_pts"] >= 150.0:
                 close_pts = (closes[i] - ep) if d_dir == "UP" else (ep - closes[i])
-                if (pos_a["max_pts"] - close_pts) >= 60.0:
+                if (pos_a["max_pts"] - gap_fav) >= 60.0:
+                    record_close(pos_a, float(opens[i]), "TSL_HIT")
+                    pos_a = None
+                elif (pos_a["max_pts"] - close_pts) >= 60.0:
                     trail_pts = pos_a["max_pts"] - 60.0
                     ex_px = (ep + trail_pts) if d_dir == "UP" else (ep - trail_pts)
                     record_close(pos_a, ex_px, "TSL_HIT")
                     pos_a = None
 
-        # 4. Group B (PF9_4: SL=140, CSL=91, TP=340, TSL=Off by default if 0, auto-active if > 0)
+        # 4. Group B (PF9_4: SL=140, CSL=91, TP=340, TSL=Off by default if 0; gap-open exits at opens[i])
         if pos_b is not None:
             ep, d_dir = pos_b["ep"], pos_b["dir"]
             tp_pts = 340.0
             hsl_pts = 140.0
             csl_pts = 91.0
+            gap_fav = (opens[i] - ep) if d_dir == "UP" else (ep - opens[i])
+            gap_adv = (ep - opens[i]) if d_dir == "UP" else (opens[i] - ep)
             fav = (highs[i] - ep) if d_dir == "UP" else (ep - lows[i])
             adv = (ep - lows[i]) if d_dir == "UP" else (highs[i] - ep)
             if fav > pos_b["max_pts"]:
                 pos_b["max_pts"] = fav
             close_pts = (closes[i] - ep) if d_dir == "UP" else (ep - closes[i])
             if adv >= hsl_pts:
-                ex_px = (ep - hsl_pts) if d_dir == "UP" else (ep + hsl_pts)
+                ex_px = float(opens[i]) if gap_adv >= hsl_pts else ((ep - hsl_pts) if d_dir == "UP" else (ep + hsl_pts))
                 record_close(pos_b, ex_px, "HARD_SL_140")
                 pos_b = None
             elif fav >= tp_pts:
-                ex_px = (ep + tp_pts) if d_dir == "UP" else (ep - tp_pts)
+                ex_px = float(opens[i]) if gap_fav >= tp_pts else ((ep + tp_pts) if d_dir == "UP" else (ep - tp_pts))
                 record_close(pos_b, ex_px, "TP_HIT_340")
+                pos_b = None
+            elif b_tsl_act > 0 and b_tsl_trl > 0 and pos_b["max_pts"] >= b_tsl_act and (pos_b["max_pts"] - gap_fav) >= b_tsl_trl:
+                record_close(pos_b, float(opens[i]), "TSL_HIT")
                 pos_b = None
             elif b_tsl_act > 0 and b_tsl_trl > 0 and pos_b["max_pts"] >= b_tsl_act and (pos_b["max_pts"] - close_pts) >= b_tsl_trl:
                 trail_pts = pos_b["max_pts"] - b_tsl_trl

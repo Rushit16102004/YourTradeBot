@@ -665,6 +665,8 @@ class AutoTradeManager:
             now_dt = now_ist or datetime.now(IST)
             today_str = now_dt.strftime("%Y-%m-%d")
             self._sync_atm_tracker(spot_price, now_dt)
+            if now_dt.time() < dtime(9, 15) or now_dt.time() > dtime(15, 30):
+                return
             settings = self.db.get_settings()
 
             # 1. Positional Mode: NO regular EOD exit.
@@ -725,14 +727,17 @@ class AutoTradeManager:
             tsl_trl = float(settings.get("group_b_tsl_trail", 0.0))
 
         if tp_pts > 0 and spot_pnl >= tp_pts:
-            self.exit_trade(trade, "TARGET_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
+            self.exit_trade(trade, "TARGET_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
             return
         if sl_pts > 0 and spot_pnl <= -sl_pts:
-            self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+            fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
+            self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
             return
         if tsl_act > 0 and tsl_trl > 0 and max_spot_pnl >= tsl_act:
             if (max_spot_pnl - spot_pnl) >= tsl_trl:
-                self.exit_trade(trade, "TSL_HIT", exit_premium_override=ltp, now_ist=now_dt)
+                fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
+                self.exit_trade(trade, "TSL_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
 
     # ------------------------------------------------------------------
     # Closed 5m Candle Processing (HMM, ZFTF Group A, S&R Group B, Candle SL)
