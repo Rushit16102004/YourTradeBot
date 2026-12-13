@@ -1,4 +1,4 @@
-# YourTradeBot — NIFTY 50 Pro Terminal & AI Strategy Copilot
+# YourTradeBot (`V265.1`) — NIFTY 50 Pro Terminal & AI Strategy Copilot
 
 > **An institutional-grade NIFTY 50 intraday charting terminal, systematic quantitative signal & pattern engine, multi-agent AI Strategy Copilot, and automated option execution platform.**
 

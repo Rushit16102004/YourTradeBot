@@ -3168,7 +3168,8 @@ textarea.form-control {
     font-size: 11px !important;
     border-radius: 6px !important;
   }
-  .footer { padding: 16px 10px; font-size: 9.5px; }
+  .footer { padding: 14px 10px; font-size: 9px; }
+  .footer-bottom { font-size: 8.8px; line-height: 1.4; padding-top: 12px; }
   .live-telemetry-dock { font-size: 9px; padding: 4px 8px; bottom: 6px; }
 
   /* Lightbox */
