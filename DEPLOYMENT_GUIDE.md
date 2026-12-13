@@ -45,7 +45,7 @@ git commit -m "feat/fix: summary of changes"
 git push origin main
 
 # 2. Pull on live VPS and restart the systemd service
-ssh -i "C:\path\to\ssh-key.key" -o StrictHostKeyChecking=no ubuntu@130.210.26.32 "cd /var/www/nifty_terminal && git pull origin main && sudo systemctl restart nifty_terminal"
+ssh -i "<PATH_TO_SSH_KEY>" <SSH_USER>@<YOUR_SERVER_IP> "cd /var/www/nifty_terminal && git pull origin main && sudo systemctl restart nifty_terminal"
 ```
 
 ### Option C: Direct Upload via SCP / rsync / FileZilla (From Windows)
