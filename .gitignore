@@ -78,3 +78,17 @@ build/
 *.egg-info/
 .DS_Store
 Thumbs.db
+
+# Private Project Documentation PDFs (Do NOT push to GitHub)
+docs/strategy_guide.pdf
+docs/developer.pdf
+docs/general_info_of_website.pdf
+strategy_guide.pdf
+developer.pdf
+general_info_of_website.pdf
+PF9_4_Strategy_Rules_and_Logic.pdf
+
+# Live Execution & Market Cache DBs / Runtime CSVs
+live_execution/data/*.db*
+live_execution/data/csv/
+temp_storage/market_cache.db*
