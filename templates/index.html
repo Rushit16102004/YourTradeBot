@@ -733,30 +733,21 @@
                     <div class="dropdown-header">Multi-Month Calculation Basis</div>
 
                     <div class="sr-period-selector-grid">
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1m" onclick="setSRPeriod('1m')" title="1 Month (Last 20 Trading Days): Short-term monthly swing S&R levels">
+                        <button class="sr-dropdown-period-btn active" id="btn-sr-period-1m" onclick="setSRPeriod('1m')" title="1 Month (Last 20 Trading Days): 3x Line (±0.4pt) / 4x Rect (±0.8pt)">
                             1M <span class="sr-sub-txt">1 Month</span>
                         </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-2m" onclick="setSRPeriod('2m')" title="2 Months (Last 45 Trading Days): Intermediate institutional S&R levels">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-2m" onclick="setSRPeriod('2m')" title="2 Months (Last 45 Trading Days): 4x Line (±0.5pt) / 5x Rect (±1.0pt)">
                             2M <span class="sr-sub-txt">2 Month</span>
                         </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-3m" onclick="setSRPeriod('3m')" title="3 Months (Last 65 Trading Days): Quarterly swing S&R levels">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-3m" onclick="setSRPeriod('3m')" title="3 Months (Last 65 Trading Days): 5x Line (±0.75pt) / 6x Rect (±1.1pt)">
                             3M <span class="sr-sub-txt">3 Month</span>
                         </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-4m" onclick="setSRPeriod('4m')" title="4 Months (Last 90 Trading Days): Major macro institutional barriers">
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-4m" onclick="setSRPeriod('4m')" title="4 Months (Last 90 Trading Days): 7x Line (±0.75pt) / 8x Rect (±1.2pt)">
                             4M <span class="sr-sub-txt">4 Month</span>
-                        </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1-2m" onclick="setSRPeriod('1_2m')" title="1&2 Month Confluence: Overlap between 1M and 2M S&R barriers">
-                            1&2M <span class="sr-sub-txt">1&2 Month</span>
-                        </button>
-                        <button class="sr-dropdown-period-btn" id="btn-sr-period-1-2-3m" onclick="setSRPeriod('1_2_3m')" title="1,2,3 Month Confluence: Triple-horizon multi-month confluence">
-                            1,2,3M <span class="sr-sub-txt">1,2,3 Month</span>
-                        </button>
-                        <button class="sr-dropdown-period-btn active" id="btn-sr-period-all" onclick="setSRPeriod('all')" title="All Month (1,2,3,4) Confluence: Supreme barrier confluence across all 4 months" style="grid-column: span 2;">
-                            👑 All Month (1,2,3,4) <span class="sr-sub-txt">Supreme 4-Month Confluence</span>
                         </button>
                     </div>
                     <div class="sr-info-tip" id="sr-dropdown-info">
-                        👑 <b>All Month (1,2,3,4) Confluence:</b> Maximum multi-month institutional barrier confluence across all 4 months.
+                        📅 <b>1 Month (20 Days):</b> Top 8 nearest S&R levels (3x Line ±0.4pt / 4x Rect ±0.8pt).
                     </div>
 
                     <div class="dropdown-divider"></div>
@@ -2127,8 +2118,8 @@
         // Auto Support & Resistance levels from rolling 1M, 2M, 3M, 4M, 1&2M, 1,2,3M, and All 4M datasets
         let isSREnabled = false;
         let isLocalSREnabled = true;
-        let currentSRPeriod = 'all'; // '1m', '2m', '3m', '4m', '1_2m', '1_2_3m', 'all'
-        let srLevelsData = { '1m': [], '2m': [], '3m': [], '4m': [], '1_2m': [], '1_2_3m': [], 'all': [], 'combined': [], 'local': [] };
+        let currentSRPeriod = '1m'; // '1m', '2m', '3m', '4m'
+        let srLevelsData = { '1m': [], '2m': [], '3m': [], '4m': [], 'local': [] };
         let latestMarketStructureData = null;
 
         function getActiveFilteredSRLevels() {
@@ -2136,7 +2127,7 @@
             if (currentTimeframe !== '5m') {
                 raw = srLevelsData[currentTimeframe] || [];
             } else {
-                const key = currentSRPeriod === 'combined' ? 'all' : currentSRPeriod;
+                const key = ['1m', '2m', '3m', '4m'].includes(currentSRPeriod) ? currentSRPeriod : '1m';
                 raw = Array.isArray(srLevelsData[key]) ? srLevelsData[key] : [];
             }
             if (!Array.isArray(raw)) return [];
@@ -2238,9 +2229,6 @@
             const btn2m = document.getElementById('btn-sr-period-2m');
             const btn3m = document.getElementById('btn-sr-period-3m');
             const btn4m = document.getElementById('btn-sr-period-4m');
-            const btn1_2m = document.getElementById('btn-sr-period-1-2m');
-            const btn1_2_3m = document.getElementById('btn-sr-period-1-2-3m');
-            const btnAll = document.getElementById('btn-sr-period-all');
             const chkSr = document.getElementById('chk-sr-master');
             const chkLocalSr = document.getElementById('chk-sr-local');
             const chkSt = document.getElementById('chk-structure-master');
@@ -2252,13 +2240,13 @@
             if (chkLocalSr) chkLocalSr.checked = isLocalSREnabled;
             if (chkSt) chkSt.checked = isStructureEnabled;
 
+            if (!['1m', '2m', '3m', '4m'].includes(currentSRPeriod)) {
+                currentSRPeriod = '1m';
+            }
             if (btn1m) btn1m.classList.toggle('active', currentSRPeriod === '1m');
             if (btn2m) btn2m.classList.toggle('active', currentSRPeriod === '2m');
             if (btn3m) btn3m.classList.toggle('active', currentSRPeriod === '3m');
             if (btn4m) btn4m.classList.toggle('active', currentSRPeriod === '4m');
-            if (btn1_2m) btn1_2m.classList.toggle('active', currentSRPeriod === '1_2m' || currentSRPeriod === '1m+2m');
-            if (btn1_2_3m) btn1_2_3m.classList.toggle('active', currentSRPeriod === '1_2_3m');
-            if (btnAll) btnAll.classList.toggle('active', currentSRPeriod === 'all' || currentSRPeriod === 'combined');
 
             ['all', '5m', '15m', '1h', '1d'].forEach(tf => {
                 const b = document.getElementById(`btn-st-tf-${tf}`);
@@ -2269,14 +2257,9 @@
                 '1m': '1M',
                 '2m': '2M',
                 '3m': '3M',
-                '4m': '4M',
-                '1_2m': '1&2M',
-                '1m+2m': '1&2M',
-                '1_2_3m': '1,2,3M',
-                'all': 'All 4M',
-                'combined': 'All 4M'
+                '4m': '4M'
             };
-            const periodLabel = periodLabelMap[currentSRPeriod] || 'All 4M';
+            const periodLabel = periodLabelMap[currentSRPeriod] || '1M';
             const tfUpper = (currentTimeframe || '5m').toUpperCase();
             const activeSRLabel = currentTimeframe === '5m' ? periodLabel : tfUpper;
 
@@ -2293,19 +2276,13 @@
                 if (currentTimeframe !== '5m') {
                     infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe levels computed directly on ${tfUpper} candles.${countSummary}`;
                 } else if (currentSRPeriod === '1m') {
-                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Pure 1M swing S&R barriers (±1 pt tolerance).${countSummary}`;
+                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Top 8 nearest (3x Line ±0.4pt / 4x Rect ±0.8pt).${countSummary}`;
                 } else if (currentSRPeriod === '2m') {
-                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Intermediate 2M institutional pivots & flip zones.${countSummary}`;
+                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Top 8 nearest (4x Line ±0.5pt / 5x Rect ±1.0pt).${countSummary}`;
                 } else if (currentSRPeriod === '3m') {
-                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Quarterly structural supply/demand levels.${countSummary}`;
-                } else if (currentSRPeriod === '4m') {
-                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Long-term macro institutional barriers.${countSummary}`;
-                } else if (currentSRPeriod === '1_2m' || currentSRPeriod === '1m+2m') {
-                    infoTip.innerHTML = `⚔️ <b>1&2 Month Confluence:</b> Only levels aligned across BOTH 1M and 2M (±1 pt overlap).${countSummary}`;
-                } else if (currentSRPeriod === '1_2_3m') {
-                    infoTip.innerHTML = `🛡️ <b>1,2,3 Month Confluence:</b> Multi-horizon barriers aligned across 1M, 2M & 3M.${countSummary}`;
+                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Top 8 nearest (5x Line ±0.75pt / 6x Rect ±1.1pt).${countSummary}`;
                 } else {
-                    infoTip.innerHTML = `👑 <b>All Month (1,2,3,4) Confluence:</b> Strongest barriers overlapping across 4 months.${countSummary}`;
+                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Top 8 nearest (7x Line ±0.75pt / 8x Rect ±1.2pt).${countSummary}`;
                 }
             }
 
@@ -17013,7 +16990,7 @@ function showIndicatorLineActionPill(ind, point) {
             isSREnabled = false;
             isLocalSREnabled = true;
             isStructureEnabled = false;
-            currentSRPeriod = 'all';
+            currentSRPeriod = '1m';
             currentStructureTimeframe = 'all';
 
             if (indConfig) {
@@ -17163,7 +17140,11 @@ function showIndicatorLineActionPill(ind, point) {
                 isSignalsEnabled = !!prefs.signals;
                 isSREnabled = (prefs.sr_enabled !== undefined) ? !!prefs.sr_enabled : false;
                 isLocalSREnabled = (prefs.local_sr_enabled !== undefined) ? !!prefs.local_sr_enabled : true;
-                if (prefs.sr_period) currentSRPeriod = prefs.sr_period;
+                if (prefs.sr_period && ['1m', '2m', '3m', '4m'].includes(prefs.sr_period)) {
+                    currentSRPeriod = prefs.sr_period;
+                } else {
+                    currentSRPeriod = '1m';
+                }
                 isStructureEnabled = (prefs.structure_enabled !== undefined) ? !!prefs.structure_enabled : false;
                 if (prefs.structure_tf) currentStructureTimeframe = prefs.structure_tf;
                 if (prefs.timeframe && prefs.timeframe !== currentTimeframe) {
