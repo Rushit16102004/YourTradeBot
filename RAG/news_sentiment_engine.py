@@ -106,7 +106,7 @@ TRUSTED_NEWS_SOURCES = [
     "economic times", "economictimes", "et now", "etnow",
     "moneycontrol", "livemint", "business standard", "business-standard",
     "cnbc-tv18", "cnbctv18", "financial express", "ndtv profit", "bq prime",
-    "reuters", "bloomberg", "businessline", "business line", "the hindu",
+    "reuters", "bloomberg", "ap news", "associated press", "businessline", "business line", "the hindu",
     "zeebiz", "zee business", "times of india", "indian express",
     "hindustan times", "business today", "forbes india", "investing.com",
     "nse india", "reserve bank of india", "wall street journal",
@@ -163,7 +163,7 @@ def is_indian_market_relevant(title: str) -> bool:
         r"\bcrude oil\b", r"\bbrent\b", r"\breliance\b", r"\bhdfc\b",
         r"\bicici\b", r"\btcs\b", r"\binfosys\b", r"\bfii\b", r"\bdii\b",
         r"\brepo rate\b", r"\bmonetary policy\b", r"\binflation\b",
-        r"\bgift nifty\b"
+        r"\bgift nifty\b", r"\bwar\b", r"\bceasefire\b", r"\bmissile\b", r"\bgulf\b"
     ]
     # Filter out pure Bank Nifty or Sensex articles if Nifty 50 is not mentioned
     if ("bank nifty" in t or "banknifty" in t or "sensex" in t) and not any(p in t for p in ["nifty", "rbi", "fii", "dii", "crude"]):
@@ -404,7 +404,7 @@ class NewsSentimentEngine:
         # 0. Reject non-Indian market news, untrusted/non-whitelisted sources, and stale recycled articles
         is_untrusted_source = not is_trusted_news_source(source)
         is_stale_article = any(re.search(p, t_lower) for p in STALE_ANACHRONISMS)
-        is_relevant_market = is_indian_market_relevant(t_clean)
+        is_relevant_market = is_indian_market_relevant(combined_text)
         is_preview = is_analyst_or_preview(t_clean)
         is_routine_noise = any(re.search(p, t_lower) for p in NOISE_PATTERNS)
 

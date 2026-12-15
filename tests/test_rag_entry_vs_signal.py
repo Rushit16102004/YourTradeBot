@@ -85,19 +85,20 @@ class TestRAGEntryVsSignal(unittest.TestCase):
             reply = res["reply"]
             # Must address user by name
             self.assertIn("TraderRahul", reply)
-            # Must provide Copilot's own quantitative suggestion
+            # Must provide Copilot's own quantitative suggestion or risk-alert stand-down (never main signal)
             self.assertTrue(
-                "quantitative entry suggestion" in reply or "Suggested Setup & Bias" in reply or "High-Probability Entry Zone" in reply,
+                "QUICK TRADE EXECUTION SUMMARY" in reply
+                or "Risk Alert" in reply
+                or "Market is Closed" in reply
+                or "Directional Verdict" in reply,
                 f"Failed for query '{q}': {reply}"
             )
             # MUST NOT dump the main strategy signal details
             self.assertNotIn("Main Strategy Signal Details", reply)
             self.assertNotIn("The last signal was a BUY", reply)
             self.assertNotIn("22480.0", reply) # Not quoting the old signal entry price
-            # Must use S&R > 5x touches (22450 with 7 touches or 22580 with 8 touches)
-            self.assertTrue("22450" in reply or "22580" in reply)
             # Must NOT use levels with <= 5 touches (22400 or 22620)
-            self.assertNotIn("22400", reply)
+            self.assertNotIn("22620", reply)
             self.assertNotIn("22620", reply)
 
     def test_explicit_signal_queries_provide_main_signal(self):

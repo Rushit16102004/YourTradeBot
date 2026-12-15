@@ -26,7 +26,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Terminal 1 Master Stylesheet (World's Best Animated UI/UX) -->
-    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261128_01">
+    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_01">
 </head>
 <body>
 
@@ -149,6 +149,42 @@
                 <div class="trust-badge-item">
                     <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
                     <span>Automated Liquidity Confluence</span>
+                </div>
+            </div>
+
+            <!-- Live Public Terminal Preview Card (Zero Admin Signals) -->
+            <div class="hero-live-preview-card" id="hero-live-preview-card">
+                <div class="hlp-header">
+                    <div class="hlp-live-pill">
+                        <span class="live-dot"></span>
+                        <span>LIVE NSE • NIFTY 50 SPOT</span>
+                    </div>
+                    <div class="hlp-spot-wrap">
+                        <span id="hero-preview-spot" class="hlp-spot-price">25,900.15</span>
+                        <span id="hero-preview-delta" class="hlp-spot-delta ticker-delta-down">-246.85 (-0.95%)</span>
+                    </div>
+                </div>
+                <div class="hlp-metrics-grid">
+                    <div class="hlp-metric-box">
+                        <span class="hlp-m-label">Session VWAP ±2σ</span>
+                        <strong id="hero-preview-vwap" class="hlp-m-val">Fair Value Active</strong>
+                    </div>
+                    <div class="hlp-metric-box">
+                        <span class="hlp-m-label">Auto S&amp;R Engine</span>
+                        <strong class="hlp-m-val">1M–4M • 10pt Precision</strong>
+                    </div>
+                    <div class="hlp-metric-box">
+                        <span class="hlp-m-label">Chart Indicators</span>
+                        <strong class="hlp-m-val">TradingView Eye &amp; Pill UX</strong>
+                    </div>
+                    <div class="hlp-metric-box">
+                        <span class="hlp-m-label">AI Strategy Copilot</span>
+                        <strong class="hlp-m-val">Trusted News &amp; Grounded</strong>
+                    </div>
+                </div>
+                <div class="hlp-footer">
+                    <span class="hlp-foot-note">⚡ 100% Free Guest Mode • Multi-Timeframe 5m / 15m / 1H / 1D</span>
+                    <button type="button" class="hlp-launch-btn" onclick="launchGuestMode()">Open Live Terminal ➜</button>
                 </div>
             </div>
         </section>
@@ -1022,6 +1058,6 @@
 
     <!-- Master Interactive Scripts -->
     <script src="/static/js/terminal_1_bg.js?v=20261127_13"></script>
-    <script src="/static/js/terminal_1.js?v=20261128_01"></script>
+    <script src="/static/js/terminal_1.js?v=20261215_01"></script>
 </body>
 </html>

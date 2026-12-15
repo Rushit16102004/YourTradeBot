@@ -11,19 +11,22 @@ def test_index_html_has_market_status_and_countdown_clock():
     assert template_path.exists(), "templates/index.html must exist"
     content = template_path.read_text(encoding="utf-8")
 
-    # 1. Market Status Elements & CSS
+    # 1. Market Status Elements & CSS (CSS may be inline or in static/css/)
+    css_bundle = content + "\n" + "\n".join(
+        p.read_text(encoding="utf-8") for p in Path("static/css").glob("*.css")
+    )
     assert 'id="market-status-pill"' in content
     assert 'id="market-status-text"' in content
-    assert '.market-status-live' in content
-    assert '.market-status-pre' in content
-    assert '.market-status-closed' in content
+    assert '.market-status-live' in css_bundle
+    assert '.market-status-pre' in css_bundle
+    assert '.market-status-closed' in css_bundle
 
-    # 2. Candle Countdown Clock Elements & CSS
-    assert 'id="candle-timer-pill"' in content
-    assert 'id="candle-timer-val"' in content
-    assert 'id="candle-timer-tf"' in content
-    assert '.candle-timer-pill' in content
-    assert '.candle-timer-pill.urgent' in content
+    # 2. Candle Countdown Clock Elements & CSS (Y-axis live countdown badge)
+    assert 'id="yaxis-candle-timer"' in content
+    assert 'id="yaxis-candle-timer-val"' in content
+    assert 'id="yaxis-candle-timer-tf"' in content
+    assert '.yaxis-candle-timer' in css_bundle
+    assert '.yaxis-candle-timer.urgent' in css_bundle
 
     # 3. JS Functions & Clock in Sub-bar
     assert 'function getISTDetails()' in content

@@ -812,7 +812,7 @@ class GeminiLLMClient:
             f"2. CONTRACT SIZING: 1 Lot is STRICTLY 65 Quantity (Units). All lot calculations must use multiples of 65 (1 Lot = 65, 2 Lots = 130, 3 Lots = 195). Never say 25 or 75.\n"
             f"3. WEEKLY EXPIRY: Weekly expiry is on TUESDAY.\n"
             f"4. DERIVATIVES & OI ('IO'): 'IO' is Open Interest (OI). Quote the exact Put-Call Ratio (PCR), Max Call OI ceiling, Max Put OI floor, and directional bias.\n"
-            f"5. REAL INDIA VIX: Quote real India VIX (~17.16) and market regime directly from market state.\n"
+            f"5. REAL INDIA VIX & STRICT LEVEL GROUNDING: Quote the exact live India VIX from market state above (never hardcode a number). STRICTLY quote ONLY prices, VWAP, S&R, and OI strike levels actually present in the live market state above—never invent or hallucinate levels. NEVER reference internal admin/PF9_4/HMM/Group A or B execution signals.\n"
             f"6. PERSONAL PSYCHOLOGY COACHING: If {uname} asks about their psychology, mistakes, discipline score, or coaching, quote their exact Discipline Score from profile above and remind them of their recorded strengths and weaknesses. If they ask about entering during Lunch Window (11:30–13:15 IST), apply the 15% Risk Modifier: if RVOL > 1.5, approve with tighter trailing SL (12–15 pts or 1.2x ATR); if volume is low, encourage patience for a VWAP pullback.\n"
             f"7. DIRECT ON-CHART DRAWINGS AWARENESS: Specifically refer to {uname}'s on-chart drawings by their exact name/remark (e.g. 'Your drawn Major Support Floor at ₹22,650...'). If {uname} has unnamed drawings, kindly suggest giving them names so you can track them with 100% precision.\n"
             f"8. INSTANT TRADE DOCTOR POST-MORTEM: When asked about past trades or Trade Doctor, provide an exact clinical diagnosis (Entry context, Outcome in pts and ₹ at 65 qty/lot, S&R alignment, and Doctor Prescription).\n"
@@ -2333,6 +2333,8 @@ class GeminiLLMClient:
 
         if is_explicit_entry_ask:
             if not is_live_mkt:
+                reply = re.sub(r"━+\s*🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*?(?:━+|$)", "", reply).strip()
+                reply = re.sub(r"🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*$", "", reply).strip()
                 if "market is closed" not in reply.lower():
                     reply += (
                         f"\n\n🛑 **Market is Closed:** The live market is closed (Regular live trading resumes at 09:15 AM IST). "
@@ -2340,6 +2342,8 @@ class GeminiLLMClient:
                         f"You can review EOD levels and key S&R zones for the upcoming session."
                     )
             elif not has_min_two:
+                reply = re.sub(r"━+\s*🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*?(?:━+|$)", "", reply).strip()
+                reply = re.sub(r"🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*$", "", reply).strip()
                 if "not good to enter" not in reply.lower() and "stand down" not in reply.lower():
                     reply += (
                         f"\n\n⚠️ **Risk Alert (No Trade):** Only 1 engine active; other engines are neutral. "

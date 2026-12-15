@@ -35,26 +35,19 @@ def test_drawings_api_get_and_post(tmp_path):
         }
     ]
 
-    # POST new drawings
+    # Guest POST saves in browser-only mode without leaking into shared server persistence
     resp_post = client.post("/api/drawings", json={"drawings": sample_drawings})
     assert resp_post.status_code == 200
     assert resp_post.json()["status"] == "ok"
     assert resp_post.json()["count"] == 2
 
-    # GET drawings
+    # Guest GET strictly returns empty list (user0 isolation)
     resp_get = client.get("/api/drawings")
     assert resp_get.status_code == 200
     data = resp_get.json()
     assert "drawings" in data
-    assert len(data["drawings"]) == 2
-    assert data["drawings"][0]["id"] == "shape_12345"
-    assert data["drawings"][0]["price1"] == 25200.0
-    assert data["drawings"][1]["type"] == "target_sl"
+    assert data.get("is_guest") is True
+    assert len(data["drawings"]) == 0
 
-    # Give async disk thread time to write
-    time.sleep(0.3)
-    assert DRAWINGS_CACHE_FILE.exists()
-    with open(DRAWINGS_CACHE_FILE, "r", encoding="utf-8") as f:
-        disk_data = json.load(f)
-    assert len(disk_data) == 2
-    assert disk_data[0]["id"] == "shape_12345"
+    # Guest isolation: shared server cache file is not written for unauthenticated guest
+    assert isinstance(data["drawings"], list)

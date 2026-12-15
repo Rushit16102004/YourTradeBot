@@ -39,6 +39,14 @@
       if (priceEl) {
         priceEl.textContent = `NIFTY 50 • ${formattedPrice}`;
       }
+      const heroSpotEl = document.getElementById('hero-preview-spot');
+      if (heroSpotEl) {
+        heroSpotEl.textContent = `₹${formattedPrice}`;
+      }
+      const heroVwapEl = document.getElementById('hero-preview-vwap');
+      if (heroVwapEl && typeof data.vwap === 'number' && data.vwap > 0) {
+        heroVwapEl.textContent = `₹${data.vwap.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      }
       
       if (deltaEl && typeof data.change === 'number') {
         const isUp = (data.is_positive !== undefined) ? data.is_positive : (data.change >= 0);
@@ -47,6 +55,11 @@
         const pctStr = (typeof data.change_pct === 'number') ? ` (${pctSign}${data.change_pct.toFixed(2)}%)` : '';
         deltaEl.textContent = `${sign}${data.change.toFixed(2)}${pctStr}`;
         deltaEl.className = isUp ? 'ticker-delta-up' : 'ticker-delta-down';
+        const heroDeltaEl = document.getElementById('hero-preview-delta');
+        if (heroDeltaEl) {
+          heroDeltaEl.textContent = deltaEl.textContent;
+          heroDeltaEl.className = 'hlp-spot-delta ' + (isUp ? 'ticker-delta-up' : 'ticker-delta-down');
+        }
       }
     } catch (e) {
       // Graceful fallback
@@ -3223,4 +3236,37 @@
     recommendation: "Look for exhaustion fade"
   };
 
+  window.addEventListener('DOMContentLoaded', function () {
+    // 1. Scroll-Reveal Focus for Feature Cards, Quant Labs & Sections
+    const revealEls = document.querySelectorAll('.feature-card, .quant-lab-card, .section-header, .comparison-table-wrap');
+    if (revealEls.length > 0 && 'IntersectionObserver' in window) {
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            obs.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.12 });
+      revealEls.forEach((el, idx) => {
+        el.classList.add('t1-reveal');
+        el.style.transitionDelay = `${Math.min((idx % 4) * 60, 180)}ms`;
+        obs.observe(el);
+      });
+    }
+
+    // 2. Smooth 3D Interactive Tilt on Showcase Window (Desktop)
+    const cinemaFrame = document.getElementById('cinema-window-frame');
+    if (cinemaFrame && window.matchMedia('(pointer: fine)').matches) {
+      cinemaFrame.addEventListener('mousemove', function (e) {
+        const rect = cinemaFrame.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        cinemaFrame.style.transform = `perspective(1200px) rotateY(${(x * 4).toFixed(2)}deg) rotateX(${(-y * 3).toFixed(2)}deg)`;
+      });
+      cinemaFrame.addEventListener('mouseleave', function () {
+        cinemaFrame.style.transform = 'perspective(1200px) rotateY(0deg) rotateX(0deg)';
+      });
+    }
+  });
 })();
