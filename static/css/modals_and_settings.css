@@ -331,7 +331,7 @@
         /* Top-Left Active Indicator Tags Strip (Collapsed Count Pill + Expandable TradingView Rows) */
         .active-indicator-tags {
             position: absolute;
-            top: 36px;
+            top: 44px;
             left: 14px;
             z-index: 20;
             display: flex;

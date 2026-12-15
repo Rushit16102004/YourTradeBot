@@ -381,8 +381,12 @@ a:hover {
    5. MASTER GLASS NAVBAR & LIVE TICKER
    ===================================================================== */
 .navbar {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  box-sizing: border-box;
   z-index: 1000;
   display: flex;
   align-items: center;
@@ -667,9 +671,20 @@ a:hover {
   transition: width 0.08s linear;
 }
 
+main {
+  padding-top: 72px;
+}
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+.hero-left-col, .hero-right-col {
+  min-width: 0;
+  max-width: 100%;
+}
 .hero {
   position: relative;
-  padding: 56px 24px 64px;
+  padding: 36px 24px 64px;
   text-align: center;
   max-width: 1320px;
   margin: 0 auto;
@@ -690,11 +705,51 @@ a:hover {
   .hero.hero-command-layout {
     grid-template-columns: 1fr;
     text-align: center;
-    padding: 40px 16px 48px;
+    padding: 28px 14px 44px;
+    gap: 24px;
   }
   .hero.hero-command-layout .hero-ctas,
   .hero.hero-command-layout .trust-badges {
     justify-content: center;
+  }
+  .hero-top-announcement {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+    white-space: normal;
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .hero-pill-text {
+    white-space: normal;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .hero-subtitle {
+    font-size: 14px;
+    line-height: 1.55;
+    max-width: 100%;
+  }
+  .hero-ctas {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .btn-hero-guest, .btn-hero-login {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    justify-content: center;
+  }
+  .hero-live-preview-card {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 12px 14px;
+  }
+  .hlp-ai-msg {
+    white-space: normal;
   }
 }
 
