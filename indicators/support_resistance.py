@@ -317,7 +317,7 @@ def detect_support_resistance(
     rect_max_spread: Optional[float] = None,
     max_lines: int = 8,
     max_rects: int = 8,
-    min_price_gap: float = 6.0,
+    min_price_gap: float = 50.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
     max_support: int = 8,
@@ -561,8 +561,8 @@ def detect_local_support_resistance(
     line_max_spread: float = 1.0,
     min_bounces: int = 2,
     max_local: int = 3,
-    min_price_gap: float = 8.0,
-    major_clash_gap: float = 8.0,
+    min_price_gap: float = 50.0,
+    major_clash_gap: float = 50.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
@@ -1077,11 +1077,12 @@ def calculate_sr_periods(
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
     Calculates Support & Resistance levels per monthly horizon:
-    - 1M (last 20 days): Line min 3 touches (±0.4pt, spread<=1.0), Rect min 4 touches (±0.8pt, spread<=2.0)
-    - 2M (last 45 days): Line min 4 touches (±0.5pt, spread<=1.0), Rect min 5 touches (±1.0pt, spread<=2.0)
-    - 3M (last 65 days): Line min 5 touches (±0.75pt, spread<=1.5), Rect min 6 touches (±1.1pt, spread<=2.2)
-    - 4M (last 90 days): Line min 7 touches (±0.75pt, spread<=1.5), Rect min 8 touches (±1.2pt, spread<=2.4)
-    - Local S&R: Nearest 3 lines (min 2 touches, ±0.5pt)
+    - 1M (last 20 days): Line min 4 touches (±0.4pt, spread<=1.0), Rect min 5 touches (±0.8pt, spread<=2.0)
+    - 2M (last 45 days): Line min 5 touches (±0.5pt, spread<=1.0), Rect min 6 touches (±1.0pt, spread<=2.0)
+    - 3M (last 65 days): Line min 6 touches (±0.75pt, spread<=1.5), Rect min 7 touches (±1.1pt, spread<=2.2)
+    - 4M (last 90 days): Line min 8 touches (±0.85pt, spread<=1.5), Rect min 9 touches (±1.3pt, spread<=2.4)
+    - Minimum distance between any two lines/zones: 50 points
+    - Local S&R: Nearest 3 lines (min 2 touches, ±0.5pt, min 50pt gap)
     - Top 8 nearest levels to live price per period.
     """
     if df_5m is None or df_5m.empty:
@@ -1096,7 +1097,7 @@ def calculate_sr_periods(
 
     unique_days = sorted(df_5m.index.normalize().unique())
 
-    # 1 Month (last 20 trading days): Line >= 3 (±0.4, spread <= 1.0), Rect >= 4 (±0.8, spread <= 2.0)
+    # 1 Month (last 20 trading days): Line >= 4 (±0.4, spread <= 1.0), Rect >= 5 (±0.8, spread <= 2.0)
     days_1m = unique_days[-20:] if len(unique_days) >= 20 else unique_days
     df_1m = df_5m[df_5m.index.normalize().isin(days_1m)].copy()
     major_1m = detect_support_resistance(
@@ -1104,16 +1105,17 @@ def calculate_sr_periods(
         current_price=cur_p,
         line_tolerance=0.4,
         line_max_spread=1.0,
-        line_min_bounces=3,
+        line_min_bounces=4,
         rect_tolerance=0.8,
         rect_max_spread=2.0,
-        rect_min_bounces=4,
+        rect_min_bounces=5,
+        min_price_gap=50.0,
         max_total=max_total,
         future_candles=future_candles,
         origin_tag="1M",
     )
 
-    # 2 Months (last 45 trading days): Line >= 4 (±0.5, spread <= 1.0), Rect >= 5 (±1.0, spread <= 2.0)
+    # 2 Months (last 45 trading days): Line >= 5 (±0.5, spread <= 1.0), Rect >= 6 (±1.0, spread <= 2.0)
     days_2m = unique_days[-45:] if len(unique_days) >= 45 else unique_days
     df_2m = df_5m[df_5m.index.normalize().isin(days_2m)].copy()
     major_2m = detect_support_resistance(
@@ -1121,16 +1123,17 @@ def calculate_sr_periods(
         current_price=cur_p,
         line_tolerance=0.5,
         line_max_spread=1.0,
-        line_min_bounces=4,
+        line_min_bounces=5,
         rect_tolerance=1.0,
         rect_max_spread=2.0,
-        rect_min_bounces=5,
+        rect_min_bounces=6,
+        min_price_gap=50.0,
         max_total=max_total,
         future_candles=future_candles,
         origin_tag="2M",
     )
 
-    # 3 Months (last 65 trading days): Line >= 5 (±0.75, spread <= 1.5), Rect >= 6 (±1.1, spread <= 2.2)
+    # 3 Months (last 65 trading days): Line >= 6 (±0.75, spread <= 1.5), Rect >= 7 (±1.1, spread <= 2.2)
     days_3m = unique_days[-65:] if len(unique_days) >= 65 else unique_days
     df_3m = df_5m[df_5m.index.normalize().isin(days_3m)].copy()
     major_3m = detect_support_resistance(
@@ -1138,33 +1141,35 @@ def calculate_sr_periods(
         current_price=cur_p,
         line_tolerance=0.75,
         line_max_spread=1.5,
-        line_min_bounces=5,
+        line_min_bounces=6,
         rect_tolerance=1.1,
         rect_max_spread=2.2,
-        rect_min_bounces=6,
+        rect_min_bounces=7,
+        min_price_gap=50.0,
         max_total=max_total,
         future_candles=future_candles,
         origin_tag="3M",
     )
 
-    # 4 Months (last 90 trading days): Line >= 7 (±0.75, spread <= 1.5), Rect >= 8 (±1.2, spread <= 2.4)
+    # 4 Months (last 90 trading days): Line >= 8 (±0.85, spread <= 1.5), Rect >= 9 (±1.3, spread <= 2.4)
     days_4m = unique_days[-90:] if len(unique_days) >= 90 else unique_days
     df_4m = df_5m[df_5m.index.normalize().isin(days_4m)].copy()
     major_4m = detect_support_resistance(
         df_4m,
         current_price=cur_p,
-        line_tolerance=0.75,
+        line_tolerance=0.85,
         line_max_spread=1.5,
-        line_min_bounces=7,
-        rect_tolerance=1.2,
+        line_min_bounces=8,
+        rect_tolerance=1.3,
         rect_max_spread=2.4,
-        rect_min_bounces=8,
+        rect_min_bounces=9,
+        min_price_gap=50.0,
         max_total=max_total,
         future_candles=future_candles,
         origin_tag="4M",
     )
 
-    # Local S&R (last 10 trading days, min 2 bounces, ±0.5pt tolerance, nearest 3 lines)
+    # Local S&R (last 10 trading days, min 2 bounces, ±0.5pt tolerance, nearest 3 lines, 50pt gap)
     if include_local and max_local > 0:
         local_pool = detect_local_support_resistance(
             df_5m,
@@ -1173,6 +1178,8 @@ def calculate_sr_periods(
             line_tolerance=0.5,
             line_max_spread=1.0,
             min_bounces=2,
+            min_price_gap=50.0,
+            major_clash_gap=50.0,
             max_local=max_local + 5,
             future_candles=future_candles,
             current_price=cur_p,
@@ -1186,7 +1193,7 @@ def calculate_sr_periods(
         non_clash = [
             copy.deepcopy(loc)
             for loc in local_pool
-            if not any(abs(loc["avg_price"] - m["avg_price"]) < 6.0 for m in majors)
+            if not any(abs(loc["avg_price"] - m["avg_price"]) < 50.0 for m in majors)
         ][:max_local]
         return list(majors) + non_clash
 
@@ -1329,7 +1336,7 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v7_8lines_4periods"
+            cached_data.get("algo_version") == "v8_50pt_gap"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
@@ -1357,7 +1364,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v7_8lines_4periods",
+        "algo_version": "v8_50pt_gap",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
