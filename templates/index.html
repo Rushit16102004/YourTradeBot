@@ -745,9 +745,12 @@
                         <button class="sr-dropdown-period-btn" id="btn-sr-period-4m" onclick="setSRPeriod('4m')" title="4 Months (Last 90 Trading Days): 8x Line (±0.85pt) / 9x Rect (±1.3pt)">
                             4M <span class="sr-sub-txt">4 Month</span>
                         </button>
+                        <button class="sr-dropdown-period-btn" id="btn-sr-period-all" onclick="setSRPeriod('all')" title="1&2&3&4 (All 4 Months): 5x Line (±0.5pt) / 6x Rect (±1.0pt)" style="grid-column: span 2;">
+                            1&2&3&4 <span class="sr-sub-txt">All 4 Months</span>
+                        </button>
                     </div>
                     <div class="sr-info-tip" id="sr-dropdown-info">
-                        📅 <b>1 Month (20 Days):</b> Top 8 nearest S&R levels (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥20pt gap).
+                        📅 <b>1 Month (20 Days):</b> Top 8 nearest S&R levels (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥10pt gap).
                     </div>
 
                     <div class="dropdown-divider"></div>
@@ -2118,8 +2121,8 @@
         // Auto Support & Resistance levels from rolling 1M, 2M, 3M, 4M, 1&2M, 1,2,3M, and All 4M datasets
         let isSREnabled = false;
         let isLocalSREnabled = true;
-        let currentSRPeriod = '1m'; // '1m', '2m', '3m', '4m'
-        let srLevelsData = { '1m': [], '2m': [], '3m': [], '4m': [], 'local': [] };
+        let currentSRPeriod = '1m'; // '1m', '2m', '3m', '4m', 'all'
+        let srLevelsData = { '1m': [], '2m': [], '3m': [], '4m': [], 'all': [], 'combined': [], 'local': [] };
         let latestMarketStructureData = null;
 
         function getActiveFilteredSRLevels() {
@@ -2127,7 +2130,7 @@
             if (currentTimeframe !== '5m') {
                 raw = srLevelsData[currentTimeframe] || [];
             } else {
-                const key = ['1m', '2m', '3m', '4m'].includes(currentSRPeriod) ? currentSRPeriod : '1m';
+                const key = ['1m', '2m', '3m', '4m', 'all'].includes(currentSRPeriod) ? currentSRPeriod : (currentSRPeriod === 'combined' ? 'all' : '1m');
                 raw = Array.isArray(srLevelsData[key]) ? srLevelsData[key] : [];
             }
             if (!Array.isArray(raw)) return [];
@@ -2229,6 +2232,7 @@
             const btn2m = document.getElementById('btn-sr-period-2m');
             const btn3m = document.getElementById('btn-sr-period-3m');
             const btn4m = document.getElementById('btn-sr-period-4m');
+            const btnAll = document.getElementById('btn-sr-period-all');
             const chkSr = document.getElementById('chk-sr-master');
             const chkLocalSr = document.getElementById('chk-sr-local');
             const chkSt = document.getElementById('chk-structure-master');
@@ -2240,13 +2244,14 @@
             if (chkLocalSr) chkLocalSr.checked = isLocalSREnabled;
             if (chkSt) chkSt.checked = isStructureEnabled;
 
-            if (!['1m', '2m', '3m', '4m'].includes(currentSRPeriod)) {
+            if (!['1m', '2m', '3m', '4m', 'all'].includes(currentSRPeriod)) {
                 currentSRPeriod = '1m';
             }
             if (btn1m) btn1m.classList.toggle('active', currentSRPeriod === '1m');
             if (btn2m) btn2m.classList.toggle('active', currentSRPeriod === '2m');
             if (btn3m) btn3m.classList.toggle('active', currentSRPeriod === '3m');
             if (btn4m) btn4m.classList.toggle('active', currentSRPeriod === '4m');
+            if (btnAll) btnAll.classList.toggle('active', currentSRPeriod === 'all');
 
             ['all', '5m', '15m', '1h', '1d'].forEach(tf => {
                 const b = document.getElementById(`btn-st-tf-${tf}`);
@@ -2257,7 +2262,8 @@
                 '1m': '1M',
                 '2m': '2M',
                 '3m': '3M',
-                '4m': '4M'
+                '4m': '4M',
+                'all': '1&2&3&4'
             };
             const periodLabel = periodLabelMap[currentSRPeriod] || '1M';
             const tfUpper = (currentTimeframe || '5m').toUpperCase();
@@ -2276,13 +2282,15 @@
                 if (currentTimeframe !== '5m') {
                     infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe levels computed directly on ${tfUpper} candles.${countSummary}`;
                 } else if (currentSRPeriod === '1m') {
-                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Top 8 nearest (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥20pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Top 8 nearest (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥10pt gap).${countSummary}`;
                 } else if (currentSRPeriod === '2m') {
-                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Top 8 nearest (5x Line ±0.5pt / 6x Rect ±1.0pt, ≥20pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Top 8 nearest (5x Line ±0.5pt / 6x Rect ±1.0pt, ≥10pt gap).${countSummary}`;
                 } else if (currentSRPeriod === '3m') {
-                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Top 8 nearest (6x Line ±0.75pt / 7x Rect ±1.1pt, ≥20pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Top 8 nearest (6x Line ±0.75pt / 7x Rect ±1.1pt, ≥10pt gap).${countSummary}`;
+                } else if (currentSRPeriod === '4m') {
+                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Top 8 nearest (8x Line ±0.85pt / 9x Rect ±1.3pt, ≥10pt gap).${countSummary}`;
                 } else {
-                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Top 8 nearest (8x Line ±0.85pt / 9x Rect ±1.3pt, ≥20pt gap).${countSummary}`;
+                    infoTip.innerHTML = `👑 <b>1&2&3&4 (All 90 Days):</b> Top 8 nearest (5x Line ±0.5pt / 6x Rect ±1.0pt, ≥10pt gap).${countSummary}`;
                 }
             }
 
@@ -17140,7 +17148,7 @@ function showIndicatorLineActionPill(ind, point) {
                 isSignalsEnabled = !!prefs.signals;
                 isSREnabled = (prefs.sr_enabled !== undefined) ? !!prefs.sr_enabled : false;
                 isLocalSREnabled = (prefs.local_sr_enabled !== undefined) ? !!prefs.local_sr_enabled : true;
-                if (prefs.sr_period && ['1m', '2m', '3m', '4m'].includes(prefs.sr_period)) {
+                if (prefs.sr_period && ['1m', '2m', '3m', '4m', 'all'].includes(prefs.sr_period)) {
                     currentSRPeriod = prefs.sr_period;
                 } else {
                     currentSRPeriod = '1m';
