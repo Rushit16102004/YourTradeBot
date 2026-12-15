@@ -96,8 +96,37 @@ BLOCKED_SCRAPERS = [
     "dd news", "kucoin", "scanx", "bbn times", "pragativadi", "investment guru", "cryptocurrency",
     "motor octane", "motoroctane", "rushlane", "gaadiwaadi", "autocar", "carwale", "zigwheels",
     "bankersadda", "studycafe", "adda247", "testbook", "shiksha", "jagranjosh", "sarkari",
-    "energynow", "beinsure", "fxstreet"
+    "energynow", "beinsure", "fxstreet",
+    "facebook", "instagram", "twitter", "x.com", "telegram", "t.me", "whatsapp",
+    "youtube", "reddit", "quora", "linkedin", "pinterest", "threads"
 ]
+
+# Strict Trusted-News Whitelist: ONLY verified Indian & global financial publishers and regulators
+TRUSTED_NEWS_SOURCES = [
+    "economic times", "economictimes", "et now", "etnow",
+    "moneycontrol", "livemint", "business standard", "business-standard",
+    "cnbc-tv18", "cnbctv18", "financial express", "ndtv profit", "bq prime",
+    "reuters", "bloomberg", "businessline", "business line", "the hindu",
+    "zeebiz", "zee business", "times of india", "indian express",
+    "hindustan times", "business today", "forbes india", "investing.com",
+    "nse india", "reserve bank of india", "wall street journal",
+    "financial times", "marketwatch", "barron's", "yahoo finance",
+    "press trust of india",
+]
+TRUSTED_SOURCE_REGEX = re.compile(
+    r"\b(mint|cnbc|pti|ani|nse|bse|sebi|rbi|pib|wsj)\b",
+    re.IGNORECASE,
+)
+
+
+def is_trusted_news_source(source: str) -> bool:
+    """Strict whitelist check: rejects social media, blogs, and any unverified publisher."""
+    s_lower = (source or "").lower().strip()
+    if not s_lower:
+        return False
+    if any(b in s_lower for b in BLOCKED_SCRAPERS):
+        return False
+    return any(t in s_lower for t in TRUSTED_NEWS_SOURCES) or bool(TRUSTED_SOURCE_REGEX.search(s_lower))
 
 STALE_ANACHRONISMS = [
     r"fed rate hike", r"midterm election", r"crude oil above \$11", r"nse ipo in focus",
@@ -114,7 +143,9 @@ NOISE_PATTERNS = [
     r"spotted flying", r"age of the imperial ceo", r"horoscope", r"movie",
     r"celebrity", r"actor", r"actress", r"box office", r"diet", r"fitness",
     r"eating habits?", r"drinks? water", r"drinking water", r"personal life",
-    r"lifestyle", r"luxury car", r"watch collection", r"water in \d+ years"
+    r"lifestyle", r"luxury car", r"watch collection", r"water in \d+ years",
+    r"#stockoftheday", r"\bsl\s+\d+.*\btgt\b", r"\btgt\s+\d+", r"\bbuy\b.*\bfutures\b",
+    r"\bsell\b.*\bfutures\b", r"\bfii'?s\s+favourite", r"\(cash\)"
 ]
 
 CACHE_FILE = Path(__file__).resolve().parent.parent / "temp_storage" / "news_sentiment_cache.json"
@@ -370,15 +401,14 @@ class NewsSentimentEngine:
             cleaned_c = re.sub(r'\s+', ' ', content).strip()
             snippet = cleaned_c[:240].rsplit(' ', 1)[0] + "..." if len(cleaned_c) > 240 else cleaned_c
 
-        # 0. Reject non-Indian market news, low-tier scrapers, and stale recycled articles
-        s_lower = source.lower().strip()
-        is_blocked_source = any(b in s_lower for b in BLOCKED_SCRAPERS)
+        # 0. Reject non-Indian market news, untrusted/non-whitelisted sources, and stale recycled articles
+        is_untrusted_source = not is_trusted_news_source(source)
         is_stale_article = any(re.search(p, t_lower) for p in STALE_ANACHRONISMS)
         is_relevant_market = is_indian_market_relevant(t_clean)
         is_preview = is_analyst_or_preview(t_clean)
         is_routine_noise = any(re.search(p, t_lower) for p in NOISE_PATTERNS)
 
-        if is_blocked_source or is_stale_article or not is_relevant_market or is_routine_noise:
+        if is_untrusted_source or is_stale_article or not is_relevant_market or is_routine_noise:
             category = "MARKET_NOISE"
             impact_score = 1.0
             return {
@@ -614,8 +644,7 @@ class NewsSentimentEngine:
                     src = src_elem.text if src_elem is not None and src_elem.text else ""
                     link = link_elem.text if link_elem is not None and link_elem.text else ""
                     if title and pub:
-                        src_lower = (src or "").lower().strip()
-                        if not any(b in src_lower for b in BLOCKED_SCRAPERS):
+                        if is_trusted_news_source(src):
                             headlines_raw.append({"title": title, "pub": pub, "src": src, "link": link})
                 if headlines_raw:
                     break

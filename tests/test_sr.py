@@ -60,8 +60,8 @@ def test_detect_support_resistance_synthetic():
 
     assert len(levels) >= 1
     for lvl in levels:
-        # Check white color
-        assert lvl["color"] == "#ffffff"
+        # Check direction-based color (Green=up, Red=down, White=neutral)
+        assert lvl["color"] in ("#22c55e", "#ef4444", "#ffffff")
         assert lvl["type"] in ("line", "rect")
         assert "is_sr_auto" in lvl
         assert "opacity" in lvl
@@ -161,7 +161,7 @@ def test_detect_local_support_resistance():
     local_levels = detect_local_support_resistance(df, major_levels=[], days_back=5, min_bounces=2)
     assert isinstance(local_levels, list)
     for lvl in local_levels:
-        assert lvl["color"] == "#cbd5e1"
+        assert lvl["color"] in ("#22c55e", "#ef4444", "#ffffff")
         assert lvl["is_local"] is True
         assert lvl["type"] == "line"
         assert lvl["bounces"] >= 2

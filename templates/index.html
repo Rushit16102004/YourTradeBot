@@ -9907,14 +9907,13 @@ function showIndicatorLineActionPill(ind, point) {
                     rect.setAttribute('y', rectY);
                     rect.setAttribute('width', rectW);
                     rect.setAttribute('height', rectH);
-                    const roleLower = String(roleText || '').toLowerCase();
-                    const isSupp = (lvl.is_support === true) || roleLower.includes('support') || roleLower.includes('demand');
-                    const isRes = (lvl.is_support === false) || roleLower.includes('resistance') || roleLower.includes('supply');
-                    let srCol = '#ffffff'; // Default: Other all lines = White
-                    if (isSupp && !roleLower.includes('resistance')) {
-                        srCol = currentThemeSettings.srSupport || '#22c55e'; // Default: Support = Green
-                    } else if (isRes && !roleLower.includes('support')) {
-                        srCol = currentThemeSettings.srResistance || '#ef4444'; // Default: Resistance = Red
+                    // Visual Rectangle: Green when most touches went UP, Red when most went DOWN, White otherwise
+                    const biasRect = lvl.direction_bias || ((lvl.low_bounces > lvl.high_bounces) ? 'up' : (lvl.high_bounces > lvl.low_bounces ? 'down' : 'neutral'));
+                    let srCol = '#ffffff';
+                    if (biasRect === 'up') {
+                        srCol = currentThemeSettings.srSupport || '#22c55e';
+                    } else if (biasRect === 'down') {
+                        srCol = currentThemeSettings.srResistance || '#ef4444';
                     }
                     rect.setAttribute('fill', srCol);
                     rect.setAttribute('fill-opacity', fillOpacity);
@@ -9981,15 +9980,13 @@ function showIndicatorLineActionPill(ind, point) {
                     hitLine.style.pointerEvents = 'all';
                     g.appendChild(hitLine);
 
-                    // Visual Line: Support = Green, Resistance = Red, other lines = White default
-                    const roleLower = String(roleText || '').toLowerCase();
-                    const isSuppLine = (lvl.is_support === true) || roleLower.includes('support') || roleLower.includes('demand');
-                    const isResLine = (lvl.is_support === false) || roleLower.includes('resistance') || roleLower.includes('supply');
-                    let srCol = '#ffffff'; // Default: Other all lines = White
-                    if (isSuppLine && !roleLower.includes('resistance')) {
-                        srCol = currentThemeSettings.srSupport || '#22c55e'; // Default: Support = Green
-                    } else if (isResLine && !roleLower.includes('support')) {
-                        srCol = currentThemeSettings.srResistance || '#ef4444'; // Default: Resistance = Red
+                    // Visual Line: Green when most touches went UP, Red when most went DOWN, White otherwise
+                    const biasLine = lvl.direction_bias || ((lvl.low_bounces > lvl.high_bounces) ? 'up' : (lvl.high_bounces > lvl.low_bounces ? 'down' : 'neutral'));
+                    let srCol = '#ffffff';
+                    if (biasLine === 'up') {
+                        srCol = currentThemeSettings.srSupport || '#22c55e';
+                    } else if (biasLine === 'down') {
+                        srCol = currentThemeSettings.srResistance || '#ef4444';
                     }
                     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
                     line.setAttribute('x1', startX);

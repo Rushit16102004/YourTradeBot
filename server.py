@@ -235,13 +235,13 @@ _sr_cache_data = {
 
 def precalculate_sr_levels(
     force: bool = False,
-    max_support: int = 4,
-    max_resistance: int = 4,
-    max_rects: int = 3,
-    rect_min_bounces: int = 6,
-    max_local: int = 4,
+    max_support: int = 10,
+    max_resistance: int = 10,
+    max_rects: int = 10,
+    rect_min_bounces: int = 4,
+    max_local: int = 3,
     days_back: int = 10,
-    max_total: int = 12,
+    max_total: int = 10,
     future_candles: int = 100,
 ):
     """
@@ -1346,10 +1346,10 @@ async def get_support_resistance_levels(
     period: str = Query("1m", description="S&R calculation period: 1m (last 20 days) or 2m (last 45 days)"),
     force: bool = Query(False, description="Force background recalculation"),
     limit: Optional[int] = Query(None, description="Limit for both support and resistance lines"),
-    max_support: int = Query(4, description="Max support lines (closest to price)"),
-    max_resistance: int = Query(4, description="Max resistance lines (closest to price)"),
-    max_rects: int = Query(3, description="Max rectangle flip zones (>=6x bounces)"),
-    max_local: int = Query(4, description="Max local lines (recent 10 days)"),
+    max_support: int = Query(10, description="Max support lines (nearest to price)"),
+    max_resistance: int = Query(10, description="Max resistance lines (nearest to price)"),
+    max_rects: int = Query(10, description="Max rectangle flip zones"),
+    max_local: int = Query(3, description="Max local lines (nearest 3, recent 10 days)"),
     days_back: int = Query(10, description="Days back for local S&R"),
     future_candles: int = Query(100, description="Forward candles extension (current candle + next 100)"),
 ):
@@ -1478,7 +1478,7 @@ async def get_support_resistance_levels(
     else:
         clean_period = "all"
 
-    active_levels = periods_data.get(clean_period) or periods_data.get("all") or periods_data.get("2m") or []
+    active_levels = periods_data.get(clean_period, [])
 
     count_supp = sum(1 for l in active_levels if "Support" in l.get("role", ""))
     count_res = sum(1 for l in active_levels if "Resistance" in l.get("role", ""))

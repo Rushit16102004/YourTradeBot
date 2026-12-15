@@ -225,32 +225,118 @@ def _collect_pivots_and_enrich_clusters(
     return pivots, line_clusters, last_time, bar_sec
 
 
+def _direction_bias_and_color(low_bounces: int, high_bounces: int) -> tuple[str, str]:
+    """
+    Determines level color & direction bias:
+    - Most touches bounced UP (low_bounces > high_bounces) -> ('up', '#22c55e' Green)
+    - Most touches rejected DOWN (high_bounces > low_bounces) -> ('down', '#ef4444' Red)
+    - Equal / neutral -> ('neutral', '#ffffff' White)
+    """
+    if low_bounces > high_bounces:
+        return "up", "#22c55e"
+    if high_bounces > low_bounces:
+        return "down", "#ef4444"
+    return "neutral", "#ffffff"
+
+
+def _enrich_clusters_with_wicks(
+    clusters: List[Dict[str, Any]],
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    timestamps: List[int],
+    swing_window: int,
+    tol: float,
+    max_spread: float,
+) -> None:
+    """Enriches pivot clusters in-place with non-pivot wick/rejection touches within `tol` and `max_spread`."""
+    n = len(highs)
+    wick_tol = min(tol, 1.5) if tol <= 2.5 else max(1.0, min(tol * 0.65, 10.0))
+    min_bar_sep = max(3, swing_window)
+    bucket_step = max(0.5, wick_tol)
+    wick_buckets: Dict[int, List[tuple[int, float, str]]] = {}
+
+    for i in range(1, n):
+        h_i = float(highs[i])
+        l_i = float(lows[i])
+        c_i = float(closes[i])
+        prev_h = float(highs[i - 1])
+        prev_l = float(lows[i - 1])
+        next_h = float(highs[i + 1]) if i + 1 < n else h_i
+        next_l = float(lows[i + 1]) if i + 1 < n else l_i
+
+        if h_i >= max(prev_h, next_h) - (wick_tol * 0.4) and c_i <= h_i - max(0.5, wick_tol * 0.15):
+            b_k = int(h_i // bucket_step)
+            wick_buckets.setdefault(b_k, []).append((i, h_i, "high"))
+        if l_i <= min(prev_l, next_l) + (wick_tol * 0.4) and c_i >= l_i + max(0.5, wick_tol * 0.15):
+            b_k = int(l_i // bucket_step)
+            wick_buckets.setdefault(b_k, []).append((i, l_i, "low"))
+
+    for c in clusters:
+        avg_p = c["avg_price"]
+        used_indices = [pt["idx"] for pt in c["points"]]
+        b_center = int(avg_p // bucket_step)
+        candidates = []
+        for bk in (b_center - 1, b_center, b_center + 1):
+            if bk in wick_buckets:
+                candidates.extend(wick_buckets[bk])
+        candidates.sort(key=lambda x: x[0])
+
+        for i, touch_price, touch_type in candidates:
+            if abs(touch_price - avg_p) > wick_tol:
+                continue
+            if any(abs(i - u) < min_bar_sep for u in used_indices):
+                continue
+            new_min = min(c["min_price"], touch_price)
+            new_max = max(c["max_price"], touch_price)
+            if (new_max - new_min) <= max_spread:
+                pt = {"price": touch_price, "type": touch_type, "time": timestamps[i], "idx": i}
+                c["points"].append(pt)
+                c["prices"].append(touch_price)
+                c["avg_price"] = sum(c["prices"]) / len(c["prices"])
+                c["min_price"] = new_min
+                c["max_price"] = new_max
+                c["min_time"] = min(c["min_time"], timestamps[i])
+                c["max_time"] = max(c["max_time"], timestamps[i])
+                if touch_type == "low":
+                    c["low_bounces"] += 1
+                else:
+                    c["high_bounces"] += 1
+                used_indices.append(i)
+                avg_p = c["avg_price"]
+
+
 def detect_support_resistance(
     df: pd.DataFrame,
     swing_window: int = 4,
-    line_tolerance: float = 1.0,
-    rect_tolerance: float = 6.0,
-    line_min_bounces: int = 2,
-    rect_min_bounces: int = 6,
-    line_max_spread: float = 2.0,
-    max_lines: int = 8,
-    max_rects: int = 3,
-    min_price_gap: float = 14.0,
+    line_tolerance: float = 0.5,
+    rect_tolerance: float = 1.0,
+    line_min_bounces: int = 3,
+    rect_min_bounces: int = 4,
+    line_max_spread: float = 1.0,
+    rect_max_spread: Optional[float] = None,
+    max_lines: int = 10,
+    max_rects: int = 10,
+    min_price_gap: float = 6.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
-    max_support: int = 4,
-    max_resistance: int = 4,
+    max_support: int = 10,
+    max_resistance: int = 10,
+    max_total: int = 10,
     origin_tag: str = "",
 ) -> List[Dict[str, Any]]:
     """
-    Scans historical candles for exact Support & Resistance lines & flip zones:
-    - Strict +/- 1.0 pt tolerance (`line_tolerance=1.0`, `line_max_spread=2.0`) so only touches
-      within ±1 point merge onto the same line.
-    - Minimum touch threshold: >= 2 bounces (`line_min_bounces=2`) with real-time trailing pivots.
-    - Clean spacing (`min_price_gap >= 14` pts) with up to 4 Supports & 4 Resistances.
+    Scans historical candles for exact Support & Resistance lines & rectangle zones:
+    - Exact line: touches within ±line_tolerance (max spread <= line_max_spread) with >= line_min_bounces.
+    - Rectangle zone: touches within ±rect_tolerance (spread > line_max_spread and <= rect_max_spread) with >= rect_min_bounces.
+    - Color bias: Green (#22c55e) when most touches bounced UP, Red (#ef4444) when most rejected DOWN, White (#ffffff) otherwise.
+    - Selects the top `max_total` (default 10) levels nearest to `current_price` (no forced 5+5 split).
     """
     if df is None or len(df) < swing_window * 3:
         return []
+
+    if rect_max_spread is None:
+        rect_max_spread = rect_tolerance * 2.0
 
     pivots, line_clusters, last_time, bar_sec = _collect_pivots_and_enrich_clusters(
         df,
@@ -287,12 +373,11 @@ def detect_support_resistance(
             else:
                 role = base_role
 
-            # Dynamic Visibility & Thickness Scaling based on Bounce Count (2x to 8x+)
-            # High X = Thick & Bold Line (4.0px - 5.0px, 1.00 full brightness)
-            # Low X = Thin Hairline (1.0px, 0.28 faint subtle visibility)
+            dir_bias, level_color = _direction_bias_and_color(c["low_bounces"], c["high_bounces"])
+
             t_factor = min(max((bounces - 2) / 6.0, 0.0), 1.0)
-            stroke_op = round(0.28 + t_factor * 0.72, 2)
-            w = round(1.0 + t_factor * 4.0, 1)
+            stroke_op = round(0.40 + t_factor * 0.60, 2)
+            w = round(1.2 + t_factor * 3.2, 1)
 
             candidate_lines.append({
                 "id": f"sr_line_{idx}_{int(avg_p)}",
@@ -301,7 +386,10 @@ def detect_support_resistance(
                 "time2": last_time + future_extension_sec,
                 "price1": avg_p,
                 "price2": avg_p,
-                "color": "#ffffff",
+                "color": level_color,
+                "direction_bias": dir_bias,
+                "low_bounces": c["low_bounces"],
+                "high_bounces": c["high_bounces"],
                 "width": w,
                 "opacity": stroke_op,
                 "remark": f"{(origin_tag + ' • ') if origin_tag else ''}{role} ({bounces}x) ₹{avg_p:.2f}",
@@ -317,70 +405,31 @@ def detect_support_resistance(
                 "spread": round(spread, 2),
             })
 
-    support_cands = [l for l in candidate_lines if l.get("is_support")]
-    resistance_cands = [l for l in candidate_lines if not l.get("is_support")]
-
-    # Sort each side: prioritize levels in the active trading range (within ~600 pts of live price) + bounce count
-    if cur_p is not None:
-        support_cands.sort(
-            key=lambda s: (
-                1 if abs(s["avg_price"] - cur_p) <= 600.0 else 0,
-                s["bounces"] - min(abs(s["avg_price"] - cur_p) / 120.0, 10.0),
-                -abs(s["avg_price"] - cur_p),
-            ),
-            reverse=True,
-        )
-        resistance_cands.sort(
-            key=lambda r: (
-                1 if abs(r["avg_price"] - cur_p) <= 600.0 else 0,
-                r["bounces"] - min(abs(r["avg_price"] - cur_p) / 120.0, 10.0),
-                -abs(r["avg_price"] - cur_p),
-            ),
-            reverse=True,
-        )
-    else:
-        support_cands.sort(key=lambda s: -s["bounces"])
-        resistance_cands.sort(key=lambda r: -r["bounces"])
-
-    # Filter few distinct Support lines
-    filtered_supports: List[Dict[str, Any]] = []
-    for line in support_cands:
-        if not any(abs(line["avg_price"] - f["avg_price"]) < min_price_gap for f in filtered_supports):
-            filtered_supports.append(line)
-            if len(filtered_supports) >= max_support:
-                break
-
-    # Filter few distinct Resistance lines
-    filtered_resistances: List[Dict[str, Any]] = []
-    for line in resistance_cands:
-        if not any(abs(line["avg_price"] - f["avg_price"]) < min_price_gap for f in filtered_resistances):
-            filtered_resistances.append(line)
-            if len(filtered_resistances) >= max_resistance:
-                break
-
-    filtered_lines: List[Dict[str, Any]] = filtered_supports + filtered_resistances
-
-    # 3. Rectangle zone detection (Spread > 8.0, bounces >= 4)
+    # Rectangle zone detection within ±rect_tolerance (max spread <= rect_max_spread)
     rect_clusters: List[Dict[str, Any]] = []
     for p in pivots:
-        matched = False
+        best_rc = None
+        best_dist = float("inf")
         for c in rect_clusters:
-            if abs(p["price"] - c["avg_price"]) <= rect_tolerance:
-                c["points"].append(p)
-                c["prices"].append(p["price"])
-                c["avg_price"] = sum(c["prices"]) / len(c["prices"])
-                c["min_price"] = min(c["min_price"], p["price"])
-                c["max_price"] = max(c["max_price"], p["price"])
-                c["min_time"] = min(c["min_time"], p["time"])
-                c["max_time"] = max(c["max_time"], p["time"])
-                if p["type"] == "low":
-                    c["low_bounces"] += 1
-                else:
-                    c["high_bounces"] += 1
-                matched = True
-                break
-
-        if not matched:
+            dist = abs(p["price"] - c["avg_price"])
+            new_min = min(c["min_price"], p["price"])
+            new_max = max(c["max_price"], p["price"])
+            if dist <= rect_tolerance and (new_max - new_min) <= rect_max_spread and dist < best_dist:
+                best_dist = dist
+                best_rc = c
+        if best_rc is not None:
+            best_rc["points"].append(p)
+            best_rc["prices"].append(p["price"])
+            best_rc["avg_price"] = sum(best_rc["prices"]) / len(best_rc["prices"])
+            best_rc["min_price"] = min(best_rc["min_price"], p["price"])
+            best_rc["max_price"] = max(best_rc["max_price"], p["price"])
+            best_rc["min_time"] = min(best_rc["min_time"], p["time"])
+            best_rc["max_time"] = max(best_rc["max_time"], p["time"])
+            if p["type"] == "low":
+                best_rc["low_bounces"] += 1
+            else:
+                best_rc["high_bounces"] += 1
+        else:
             rect_clusters.append({
                 "points": [p],
                 "prices": [p["price"]],
@@ -393,12 +442,22 @@ def detect_support_resistance(
                 "high_bounces": 1 if p["type"] == "high" else 0,
             })
 
-    # 3. Rectangle zone detection (Spread > 8.0, bounces >= rect_min_bounces)
+    highs = df["high"].values.astype(float)
+    lows = df["low"].values.astype(float)
+    closes = df["close"].values.astype(float)
+    timestamps = [
+        int(idx.timestamp()) if hasattr(idx, "timestamp") else int(pd.to_datetime(idx).timestamp())
+        for idx in df.index
+    ]
+    _enrich_clusters_with_wicks(
+        rect_clusters, highs, lows, closes, timestamps, swing_window, rect_tolerance, rect_max_spread
+    )
+
     candidate_rects: List[Dict[str, Any]] = []
     for idx, c in enumerate(rect_clusters):
         bounces = len(c["points"])
         spread = c["max_price"] - c["min_price"]
-        if bounces >= rect_min_bounces and spread > min(8.0, line_max_spread):
+        if bounces >= rect_min_bounces and spread > line_max_spread and spread <= rect_max_spread:
             min_p = round(c["min_price"], 2)
             max_p = round(c["max_price"], 2)
             avg_p = round(c["avg_price"], 2)
@@ -410,14 +469,13 @@ def detect_support_resistance(
             if c["low_bounces"] > 0 and c["high_bounces"] > 0:
                 role = f"S/R Flip ({'Support' if is_support else 'Resistance'})"
 
-            # Dynamic Visibility & Thickness Scaling for S&R Zones (4x to 8x+)
-            t_factor = min(max((bounces - 2) / 6.0, 0.0), 1.0)
-            stroke_op = round(0.30 + t_factor * 0.70, 2)
-            fill_op = round(0.05 + t_factor * 0.25, 2)
-            w = round(1.0 + t_factor * 2.8, 1)
+            dir_bias, level_color = _direction_bias_and_color(c["low_bounces"], c["high_bounces"])
 
-            # Analyze touch distribution: Upper Line vs Lower Line vs Middle
-            # The line with the majority of touches is highlighted in Yellow (#ffd700) to signify it is stronger!
+            t_factor = min(max((bounces - 2) / 6.0, 0.0), 1.0)
+            stroke_op = round(0.40 + t_factor * 0.60, 2)
+            fill_op = round(0.08 + t_factor * 0.22, 2)
+            w = round(1.2 + t_factor * 2.6, 1)
+
             upper_touches = sum(1 for p in c["points"] if p["price"] >= (min_p + 0.55 * spread))
             lower_touches = sum(1 for p in c["points"] if p["price"] <= (min_p + 0.45 * spread))
             middle_touches = max(0, bounces - upper_touches - lower_touches)
@@ -439,7 +497,10 @@ def detect_support_resistance(
                 "time2": last_time + future_extension_sec,
                 "price1": max_p,
                 "price2": min_p,
-                "color": "#ffffff",
+                "color": level_color,
+                "direction_bias": dir_bias,
+                "low_bounces": c["low_bounces"],
+                "high_bounces": c["high_bounces"],
                 "width": w,
                 "opacity": stroke_op,
                 "fill_opacity": fill_op,
@@ -460,47 +521,34 @@ def detect_support_resistance(
                 "lower_bounces": lower_touches,
                 "middle_bounces": middle_touches,
                 "stronger_line": stronger_line,
-                "upper_color": "#ffd700" if stronger_line == "upper" else "#ffffff",
-                "lower_color": "#ffd700" if stronger_line == "lower" else "#ffffff",
+                "upper_color": "#ffd700" if stronger_line == "upper" else level_color,
+                "lower_color": "#ffd700" if stronger_line == "lower" else level_color,
                 "upper_width": round(w * 1.15, 1) if stronger_line == "upper" else round(max(1.5, w * 0.75), 1),
                 "lower_width": round(w * 1.15, 1) if stronger_line == "lower" else round(max(1.5, w * 0.75), 1),
             })
 
+    # Combine lines & rectangles, prioritize nearest to current_price (no 5+5 split)
+    all_candidates = candidate_rects + candidate_lines
     if cur_p is not None:
-        candidate_rects.sort(
-            key=lambda s: (
-                1 if abs(s["avg_price"] - cur_p) <= 750.0 else 0,
-                s["bounces"] - min(abs(s["avg_price"] - cur_p) / 140.0, 10.0),
-            ),
-            reverse=True,
-        )
+        all_candidates.sort(key=lambda s: (abs(s["avg_price"] - cur_p), -s["bounces"], s["spread"]))
     else:
-        candidate_rects.sort(key=lambda s: s["bounces"], reverse=True)
+        all_candidates.sort(key=lambda s: (-s["bounces"], s["spread"]))
 
-    # 4. Filter Rectangles with >= 7x flips:
-    # Major >=7x flip zones are given priority as rectangles.
-    filtered_rects: List[Dict[str, Any]] = []
-    if max_rects > 0:
-        for rect in candidate_rects:
-            clash_rect = any(abs(rect["avg_price"] - f["avg_price"]) < min_price_gap for f in filtered_rects)
-            if not clash_rect:
-                filtered_rects.append(rect)
-                if len(filtered_rects) >= max_rects:
-                    break
+    selected: List[Dict[str, Any]] = []
+    for item in all_candidates:
+        if item["type"] == "line":
+            inside_rect = any(
+                (r["min_price"] - 1.0) <= item["avg_price"] <= (r["max_price"] + 1.0)
+                for r in selected if r.get("type") == "rect"
+            )
+            if inside_rect:
+                continue
+        if any(abs(item["avg_price"] - s["avg_price"]) < min_price_gap for s in selected):
+            continue
+        selected.append(item)
+        if len(selected) >= max_total:
+            break
 
-    # 5. Remove any line that falls directly inside a selected >= 7x rectangle zone
-    # so the rectangle zone is clearly visible without duplicate lines cluttering it
-    final_lines: List[Dict[str, Any]] = []
-    for line in filtered_lines:
-        inside_rect = any(
-            (rect["min_price"] - 2.0) <= line["avg_price"] <= (rect["max_price"] + 2.0)
-            for rect in filtered_rects
-        )
-        if not inside_rect:
-            final_lines.append(line)
-
-    selected = final_lines + filtered_rects
-    selected.sort(key=lambda s: s["bounces"], reverse=True)
     return selected
 
 
@@ -509,19 +557,19 @@ def detect_local_support_resistance(
     major_levels: List[Dict[str, Any]],
     days_back: int = 10,
     swing_window: int = 2,
-    line_tolerance: float = 1.0,
-    line_max_spread: float = 2.0,
+    line_tolerance: float = 0.5,
+    line_max_spread: float = 1.0,
     min_bounces: int = 2,
-    max_local: int = 4,
-    min_price_gap: float = 12.0,
-    major_clash_gap: float = 12.0,
+    max_local: int = 3,
+    min_price_gap: float = 8.0,
+    major_clash_gap: float = 8.0,
     future_candles: int = 100,
     current_price: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """
     Detects short-term Local Support and Resistance lines over recent trading days (last 10 days).
-    Uses a fast 2-bar pivot window, real-time trailing edge detection, and strict +/- 1.0 pt tolerance
-    (max spread <= 2.0 pts, max 4 clean local lines).
+    Uses a 2-bar pivot window, strict ±0.5 pt tolerance (max spread <= 1.0 pt), min 2 bounces,
+    and returns the nearest 3 local S&R lines to live price.
     """
     if df_5m is None or df_5m.empty:
         return []
@@ -565,6 +613,8 @@ def detect_local_support_resistance(
             if c["low_bounces"] > 0 and c["high_bounces"] > 0:
                 role = "Local S/R"
 
+            dir_bias, level_color = _direction_bias_and_color(c["low_bounces"], c["high_bounces"])
+
             # Dynamic Visibility & Thickness Scaling for Local Lines (2x to 8x+)
             t_factor = min(max((bounces - 2) / 6.0, 0.0), 1.0)
             stroke_op = round(0.45 + t_factor * 0.50, 2)
@@ -577,7 +627,10 @@ def detect_local_support_resistance(
                 "time2": last_time + future_extension_sec,
                 "price1": avg_p,
                 "price2": avg_p,
-                "color": "#cbd5e1",  # Off-White line
+                "color": level_color,
+                "direction_bias": dir_bias,
+                "low_bounces": c["low_bounces"],
+                "high_bounces": c["high_bounces"],
                 "width": w,
                 "opacity": stroke_op,
                 "remark": f"{role} ({bounces}x) ₹{avg_p:.2f}",
@@ -595,7 +648,7 @@ def detect_local_support_resistance(
 
     if cur_p is not None:
         candidate_lines.sort(
-            key=lambda s: (-(s["bounces"] - min(abs(s["avg_price"] - cur_p) / 180.0, 2.0)), -s["spread"]),
+            key=lambda s: (abs(s["avg_price"] - cur_p), -s["bounces"], s["spread"]),
         )
     else:
         candidate_lines.sort(key=lambda s: (s["bounces"], -s["spread"]), reverse=True)
@@ -916,10 +969,13 @@ def combine_multi_period_sr(
             w = round(min(max(float(x.get("width", 2.0)) for x in c_items) + (1.0 if is_confluence else 0.0), 5.0), 1)
             time1 = min(x.get("time1", 0) for x in c_items)
             time2 = max(x.get("time2", 0) for x in c_items)
+            low_b = sum(int(x.get("low_bounces", 0)) for x in c_items)
+            high_b = sum(int(x.get("high_bounces", 0)) for x in c_items)
+            dir_bias, level_color = _direction_bias_and_color(low_b, high_b)
 
             if is_rect:
-                min_p = round(min(float(x.get("min_price", comb_p - 4.0)) for x in c_items), 2)
-                max_p = round(max(float(x.get("max_price", comb_p + 4.0)) for x in c_items), 2)
+                min_p = round(min(float(x.get("min_price", comb_p - 1.0)) for x in c_items), 2)
+                max_p = round(max(float(x.get("max_price", comb_p + 1.0)) for x in c_items), 2)
                 merged_levels.append({
                     "id": f"sr_multi_rect_{int(min_p)}_{int(max_p)}_{idx}",
                     "type": "rect",
@@ -927,7 +983,10 @@ def combine_multi_period_sr(
                     "time2": time2,
                     "price1": max_p,
                     "price2": min_p,
-                    "color": "#ffffff",
+                    "color": level_color,
+                    "direction_bias": dir_bias,
+                    "low_bounces": low_b,
+                    "high_bounces": high_b,
                     "width": w,
                     "opacity": 1.0,
                     "fill_opacity": 0.16,
@@ -959,7 +1018,10 @@ def combine_multi_period_sr(
                     "time2": time2,
                     "price1": comb_p,
                     "price2": comb_p,
-                    "color": "#cbd5e1" if all_local else "#ffffff",
+                    "color": level_color,
+                    "direction_bias": dir_bias,
+                    "low_bounces": low_b,
+                    "high_bounces": high_b,
                     "width": w,
                     "opacity": max((float(x.get("opacity", 0.5)) for x in c_items), default=0.5) if all_local else 1.0,
                     "remark": f"{role_label} ({comb_bounces}x) ₹{comb_p:.2f}",
@@ -980,71 +1042,50 @@ def combine_multi_period_sr(
 
     merged_supp = _cluster_side(supports, is_support=True)
     merged_res = _cluster_side(resistances, is_support=False)
+    combined_all = merged_supp + merged_res
 
-    def _side_rank(x: Dict[str, Any]) -> tuple:
-        if current_price is not None:
-            dist = abs(x.get("avg_price", current_price) - current_price)
-            in_active = 1 if dist <= 650.0 else 0
-            dist_pen = min(dist / 120.0, 12.0)
-        else:
-            in_active = 1
-            dist_pen = 0.0
+    def _nearest_rank(x: Dict[str, Any]) -> tuple:
+        dist = abs(x.get("avg_price", current_price) - current_price) if current_price is not None else 0.0
         t_cnt = int(x.get("tag_count", 1))
-        meets_conf = 1 if t_cnt >= require_min_tags else 0
-        eff_score = (t_cnt * 2.5) + x.get("bounces", 0) - dist_pen
-        return (in_active, meets_conf, t_cnt, eff_score, x.get("bounces", 0))
+        meets_conf = 0 if t_cnt >= require_min_tags else 1
+        return (meets_conf, dist, -x.get("bounces", 0))
 
-    merged_supp.sort(key=_side_rank, reverse=True)
-    merged_res.sort(key=_side_rank, reverse=True)
-
-    # Filter strictly to true multi-period confluences when enough exist (>= 2 per side)
-    conf_supp = [x for x in merged_supp if int(x.get("tag_count", 1)) >= require_min_tags]
-    conf_res = [x for x in merged_res if int(x.get("tag_count", 1)) >= require_min_tags]
-
-    final_supp = conf_supp[:max_support] if len(conf_supp) >= 2 else (conf_supp + [x for x in merged_supp if x not in conf_supp][:max(0, 3 - len(conf_supp))])[:max_support]
-    final_res = conf_res[:max_resistance] if len(conf_res) >= 2 else (conf_res + [x for x in merged_res if x not in conf_res][:max(0, 3 - len(conf_res))])[:max_resistance]
-    all_final = final_supp + final_res
-
-    rects = [x for x in all_final if x.get("type") == "rect"]
-    lines = [x for x in all_final if x.get("type") != "rect"]
-    if len(rects) > max_rects:
-        rects = rects[:max_rects]
-    all_final = rects + lines
-    if len(all_final) > max_total:
-        all_final = all_final[:max_total]
-    return all_final
+    combined_all.sort(key=_nearest_rank)
+    selected: List[Dict[str, Any]] = []
+    for item in combined_all:
+        if any(abs(item.get("avg_price", 0.0) - s.get("avg_price", 0.0)) < 6.0 for s in selected):
+            continue
+        selected.append(item)
+        if len(selected) >= max_total:
+            break
+    return selected
 
 
 
 def calculate_sr_periods(
     df_5m: pd.DataFrame,
     current_price: Optional[float] = None,
-    max_support: int = 4,
-    max_resistance: int = 4,
-    max_rects: int = 3,
-    rect_min_bounces: int = 6,
+    max_support: int = 10,
+    max_resistance: int = 10,
+    max_rects: int = 10,
+    rect_min_bounces: int = 4,
     include_local: bool = True,
-    max_local: int = 4,
+    max_local: int = 3,
     days_back: int = 10,
-    max_total: int = 12,
+    max_total: int = 10,
     future_candles: int = 100,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
-    Calculates Support & Resistance levels for both:
-    - 1 Month: Rolling last 20 trading days (Major levels in Pure White #ffffff)
-    - 2 Months: Rolling last 40-45 trading days (Major levels in Pure White #ffffff)
-    - Plus Local S&R: Rolling last 5-7 trading days (Local levels in Off-White #cbd5e1)
-    
-    Strictly enforces limits to generate only a few clean lines of support and resistance:
-    - Max 4 Resistances (above price)
-    - Max 4 Supports (below price)
-    - Max 3 Rectangles (only >= 6x bounces)
-    - Max 4 Local lines (recent 5-7 days)
-    - Strictly limited to Max 8 to 10 levels total on chart.
-    - Projects lines forward through current candle + next 100 candles.
+    Calculates Support & Resistance levels per monthly horizon:
+    - 1M (last 20 days): Line min 3 touches (±0.5pt), Rect min 4 touches (±1.0pt)
+    - 2M (last 45 days): Line min 3 touches (±0.5pt), Rect min 4 touches (±1.0pt)
+    - 3M (last 65 days): Line min 4 touches (±0.75pt), Rect min 5 touches (±1.1pt)
+    - 4M (last 90 days): Line min 6 touches (±0.75pt), Rect min 7 touches (±1.2pt)
+    - Local S&R: Nearest 3 lines (min 2 touches, ±0.5pt)
+    - Top 10 nearest levels to live price per period.
     """
     if df_5m is None or df_5m.empty:
-        return {"1m": [], "2m": [], "major_1m": [], "major_2m": [], "local_1m": [], "local_2m": []}
+        return {"1m": [], "2m": [], "3m": [], "4m": [], "1_2m": [], "1_2_3m": [], "all": [], "combined": [], "major_1m": [], "major_2m": [], "major_3m": [], "major_4m": [], "local_1m": [], "local_2m": [], "local": []}
 
     cur_p = current_price
     if cur_p is None and df_5m is not None and not df_5m.empty and "close" in df_5m:
@@ -1055,66 +1096,86 @@ def calculate_sr_periods(
 
     unique_days = sorted(df_5m.index.normalize().unique())
 
-    # 1 Month (last 20 trading days)
+    # 1 Month (last 20 trading days): Line >= 3 (±0.5), Rect >= 4 (±1.0)
     days_1m = unique_days[-20:] if len(unique_days) >= 20 else unique_days
     df_1m = df_5m[df_5m.index.normalize().isin(days_1m)].copy()
     major_1m = detect_support_resistance(
         df_1m,
         current_price=cur_p,
-        max_support=max_support,
-        max_resistance=max_resistance,
-        max_rects=max_rects,
-        rect_min_bounces=rect_min_bounces,
+        line_tolerance=0.5,
+        line_max_spread=1.0,
+        line_min_bounces=3,
+        rect_tolerance=1.0,
+        rect_max_spread=2.0,
+        rect_min_bounces=4,
+        max_total=max_total,
         future_candles=future_candles,
         origin_tag="1M",
     )
 
-    # 2 Months (last 45 trading days)
+    # 2 Months (last 45 trading days): Line >= 3 (±0.5), Rect >= 4 (±1.0)
     days_2m = unique_days[-45:] if len(unique_days) >= 45 else unique_days
     df_2m = df_5m[df_5m.index.normalize().isin(days_2m)].copy()
     major_2m = detect_support_resistance(
         df_2m,
         current_price=cur_p,
-        max_support=max_support,
-        max_resistance=max_resistance,
-        max_rects=max_rects,
-        rect_min_bounces=rect_min_bounces,
+        line_tolerance=0.5,
+        line_max_spread=1.0,
+        line_min_bounces=3,
+        rect_tolerance=1.0,
+        rect_max_spread=2.0,
+        rect_min_bounces=4,
+        max_total=max_total,
         future_candles=future_candles,
         origin_tag="2M",
     )
 
-    # 3 Months (last 65 trading days)
+    # 3 Months (last 65 trading days): Line >= 4 (±0.75), Rect >= 5 (±1.1)
     days_3m = unique_days[-65:] if len(unique_days) >= 65 else unique_days
     df_3m = df_5m[df_5m.index.normalize().isin(days_3m)].copy()
     major_3m = detect_support_resistance(
         df_3m,
         current_price=cur_p,
-        max_support=max_support,
-        max_resistance=max_resistance,
-        max_rects=max_rects,
-        rect_min_bounces=rect_min_bounces,
+        line_tolerance=0.75,
+        line_max_spread=1.5,
+        line_min_bounces=4,
+        rect_tolerance=1.1,
+        rect_max_spread=2.2,
+        rect_min_bounces=5,
+        max_total=max_total,
         future_candles=future_candles,
         origin_tag="3M",
     )
 
-    # 4 Months (last 90 trading days / full 4-month history)
+    # 4 Months (last 90 trading days): Line >= 6 (±0.75), Rect >= 7 (±1.2)
     days_4m = unique_days[-90:] if len(unique_days) >= 90 else unique_days
     df_4m = df_5m[df_5m.index.normalize().isin(days_4m)].copy()
     major_4m = detect_support_resistance(
         df_4m,
         current_price=cur_p,
-        max_support=max_support,
-        max_resistance=max_resistance,
-        max_rects=max_rects,
-        rect_min_bounces=rect_min_bounces,
+        line_tolerance=0.75,
+        line_max_spread=1.5,
+        line_min_bounces=6,
+        rect_tolerance=1.2,
+        rect_max_spread=2.4,
+        rect_min_bounces=7,
+        max_total=max_total,
         future_candles=future_candles,
         origin_tag="4M",
     )
 
-    # Local S&R (last 10 trading days, real-time 2-bar window & strict ±1-2.5pt tolerance)
+    # Local S&R (last 10 trading days, min 2 bounces, ±0.5pt tolerance, nearest 3 lines)
     if include_local and max_local > 0:
         local_pool = detect_local_support_resistance(
-            df_5m, [], days_back=days_back, max_local=max_local + 4, future_candles=future_candles, current_price=cur_p
+            df_5m,
+            [],
+            days_back=days_back,
+            line_tolerance=0.5,
+            line_max_spread=1.0,
+            min_bounces=2,
+            max_local=max_local + 5,
+            future_candles=future_candles,
+            current_price=cur_p,
         )
     else:
         local_pool = []
@@ -1125,7 +1186,7 @@ def calculate_sr_periods(
         non_clash = [
             copy.deepcopy(loc)
             for loc in local_pool
-            if not any(abs(loc["avg_price"] - m["avg_price"]) < 10.0 for m in majors)
+            if not any(abs(loc["avg_price"] - m["avg_price"]) < 6.0 for m in majors)
         ][:max_local]
         return list(majors) + non_clash
 
@@ -1201,14 +1262,14 @@ def update_or_get_sr_levels(
     current_price: Optional[float] = None,
     force: bool = False,
     now_dt: Optional[datetime] = None,
-    max_support: int = 4,
-    max_resistance: int = 4,
-    max_rects: int = 3,
-    rect_min_bounces: int = 6,
+    max_support: int = 10,
+    max_resistance: int = 10,
+    max_rects: int = 10,
+    rect_min_bounces: int = 4,
     include_local: bool = True,
-    max_local: int = 4,
+    max_local: int = 3,
     days_back: int = 10,
-    max_total: int = 12,
+    max_total: int = 10,
     future_candles: int = 100,
     filepath: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -1268,15 +1329,12 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v5_strict_tol1_0"
+            cached_data.get("algo_version") == "v6_month_precision"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
-            and c_lim.get("max_support") == max_support
-            and c_lim.get("max_resistance") == max_resistance
-            and c_lim.get("max_rects") == max_rects
+            and c_lim.get("max_total") == max_total
             and c_lim.get("max_local") == max_local
-            and c_lim.get("rect_min_bounces") == rect_min_bounces
         ):
             cached_data["mode"] = "24h_live_updated"
             cached_data["is_within_window"] = True
@@ -1299,7 +1357,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v5_strict_tol1_0",
+        "algo_version": "v6_month_precision",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
