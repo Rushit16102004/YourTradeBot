@@ -3303,28 +3303,12 @@
       }, 3600);
     }
 
-    // 4. Before / After Interactive Slider
-    const baRange = document.getElementById('ba-range-input');
-    const baBefore = document.getElementById('ba-before-layer');
-    const baDivider = document.getElementById('ba-divider');
-    if (baRange && baBefore && baDivider) {
-      baRange.addEventListener('input', function () {
-        const pct = `${this.value}%`;
-        baBefore.style.width = pct;
-        baDivider.style.left = pct;
-      });
-    }
-
-    // 5. Scroll Progress Glow Bar & Floating Quick-Launch Pill
+    // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');
-    const floatBtn = document.getElementById('floating-quick-launch');
     window.addEventListener('scroll', function () {
       const docH = document.documentElement.scrollHeight - window.innerHeight;
       if (scrollBar && docH > 0) {
         scrollBar.style.width = `${Math.min(100, (window.scrollY / docH) * 100).toFixed(1)}%`;
-      }
-      if (floatBtn) {
-        floatBtn.classList.toggle('is-visible', window.scrollY > 460);
       }
     }, { passive: true });
 

@@ -72,7 +72,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Terminal 1 Master Stylesheet (World's Best Animated UI/UX) -->
-    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_01">
+    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_02">
 </head>
 <body>
     <!-- Top Scroll Progress Glow Bar -->
@@ -847,15 +847,59 @@
             </div>
         </section>
 
+        <!-- Interactive Trading AI Demo + SEO FAQ -->
+        <section id="ai-sandbox" class="section">
+            <div class="section-header">
+                <span class="section-tag">Interactive Trading AI Preview</span>
+                <h2 class="section-title">Test the Grounded Trading AI Copilot</h2>
+                <p class="section-desc">Click any prompt below to preview how YourTradeBot synthesizes Auto S&amp;R, Option Chain OI, 50-Stock Breadth, and Verified Macro News.</p>
+            </div>
+            <div class="ai-sandbox-card">
+                <div class="ai-sandbox-prompts">
+                    <button type="button" class="ai-demo-btn active" onclick="runAIDemoPrompt(0, this)">🎯 Nearest S&amp;R Confluence?</button>
+                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(1, this)">📊 Option Chain OI &amp; Breadth?</button>
+                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(2, this)">📰 Macro News Sentiment?</button>
+                </div>
+                <div class="ai-sandbox-output">
+                    <div class="ai-sandbox-head">
+                        <span>🤖 YourTradeBot Trading AI</span>
+                        <span class="ai-ground-tag">Strict Level Grounding • Verified Sources Only</span>
+                    </div>
+                    <pre id="ai-demo-typed" class="ai-demo-typed"></pre>
+                </div>
+            </div>
+        </section>
+
+        <section id="faq" class="section">
+            <div class="section-header">
+                <span class="section-tag">Trading AI &amp; Platform FAQ</span>
+                <h2 class="section-title">Frequently Asked Questions</h2>
+            </div>
+            <div class="t1-faq-list">
+                <details class="t1-faq-item" open>
+                    <summary>What makes YourTradeBot different from standard Trading AI bots?</summary>
+                    <p>YourTradeBot uses <strong>Strict Level Grounding</strong> and a <strong>Trusted-News Whitelist</strong> (Economic Times, Moneycontrol, Reuters, Bloomberg, NSE/RBI) so the AI never invents fake price levels or repeats social-media rumors.</p>
+                </details>
+                <details class="t1-faq-item">
+                    <summary>How does Automated Support &amp; Resistance Confluence work?</summary>
+                    <p>It scans 1M, 2M, 3M, and 4M NIFTY 50 candles to detect exact horizontal lines and zone rectangles with 10-point minimum spacing, coloring levels Green when price historically bounced up and Red when price rejected down.</p>
+                </details>
+                <details class="t1-faq-item">
+                    <summary>Is YourTradeBot free without a Demat broker API key?</summary>
+                    <p>Yes. Click <strong>Try Free Without Registration</strong> to enter Live Guest Mode immediately with real-time NIFTY 50 charts, indicators, S&amp;R levels, and AI Copilot.</p>
+                </details>
+            </div>
+        </section>
+
         <!-- =====================================================================
-             8. Contact Developer & Support Terminal
+             Final Section: Contact Developer & Feedback Form
              ===================================================================== -->
         <section id="contact" class="section">
             <div class="section-header">
-                <span class="section-tag">Direct Support &amp; Community</span>
+                <span class="section-tag">Direct Support &amp; Feedback</span>
                 <h2 class="section-title">Connect With The Developer</h2>
                 <p class="section-desc">
-                    Have questions about the algorithm, need help setting up, or want to suggest a new indicator? We're here to help you succeed.
+                    Have questions about the platform, need help setting up, or want to share feedback? Message us directly below.
                 </p>
             </div>
 
@@ -895,7 +939,7 @@
                             <input type="text" id="contact-email" class="form-control" placeholder="e.g. rahul@gmail.com / 9876543210">
                         </div>
                         <div class="form-group">
-                            <label for="contact-msg">Message or Question</label>
+                            <label for="contact-msg">Message or Feedback</label>
                             <textarea id="contact-msg" class="form-control" placeholder="Tell us how we can help or what feature you'd like to see..." required></textarea>
                         </div>
                         <button type="submit" id="btn-contact-submit" class="btn-submit-contact">
@@ -905,76 +949,7 @@
                 </div>
             </div>
         </section>
-
-        <!-- Interactive Trading AI Demo + Before/After Comparison + SEO FAQ -->
-        <section id="ai-sandbox" class="section">
-            <div class="section-header">
-                <span class="section-tag">Interactive Trading AI Preview</span>
-                <h2 class="section-title">Test the Grounded Trading AI Copilot</h2>
-                <p class="section-desc">Click any prompt below to preview how YourTradeBot synthesizes Auto S&amp;R, Option Chain OI, 50-Stock Breadth, and Verified Macro News.</p>
-            </div>
-            <div class="ai-sandbox-card">
-                <div class="ai-sandbox-prompts">
-                    <button type="button" class="ai-demo-btn active" onclick="runAIDemoPrompt(0, this)">🎯 Nearest S&amp;R Confluence?</button>
-                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(1, this)">📊 Option Chain OI &amp; Breadth?</button>
-                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(2, this)">📰 Macro News Sentiment?</button>
-                </div>
-                <div class="ai-sandbox-output">
-                    <div class="ai-sandbox-head">
-                        <span>🤖 YourTradeBot Trading AI</span>
-                        <span class="ai-ground-tag">Strict Level Grounding • Verified Sources Only</span>
-                    </div>
-                    <pre id="ai-demo-typed" class="ai-demo-typed"></pre>
-                </div>
-            </div>
-        </section>
-
-        <section id="before-after" class="section">
-            <div class="section-header">
-                <span class="section-tag">Visual Edge Comparison</span>
-                <h2 class="section-title">Plain Broker Chart vs. YourTradeBot Terminal</h2>
-                <p class="section-desc">Drag the slider left or right to compare naked candles against automated 4-month S&amp;R, Trap Radar, and quantitative overlays.</p>
-            </div>
-            <div class="ba-slider-wrap" id="ba-slider-wrap">
-                <img src="/static/images/screenshots/shot2_sr_confluence.png" alt="YourTradeBot Quant Terminal with Auto S&R" class="ba-img-after">
-                <div class="ba-before-layer" id="ba-before-layer">
-                    <img src="/static/images/screenshots/shot2_sr_confluence.png" alt="Plain Broker Chart" class="ba-img-before">
-                    <span class="ba-label ba-label-left">Plain Broker Chart</span>
-                </div>
-                <span class="ba-label ba-label-right">YourTradeBot Quant AI</span>
-                <div class="ba-divider" id="ba-divider">
-                    <div class="ba-handle">⇆</div>
-                </div>
-                <input type="range" min="5" max="95" value="50" class="ba-range-input" id="ba-range-input" aria-label="Compare Plain Chart vs YourTradeBot">
-            </div>
-        </section>
-
-        <section id="faq" class="section">
-            <div class="section-header">
-                <span class="section-tag">Trading AI &amp; Platform FAQ</span>
-                <h2 class="section-title">Frequently Asked Questions</h2>
-            </div>
-            <div class="t1-faq-list">
-                <details class="t1-faq-item" open>
-                    <summary>What makes YourTradeBot different from standard Trading AI bots?</summary>
-                    <p>YourTradeBot uses <strong>Strict Level Grounding</strong> and a <strong>Trusted-News Whitelist</strong> (Economic Times, Moneycontrol, Reuters, Bloomberg, NSE/RBI) so the AI never invents fake price levels or repeats social-media rumors.</p>
-                </details>
-                <details class="t1-faq-item">
-                    <summary>How does Automated Support &amp; Resistance Confluence work?</summary>
-                    <p>It scans 1M, 2M, 3M, and 4M NIFTY 50 candles to detect exact horizontal lines and zone rectangles with 10-point minimum spacing, coloring levels Green when price historically bounced up and Red when price rejected down.</p>
-                </details>
-                <details class="t1-faq-item">
-                    <summary>Is YourTradeBot free without a Demat broker API key?</summary>
-                    <p>Yes. Click <strong>Try Free Without Registration</strong> to enter Live Guest Mode immediately with real-time NIFTY 50 charts, indicators, S&amp;R levels, and AI Copilot.</p>
-                </details>
-            </div>
-        </section>
     </main>
-
-    <!-- Floating Quick-Launch Pill (Visible after scrolling past Hero) -->
-    <button type="button" id="floating-quick-launch" class="floating-quick-launch" onclick="launchGuestMode()">
-        ⚡ Launch Free Terminal ➜
-    </button>
 
     <!-- 9. Footer -->
     <footer class="footer">
@@ -1205,6 +1180,6 @@
 
     <!-- Master Interactive Scripts -->
     <script src="/static/js/terminal_1_bg.js?v=20261127_13"></script>
-    <script src="/static/js/terminal_1.js?v=20261215_01"></script>
+    <script src="/static/js/terminal_1.js?v=20261215_02"></script>
 </body>
 </html>
