@@ -345,21 +345,20 @@
             display: inline-flex;
             align-items: center;
             gap: 5px;
-            background: rgba(15, 23, 42, 0.72);
-            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(15, 23, 42, 0.86);
+            border: 1px solid rgba(255, 255, 255, 0.18);
             border-radius: 999px;
-            padding: 3px 9px;
+            padding: 3px 10px;
             font-size: 12px;
             font-weight: 600;
             color: #e2e8f0;
             cursor: pointer;
-            backdrop-filter: blur(4px);
-            transition: all 0.15s ease;
+            transition: border-color 0.15s ease, background 0.15s ease;
             line-height: 1.2;
         }
         .ind-collapse-pill:hover {
             border-color: rgba(56, 189, 248, 0.65);
-            background: rgba(15, 23, 42, 0.9);
+            background: rgba(15, 23, 42, 0.96);
         }
         .ind-collapse-pill svg {
             width: 12px;
@@ -370,8 +369,8 @@
             transform: rotate(180deg);
         }
         .ind-tag-pill {
-            background: rgba(10, 15, 30, 0.68) !important;
-            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            background: rgba(10, 15, 30, 0.84) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
             border-radius: 999px;
             padding: 3px 9px;
             font-size: 11px;
@@ -379,8 +378,7 @@
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            backdrop-filter: blur(4px) !important;
-            transition: all 0.15s ease;
+            transition: border-color 0.15s ease, background 0.15s ease;
             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
         }
         .ind-tag-pill.is-hidden-ind {
