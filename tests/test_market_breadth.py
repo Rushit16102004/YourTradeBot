@@ -1,19 +1,16 @@
 import pytest
 import numpy as np
 import pandas as pd
-from broker.nifty50_volume_aggregator import OFFICIAL_NIFTY_50_STOCKS, Nifty50VolumeAggregator
+from broker.nifty50_volume_aggregator import DEFAULT_OFFICIAL_NIFTY_50_STOCKS, Nifty50VolumeAggregator
 
 
 def test_official_nifty_50_constituents_count():
-    assert len(OFFICIAL_NIFTY_50_STOCKS) == 50
+    assert len(DEFAULT_OFFICIAL_NIFTY_50_STOCKS) == 50
     # No duplicate tickers
-    assert len(set(OFFICIAL_NIFTY_50_STOCKS)) == 50
-    # Ensure invalid tickers are completely removed
-    for invalid in ["BSE", "ETERNAL", "TMPV", "MAXHEALTH"]:
-        assert invalid not in OFFICIAL_NIFTY_50_STOCKS
-    # Ensure key constituents are present
-    for valid in ["TATAMOTORS", "WIPRO", "BPCL", "BRITANNIA", "HEROMOTOCO", "INDUSINDBK"]:
-        assert valid in OFFICIAL_NIFTY_50_STOCKS
+    assert len(set(DEFAULT_OFFICIAL_NIFTY_50_STOCKS)) == 50
+    # Ensure current rebalanced NIFTY 50 constituents are present
+    for valid in ["RELIANCE", "HDFCBANK", "ICICIBANK", "ETERNAL", "BEL", "TRENT", "TMPV", "JIOFIN"]:
+        assert valid in DEFAULT_OFFICIAL_NIFTY_50_STOCKS
 
 
 def test_market_breadth_strictly_sums_to_50_and_100_pct():
@@ -37,7 +34,7 @@ def test_market_breadth_strictly_sums_to_50_and_100_pct():
 
 def test_market_breadth_calculation_with_simulated_nans():
     # Simulate a scenario where 8 stocks are NaN, 25 are up, 17 are down
-    tickers = [s + ".NS" for s in OFFICIAL_NIFTY_50_STOCKS]
+    tickers = [s + ".NS" for s in DEFAULT_OFFICIAL_NIFTY_50_STOCKS]
     opens = [100.0] * 50
     closes = [105.0] * 25 + [95.0] * 17 + [float("nan")] * 8
 

@@ -114,7 +114,7 @@ TRUSTED_NEWS_SOURCES = [
     "press trust of india",
 ]
 TRUSTED_SOURCE_REGEX = re.compile(
-    r"\b(mint|cnbc|pti|ani|nse|bse|sebi|rbi|pib|wsj)\b",
+    r"\b(mint|cnbc|pti|ani|bbc|nse|bse|sebi|rbi|pib|wsj)\b",
     re.IGNORECASE,
 )
 

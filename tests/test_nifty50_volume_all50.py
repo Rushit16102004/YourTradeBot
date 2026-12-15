@@ -1,6 +1,9 @@
 import unittest
 import pandas as pd
-from broker.nifty50_volume_aggregator import Nifty50VolumeAggregator, OFFICIAL_NIFTY_50_STOCKS, NIFTY_50_TICKERS
+from broker.nifty50_volume_aggregator import Nifty50VolumeAggregator, DEFAULT_OFFICIAL_NIFTY_50_STOCKS
+
+OFFICIAL_NIFTY_50_STOCKS = DEFAULT_OFFICIAL_NIFTY_50_STOCKS
+NIFTY_50_TICKERS = [f"{s}.NS" for s in DEFAULT_OFFICIAL_NIFTY_50_STOCKS]
 
 class TestNifty50VolumeAll50(unittest.TestCase):
     def setUp(self):

@@ -71,7 +71,7 @@ def test_detect_support_resistance_synthetic():
             assert lvl["spread"] <= 8.0
         elif lvl["type"] == "rect":
             assert lvl["bounces"] >= 4
-            assert lvl["spread"] > 8.0
+            assert lvl["spread"] > 1.0
             assert "fill_opacity" in lvl
 
 

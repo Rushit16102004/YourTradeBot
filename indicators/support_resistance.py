@@ -527,27 +527,38 @@ def detect_support_resistance(
                 "lower_width": round(w * 1.15, 1) if stronger_line == "lower" else round(max(1.5, w * 0.75), 1),
             })
 
-    # Combine lines & rectangles, prioritize nearest to current_price (no 5+5 split)
+    # Combine lines & rectangles:
+    # 1. Deduplicate within min_price_gap, preferring stronger levels (higher bounces, rect over line)
+    # 2. Sort deduplicated levels nearest to current_price and take top max_total (no 5+5 split)
     all_candidates = candidate_rects + candidate_lines
-    if cur_p is not None:
-        all_candidates.sort(key=lambda s: (abs(s["avg_price"] - cur_p), -s["bounces"], s["spread"]))
-    else:
-        all_candidates.sort(key=lambda s: (-s["bounces"], s["spread"]))
+    all_candidates.sort(
+        key=lambda s: (
+            -s["bounces"],
+            0 if s["type"] == "rect" else 1,
+            abs(s["avg_price"] - cur_p) if cur_p is not None else 0.0,
+            s["spread"],
+        )
+    )
 
-    selected: List[Dict[str, Any]] = []
+    deduped: List[Dict[str, Any]] = []
     for item in all_candidates:
         if item["type"] == "line":
             inside_rect = any(
                 (r["min_price"] - 1.0) <= item["avg_price"] <= (r["max_price"] + 1.0)
-                for r in selected if r.get("type") == "rect"
+                for r in deduped if r.get("type") == "rect"
             )
             if inside_rect:
                 continue
-        if any(abs(item["avg_price"] - s["avg_price"]) < min_price_gap for s in selected):
+        if any(abs(item["avg_price"] - s["avg_price"]) < min_price_gap for s in deduped):
             continue
-        selected.append(item)
-        if len(selected) >= max_total:
-            break
+        deduped.append(item)
+
+    if cur_p is not None:
+        deduped.sort(key=lambda s: (abs(s["avg_price"] - cur_p), -s["bounces"], s["spread"]))
+    else:
+        deduped.sort(key=lambda s: (-s["bounces"], s["spread"]))
+
+    selected = deduped[:max_total]
 
     return selected
 
@@ -1341,7 +1352,7 @@ def update_or_get_sr_levels(
         c_fut = cached_data.get("future_candles", 100)
         c_lim = cached_data.get("limits", {})
         if (
-            cached_data.get("algo_version") == "v10_10pt_all4"
+            cached_data.get("algo_version") == "v11_10pt_rect_prio"
             and c_count == candle_count
             and c_ts == last_candle_ts
             and c_fut == future_candles
@@ -1369,7 +1380,7 @@ def update_or_get_sr_levels(
     )
 
     new_cache = {
-        "algo_version": "v10_10pt_all4",
+        "algo_version": "v11_10pt_rect_prio",
         "last_updated_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"),
         "last_updated_iso": now_ist.isoformat(),
         "updated_date": now_ist.strftime("%Y-%m-%d"),
@@ -1413,11 +1424,12 @@ def calculate_timeframe_sr(
     df: pd.DataFrame,
     timeframe: str = "5m",
     current_price: Optional[float] = None,
-    max_support: int = 4,
-    max_resistance: int = 4,
-    max_rects: int = 3,
+    max_support: int = 8,
+    max_resistance: int = 8,
+    max_rects: int = 8,
     include_local: bool = True,
-    max_local: int = 4,
+    max_local: int = 3,
+    max_total: int = 8,
 ) -> List[Dict[str, Any]]:
     """
     Computes Support & Resistance levels tailored specifically to each individual timeframe:
@@ -1512,6 +1524,7 @@ def calculate_timeframe_sr(
         max_support=max_support,
         max_resistance=max_resistance,
         max_rects=max_rects,
+        max_total=max_total,
         **params
     )
 
@@ -1525,21 +1538,8 @@ def calculate_timeframe_sr(
         )
         levels.extend(local_tf)
 
-    # Standardize colors and tags: Support = Green, Resistance = Red, Local = Soft Tint, Flip = White
     for l in levels:
         l["timeframe_tag"] = tf.upper()
-        is_supp = l.get("is_support", False)
-        role = l.get("role", "")
-        if "Flip" in role or "Breakout" in role:
-            l["color"] = "#ffffff"
-        elif l.get("is_local"):
-            l["color"] = "#86efac" if is_supp else "#fca5a5"
-        elif is_supp or "Support" in role:
-            l["color"] = "#22c55e"
-        elif not is_supp or "Resistance" in role:
-            l["color"] = "#ef4444"
-        else:
-            l["color"] = "#ffffff"
 
     return levels
 
