@@ -3268,5 +3268,96 @@
         cinemaFrame.style.transform = 'perspective(1200px) rotateY(0deg) rotateX(0deg)';
       });
     }
+    // 3. Hero Keyword Rotator + Mini AI Ticker + Sparkline Animation
+    const rotatorPhrases = [
+      'Trading AI Precision.',
+      'Auto S&R Confluence.',
+      'Institutional Trap Radar.',
+      '50-Stock Breadth & OI.'
+    ];
+    let rotIdx = 0;
+    const rotEl = document.getElementById('hero-rotator');
+    if (rotEl) {
+      setInterval(() => {
+        rotIdx = (rotIdx + 1) % rotatorPhrases.length;
+        rotEl.style.opacity = '0.25';
+        setTimeout(() => {
+          rotEl.textContent = rotatorPhrases[rotIdx];
+          rotEl.style.opacity = '1';
+        }, 180);
+      }, 3200);
+    }
+
+    const aiInsights = [
+      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
+      '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
+      'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.',
+      'Strict Level Grounding: zero fake prices or social rumors.'
+    ];
+    let aiMsgIdx = 0;
+    const aiMsgEl = document.getElementById('hlp-ai-msg');
+    if (aiMsgEl) {
+      setInterval(() => {
+        aiMsgIdx = (aiMsgIdx + 1) % aiInsights.length;
+        aiMsgEl.textContent = aiInsights[aiMsgIdx];
+      }, 3600);
+    }
+
+    // 4. Before / After Interactive Slider
+    const baRange = document.getElementById('ba-range-input');
+    const baBefore = document.getElementById('ba-before-layer');
+    const baDivider = document.getElementById('ba-divider');
+    if (baRange && baBefore && baDivider) {
+      baRange.addEventListener('input', function () {
+        const pct = `${this.value}%`;
+        baBefore.style.width = pct;
+        baDivider.style.left = pct;
+      });
+    }
+
+    // 5. Scroll Progress Glow Bar & Floating Quick-Launch Pill
+    const scrollBar = document.getElementById('t1-scroll-progress');
+    const floatBtn = document.getElementById('floating-quick-launch');
+    window.addEventListener('scroll', function () {
+      const docH = document.documentElement.scrollHeight - window.innerHeight;
+      if (scrollBar && docH > 0) {
+        scrollBar.style.width = `${Math.min(100, (window.scrollY / docH) * 100).toFixed(1)}%`;
+      }
+      if (floatBtn) {
+        floatBtn.classList.toggle('is-visible', window.scrollY > 460);
+      }
+    }, { passive: true });
+
+    // Initialize default AI Demo Prompt
+    if (typeof window.runAIDemoPrompt === 'function') {
+      window.runAIDemoPrompt(0);
+    }
   });
+
+  // Interactive Trading AI Sandbox Demo (Public Safe, Zero Admin Signals)
+  const AI_DEMO_REPLIES = [
+    "🎯 Auto S&R Confluence (Strict Grounding):\n• Nearest Support: ₹25,840.50 (6x bounces • Green UP bias)\n• Nearest Resistance: ₹25,965.00 (7x bounces • Red DOWN bias)\n• Spacing: Minimum 10pt filter active across 1M–4M horizons.",
+    "📊 Option Chain OI & 50-Stock Breadth:\n• NIFTY 50 Breadth: 28 Advances vs 22 Declines (Mild Bullish Fuel)\n• Derivatives: Max Put OI Support Wall & Max Call OI Ceiling tracked live.\n• Launch Live Guest Mode to inspect full strike-by-strike OI buildup.",
+    "📰 Real-Time Macro News Sentiment (Trusted Whitelist):\n• Active Sources: Economic Times, Moneycontrol, Reuters, Bloomberg, RBI/NSE only.\n• Social media & tip-sheet spam: 100% Blocked.\n• Status: Steady macro cues — trade confirmed S&R & structure levels."
+  ];
+  let aiTypeTimer = null;
+  window.runAIDemoPrompt = function (idx, btnEl) {
+    document.querySelectorAll('.ai-demo-btn').forEach((b, i) => {
+      b.classList.toggle('active', btnEl ? b === btnEl : i === idx);
+    });
+    const out = document.getElementById('ai-demo-typed');
+    if (!out) return;
+    if (aiTypeTimer) clearInterval(aiTypeTimer);
+    const fullText = AI_DEMO_REPLIES[idx] || AI_DEMO_REPLIES[0];
+    out.textContent = '';
+    let pos = 0;
+    aiTypeTimer = setInterval(() => {
+      pos += 3;
+      out.textContent = fullText.slice(0, pos);
+      if (pos >= fullText.length) {
+        clearInterval(aiTypeTimer);
+        aiTypeTimer = null;
+      }
+    }, 16);
+  };
 })();

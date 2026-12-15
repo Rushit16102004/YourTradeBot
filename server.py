@@ -377,6 +377,40 @@ except Exception as ex_live_exec:
     logger.warning("Could not mount live_execution router: %s", ex_live_exec)
 
 
+@app.get("/robots.txt")
+async def robots_txt():
+    """Allows Googlebot & search engines to index public Terminal 1 pages."""
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /admin\n"
+        "Disallow: /api/\n"
+        "Sitemap: https://yourtradebot.duckdns.org/sitemap.xml\n"
+    )
+    return HTMLResponse(content=body, media_type="text/plain")
+
+
+@app.get("/sitemap.xml")
+async def sitemap_xml():
+    """XML Sitemap for Google Search discovery."""
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        "  <url>\n"
+        "    <loc>https://yourtradebot.duckdns.org/</loc>\n"
+        "    <changefreq>daily</changefreq>\n"
+        "    <priority>1.0</priority>\n"
+        "  </url>\n"
+        "  <url>\n"
+        "    <loc>https://yourtradebot.duckdns.org/terminal</loc>\n"
+        "    <changefreq>daily</changefreq>\n"
+        "    <priority>0.9</priority>\n"
+        "  </url>\n"
+        "</urlset>\n"
+    )
+    return HTMLResponse(content=body, media_type="application/xml")
+
+
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index(request: Request):
     """Serves the Terminal 1 showcase landing page (or trading terminal if terminal_1.html missing)."""

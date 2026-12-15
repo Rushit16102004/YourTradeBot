@@ -3,18 +3,64 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YourTradeBot Terminal 1 — Institutional NIFTY 50 Quant & AI Trading Intelligence</title>
+    <title>YourTradeBot — Free Trading AI &amp; Institutional NIFTY 50 Quant Terminal</title>
     
     <!-- SEO & Metadata -->
-    <meta name="description" content="YourTradeBot Terminal 1: India's premier AI trading terminal for NIFTY 50. Live Anchored VWAP ±2σ exhaustion bands, automated S&R confluence touch counts, institutional trap radar, and conversational AI Copilot. 100% Free Guest Mode — No Login Required.">
-    <meta name="keywords" content="NIFTY 50, VWAP, Anchored VWAP, Support and Resistance, Trading Bot, AI Trading, Indian Stock Market, Algorithmic Trading, Trading Terminal">
+    <meta name="description" content="YourTradeBot is India's free Trading AI and quantitative NIFTY 50 terminal. Get live AI Strategy Copilot, automated Multi-Month Support &amp; Resistance, Institutional Trap Radar, Option Chain OI walls, and 50-stock breadth — 100% Free Guest Mode with zero broker API required.">
+    <meta name="keywords" content="Trading AI, AI Trading Bot India, NIFTY 50 Trading AI, Auto Support and Resistance, Options Trading AI Assistant, NSE Stock Market AI, Free TradingView Alternative India, Institutional Trap Radar, Intraday Quant Terminal, YourTradeBot">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://yourtradebot.duckdns.org/">
     <meta name="author" content="YourTradeBot">
     
     <!-- Open Graph -->
-    <meta property="og:title" content="YourTradeBot Terminal 1 — Institutional NIFTY 50 Intelligence">
-    <meta property="og:description" content="Trade NIFTY 50 with institutional quantitative tools: Anchored VWAP ±2σ bands, automated S&R confluence, trap radar, and real-time AI Copilot. 100% Free Guest Mode.">
+    <meta property="og:title" content="YourTradeBot — Free Trading AI &amp; NIFTY 50 Quant Terminal">
+    <meta property="og:description" content="Master NIFTY 50 with Trading AI Copilot, automated 4-month Support &amp; Resistance confluence, Institutional Trap Radar, and live Option Chain OI intelligence. 100% Free Guest Mode.">
     <meta property="og:type" content="website">
+    <meta property="og:url" content="https://yourtradebot.duckdns.org/">
     <meta property="og:image" content="/static/images/logo.png">
+
+    <!-- Google Rich Results JSON-LD Schema -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "YourTradeBot Trading AI Terminal",
+          "applicationCategory": "FinanceApplication",
+          "operatingSystem": "Web",
+          "url": "https://yourtradebot.duckdns.org/",
+          "description": "Free institutional NIFTY 50 Trading AI terminal with automated Support & Resistance confluence, Option Chain OI analytics, 50-stock breadth, and real-time AI Strategy Copilot.",
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "INR"
+          }
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "What is YourTradeBot Trading AI?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "YourTradeBot is a free web-based quantitative trading terminal for NIFTY 50 featuring a grounded AI Strategy Copilot, automated 4-month Support & Resistance confluence, Option Chain OI walls, and Institutional Trap Radar."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Do I need a broker API key or login to try YourTradeBot?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. You can launch Live Guest Mode with 1 click—zero Demat broker API keys or registration required."
+              }
+            }
+          ]
+        }
+      ]
+    }
+    </script>
 
     <!-- Favicons -->
     <link rel="icon" type="image/png" sizes="32x32" href="/static/images/favicon-32x32.png">
@@ -29,6 +75,8 @@
     <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_01">
 </head>
 <body>
+    <!-- Top Scroll Progress Glow Bar -->
+    <div id="t1-scroll-progress" class="t1-scroll-progress"></div>
 
     <!-- Ambient Magnetic Cursor Follower Orb -->
     <div id="magnetic-cursor-orb" class="magnetic-cursor-orb"></div>
@@ -99,92 +147,122 @@
 
     <!-- 2. Hero Section -->
     <main>
-        <section class="hero" id="hero-section">
-            <div class="hero-top-announcement">
-                <span class="hero-pill-badge">PROPRIETARY QUANT ARCHITECTURE</span>
-                <span class="hero-pill-text">Live Anchored VWAP ±2σ Bands &amp; Automated Multi-Timeframe S&amp;R Engine</span>
-                <span class="hero-pill-arrow">➜</span>
-            </div>
-            
-            <h1 class="hero-title">
-                Stop Trading in the Dark.<br>
-                <span class="gradient-text animated-shimmer-text">Master NIFTY 50 With Quant Precision.</span>
-            </h1>
-
-            <p class="hero-subtitle">
-                <strong>YourTradeBot</strong> equips Indian intraday and swing traders with institutional math: 
-                <strong>Live Anchored VWAP ±2σ Exhaustion Bands</strong>, automated <strong>Support &amp; Resistance Confluence touch counts</strong>, 
-                and a real-time <strong>AI Strategy Copilot</strong> — completely <strong>Free</strong> with <strong>Zero Demat Broker API key</strong> required.
-            </p>
-
-            <div class="hero-ctas">
-                <button class="btn-hero-guest" onclick="launchGuestMode()">
-                    <span class="btn-hero-particles"></span>
-                    <span class="btn-hero-content">
-                        <span class="btn-hero-title">🚀 Try For Free Without Registration</span>
-                        <span class="btn-hero-sub">Instant 1-Click Launch into Live Guest Mode</span>
-                    </span>
-                    <span class="btn-hero-arrow">➔</span>
-                </button>
-                <button class="btn-hero-login" onclick="openAuthModal('login')">
-                    <span class="btn-hero-icon">🔐</span>
-                    <span class="btn-hero-login-text">Direct Login / Sign In</span>
-                </button>
-            </div>
-
-            <!-- Trust Badges Bar -->
-            <div class="trust-badges">
-                <div class="trust-badge-item">
-                    <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
-                    <span>100% Free Forever to Explore</span>
+        <section class="hero hero-command-layout" id="hero-section">
+            <div class="hero-left-col">
+                <div class="hero-top-announcement">
+                    <span class="hero-pill-badge">TRADING AI &amp; QUANT TERMINAL</span>
+                    <span class="hero-pill-text">Grounded AI Copilot • Auto S&amp;R • Trap Radar • 50-Stock Breadth</span>
+                    <span class="hero-pill-arrow">➜</span>
                 </div>
-                <div class="trust-badge-item">
-                    <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
-                    <span>Zero Demat API Keys Required</span>
+                
+                <h1 class="hero-title">
+                    Trade NIFTY 50 With<br>
+                    <span id="hero-rotator" class="gradient-text animated-shimmer-text">Trading AI Precision.</span>
+                </h1>
+
+                <p class="hero-subtitle">
+                    <strong>YourTradeBot</strong> combines a real-time <strong>Trading AI Strategy Copilot</strong>, automated <strong>4-Month Support &amp; Resistance</strong>, <strong>Option Chain OI Walls</strong>, <strong>Institutional Trap Radar</strong>, and <strong>Fair-Value Bands</strong> — 100% <strong>Free</strong> with <strong>Zero Broker API Key</strong> required.
+                </p>
+
+                <div class="hero-ctas">
+                    <button class="btn-hero-guest" onclick="launchGuestMode()">
+                        <span class="btn-hero-particles"></span>
+                        <span class="btn-hero-content">
+                            <span class="btn-hero-title">🚀 Try Free Without Registration</span>
+                            <span class="btn-hero-sub">Instant 1-Click Launch into Live Guest Mode</span>
+                        </span>
+                        <span class="btn-hero-arrow">➔</span>
+                    </button>
+                    <button class="btn-hero-login" onclick="openAuthModal('login')">
+                        <span class="btn-hero-icon">🔐</span>
+                        <span class="btn-hero-login-text">Direct Login / Sign In</span>
+                    </button>
                 </div>
-                <div class="trust-badge-item">
-                    <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
-                    <span>Real-Time Institutional Quant Math</span>
-                </div>
-                <div class="trust-badge-item">
-                    <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
-                    <span>Automated Liquidity Confluence</span>
+
+                <!-- Trust Badges Bar -->
+                <div class="trust-badges">
+                    <div class="trust-badge-item">
+                        <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
+                        <span>100% Free Forever</span>
+                    </div>
+                    <div class="trust-badge-item">
+                        <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
+                        <span>Zero Broker API Needed</span>
+                    </div>
+                    <div class="trust-badge-item">
+                        <div class="trust-icon-box"><svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path></svg></div>
+                        <span>Grounded AI &amp; Trusted News</span>
+                    </div>
                 </div>
             </div>
 
-            <!-- Live Public Terminal Preview Card (Zero Admin Signals) -->
-            <div class="hero-live-preview-card" id="hero-live-preview-card">
-                <div class="hlp-header">
-                    <div class="hlp-live-pill">
-                        <span class="live-dot"></span>
-                        <span>LIVE NSE • NIFTY 50 SPOT</span>
+            <!-- Right Column: Live Interactive Command-Center Mini Terminal (Public Only) -->
+            <div class="hero-right-col">
+                <div class="hero-live-preview-card" id="hero-live-preview-card">
+                    <div class="hlp-header">
+                        <div class="hlp-live-pill">
+                            <span class="live-dot"></span>
+                            <span>LIVE NSE • NIFTY 50</span>
+                        </div>
+                        <div class="hlp-spot-wrap">
+                            <span id="hero-preview-spot" class="hlp-spot-price">₹25,900.15</span>
+                            <span id="hero-preview-delta" class="hlp-spot-delta ticker-delta-down">-246.85 (-0.95%)</span>
+                        </div>
                     </div>
-                    <div class="hlp-spot-wrap">
-                        <span id="hero-preview-spot" class="hlp-spot-price">25,900.15</span>
-                        <span id="hero-preview-delta" class="hlp-spot-delta ticker-delta-down">-246.85 (-0.95%)</span>
+
+                    <!-- Animated Live Sparkline -->
+                    <div class="hlp-sparkline-wrap">
+                        <svg id="hlp-spark-svg" viewBox="0 0 320 72" preserveAspectRatio="none">
+                            <defs>
+                                <linearGradient id="hlpSparkFill" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/>
+                                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                                </linearGradient>
+                            </defs>
+                            <path id="hlp-spark-area" fill="url(#hlpSparkFill)" d="M0,48 L40,42 L80,50 L120,34 L160,38 L200,24 L240,28 L280,18 L320,22 L320,72 L0,72 Z"></path>
+                            <path id="hlp-spark-line" fill="none" stroke="#38bdf8" stroke-width="2.2" d="M0,48 L40,42 L80,50 L120,34 L160,38 L200,24 L240,28 L280,18 L320,22"></path>
+                            <path fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4,4" d="M0,44 Q160,36 320,29"></path>
+                            <circle id="hlp-spark-dot" cx="320" cy="22" r="4" fill="#38bdf8"></circle>
+                        </svg>
+                        <div class="hlp-spark-legend">
+                            <span><i style="background:#38bdf8;"></i> Live Spot</span>
+                            <span><i style="background:#fbbf24;"></i> Fair Value</span>
+                        </div>
                     </div>
-                </div>
-                <div class="hlp-metrics-grid">
-                    <div class="hlp-metric-box">
-                        <span class="hlp-m-label">Session VWAP ±2σ</span>
-                        <strong id="hero-preview-vwap" class="hlp-m-val">Fair Value Active</strong>
+
+                    <!-- S&R Price Magnet Bar -->
+                    <div class="hlp-magnet-box">
+                        <div class="hlp-magnet-labels">
+                            <span class="hlp-sup-txt">Support Zone</span>
+                            <span class="hlp-mid-txt">Live Spot Magnet</span>
+                            <span class="hlp-res-txt">Resistance Zone</span>
+                        </div>
+                        <div class="hlp-magnet-track">
+                            <div class="hlp-magnet-fill"></div>
+                            <span class="hlp-magnet-pin" id="hlp-magnet-pin" style="left: 54%;"></span>
+                        </div>
                     </div>
-                    <div class="hlp-metric-box">
-                        <span class="hlp-m-label">Auto S&amp;R Engine</span>
-                        <strong class="hlp-m-val">1M–4M • 10pt Precision</strong>
+
+                    <!-- 50-Stock Breadth Pulse -->
+                    <div class="hlp-breadth-row">
+                        <span class="hlp-b-up" id="hlp-b-up">28 Advances</span>
+                        <div class="hlp-breadth-bar">
+                            <div class="hlp-b-green" id="hlp-b-green" style="width: 56%;"></div>
+                            <div class="hlp-b-red" id="hlp-b-red" style="width: 44%;"></div>
+                        </div>
+                        <span class="hlp-b-dn" id="hlp-b-dn">22 Declines</span>
                     </div>
-                    <div class="hlp-metric-box">
-                        <span class="hlp-m-label">Chart Indicators</span>
-                        <strong class="hlp-m-val">TradingView Eye &amp; Pill UX</strong>
+
+                    <!-- Mini AI Copilot Insight Ticker -->
+                    <div class="hlp-ai-ticker">
+                        <span class="hlp-ai-badge">🤖 Trading AI</span>
+                        <span id="hlp-ai-msg" class="hlp-ai-msg">Auto S&amp;R 10pt Confluence &amp; Option Chain OI Walls active.</span>
                     </div>
-                    <div class="hlp-metric-box">
-                        <span class="hlp-m-label">AI Strategy Copilot</span>
-                        <strong class="hlp-m-val">Trusted News &amp; Grounded</strong>
+
+                    <div class="hlp-footer">
+                        <span class="hlp-foot-note">5m • 15m • 1H • 1D Multi-TF</span>
+                        <button type="button" class="hlp-launch-btn" onclick="launchGuestMode()">Open Live Chart ➜</button>
                     </div>
-                </div>
-                <div class="hlp-footer">
-                    <span class="hlp-foot-note">⚡ 100% Free Guest Mode • Multi-Timeframe 5m / 15m / 1H / 1D</span>
-                    <button type="button" class="hlp-launch-btn" onclick="launchGuestMode()">Open Live Terminal ➜</button>
                 </div>
             </div>
         </section>
@@ -827,7 +905,76 @@
                 </div>
             </div>
         </section>
+
+        <!-- Interactive Trading AI Demo + Before/After Comparison + SEO FAQ -->
+        <section id="ai-sandbox" class="section">
+            <div class="section-header">
+                <span class="section-tag">Interactive Trading AI Preview</span>
+                <h2 class="section-title">Test the Grounded Trading AI Copilot</h2>
+                <p class="section-desc">Click any prompt below to preview how YourTradeBot synthesizes Auto S&amp;R, Option Chain OI, 50-Stock Breadth, and Verified Macro News.</p>
+            </div>
+            <div class="ai-sandbox-card">
+                <div class="ai-sandbox-prompts">
+                    <button type="button" class="ai-demo-btn active" onclick="runAIDemoPrompt(0, this)">🎯 Nearest S&amp;R Confluence?</button>
+                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(1, this)">📊 Option Chain OI &amp; Breadth?</button>
+                    <button type="button" class="ai-demo-btn" onclick="runAIDemoPrompt(2, this)">📰 Macro News Sentiment?</button>
+                </div>
+                <div class="ai-sandbox-output">
+                    <div class="ai-sandbox-head">
+                        <span>🤖 YourTradeBot Trading AI</span>
+                        <span class="ai-ground-tag">Strict Level Grounding • Verified Sources Only</span>
+                    </div>
+                    <pre id="ai-demo-typed" class="ai-demo-typed"></pre>
+                </div>
+            </div>
+        </section>
+
+        <section id="before-after" class="section">
+            <div class="section-header">
+                <span class="section-tag">Visual Edge Comparison</span>
+                <h2 class="section-title">Plain Broker Chart vs. YourTradeBot Terminal</h2>
+                <p class="section-desc">Drag the slider left or right to compare naked candles against automated 4-month S&amp;R, Trap Radar, and quantitative overlays.</p>
+            </div>
+            <div class="ba-slider-wrap" id="ba-slider-wrap">
+                <img src="/static/images/screenshots/shot2_sr_confluence.png" alt="YourTradeBot Quant Terminal with Auto S&R" class="ba-img-after">
+                <div class="ba-before-layer" id="ba-before-layer">
+                    <img src="/static/images/screenshots/shot2_sr_confluence.png" alt="Plain Broker Chart" class="ba-img-before">
+                    <span class="ba-label ba-label-left">Plain Broker Chart</span>
+                </div>
+                <span class="ba-label ba-label-right">YourTradeBot Quant AI</span>
+                <div class="ba-divider" id="ba-divider">
+                    <div class="ba-handle">⇆</div>
+                </div>
+                <input type="range" min="5" max="95" value="50" class="ba-range-input" id="ba-range-input" aria-label="Compare Plain Chart vs YourTradeBot">
+            </div>
+        </section>
+
+        <section id="faq" class="section">
+            <div class="section-header">
+                <span class="section-tag">Trading AI &amp; Platform FAQ</span>
+                <h2 class="section-title">Frequently Asked Questions</h2>
+            </div>
+            <div class="t1-faq-list">
+                <details class="t1-faq-item" open>
+                    <summary>What makes YourTradeBot different from standard Trading AI bots?</summary>
+                    <p>YourTradeBot uses <strong>Strict Level Grounding</strong> and a <strong>Trusted-News Whitelist</strong> (Economic Times, Moneycontrol, Reuters, Bloomberg, NSE/RBI) so the AI never invents fake price levels or repeats social-media rumors.</p>
+                </details>
+                <details class="t1-faq-item">
+                    <summary>How does Automated Support &amp; Resistance Confluence work?</summary>
+                    <p>It scans 1M, 2M, 3M, and 4M NIFTY 50 candles to detect exact horizontal lines and zone rectangles with 10-point minimum spacing, coloring levels Green when price historically bounced up and Red when price rejected down.</p>
+                </details>
+                <details class="t1-faq-item">
+                    <summary>Is YourTradeBot free without a Demat broker API key?</summary>
+                    <p>Yes. Click <strong>Try Free Without Registration</strong> to enter Live Guest Mode immediately with real-time NIFTY 50 charts, indicators, S&amp;R levels, and AI Copilot.</p>
+                </details>
+            </div>
+        </section>
     </main>
+
+    <!-- Floating Quick-Launch Pill (Visible after scrolling past Hero) -->
+    <button type="button" id="floating-quick-launch" class="floating-quick-launch" onclick="launchGuestMode()">
+        ⚡ Launch Free Terminal ➜
+    </button>
 
     <!-- 9. Footer -->
     <footer class="footer">
