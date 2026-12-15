@@ -747,7 +747,7 @@
                         </button>
                     </div>
                     <div class="sr-info-tip" id="sr-dropdown-info">
-                        📅 <b>1 Month (20 Days):</b> Top 8 nearest S&R levels (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥50pt gap).
+                        📅 <b>1 Month (20 Days):</b> Top 8 nearest S&R levels (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥20pt gap).
                     </div>
 
                     <div class="dropdown-divider"></div>
@@ -2276,13 +2276,13 @@
                 if (currentTimeframe !== '5m') {
                     infoTip.innerHTML = `⏱️ <b>${tfUpper} S&R:</b> Multi-timeframe levels computed directly on ${tfUpper} candles.${countSummary}`;
                 } else if (currentSRPeriod === '1m') {
-                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Top 8 nearest (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥50pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📅 <b>1 Month (20 Days):</b> Top 8 nearest (4x Line ±0.4pt / 5x Rect ±0.8pt, ≥20pt gap).${countSummary}`;
                 } else if (currentSRPeriod === '2m') {
-                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Top 8 nearest (5x Line ±0.5pt / 6x Rect ±1.0pt, ≥50pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📊 <b>2 Month (45 Days):</b> Top 8 nearest (5x Line ±0.5pt / 6x Rect ±1.0pt, ≥20pt gap).${countSummary}`;
                 } else if (currentSRPeriod === '3m') {
-                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Top 8 nearest (6x Line ±0.75pt / 7x Rect ±1.1pt, ≥50pt gap).${countSummary}`;
+                    infoTip.innerHTML = `📈 <b>3 Month (65 Days):</b> Top 8 nearest (6x Line ±0.75pt / 7x Rect ±1.1pt, ≥20pt gap).${countSummary}`;
                 } else {
-                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Top 8 nearest (8x Line ±0.85pt / 9x Rect ±1.3pt, ≥50pt gap).${countSummary}`;
+                    infoTip.innerHTML = `🏛️ <b>4 Month (90 Days):</b> Top 8 nearest (8x Line ±0.85pt / 9x Rect ±1.3pt, ≥20pt gap).${countSummary}`;
                 }
             }
 
