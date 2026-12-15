@@ -1784,9 +1784,9 @@
             }
             // Both ±2σ boundaries automatically activate/deactivate with VWAP
             isBandsEnabled = isVWAPEnabled;
-            if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled });
-            if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled });
-            if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled });
+            if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled && !hiddenIndicatorKeys['builtin_vwap'] });
+            if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled && !hiddenIndicatorKeys['builtin_bands'] });
+            if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled && !hiddenIndicatorKeys['builtin_bands'] });
             updateIndicatorButtonsUI();
             saveCurrentUserPreferences();
             setTimeout(() => { closeAllDropdowns(); }, 120);
@@ -1797,8 +1797,8 @@
             if (typeof trackVisitorAction === 'function') {
                 trackVisitorAction('indicator_toggle', (isBandsEnabled ? 'Enabled' : 'Disabled') + ' VWAP Bands');
             }
-            if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled });
-            if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled });
+            if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled && !hiddenIndicatorKeys['builtin_bands'] });
+            if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled && !hiddenIndicatorKeys['builtin_bands'] });
             updateIndicatorButtonsUI();
             saveCurrentUserPreferences();
             setTimeout(() => { closeAllDropdowns(); }, 120);
@@ -1809,7 +1809,7 @@
             if (typeof trackVisitorAction === 'function') {
                 trackVisitorAction('indicator_toggle', (isSMAEnabled ? 'Enabled' : 'Disabled') + ' SMA');
             }
-            if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled });
+            if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled && !hiddenIndicatorKeys['builtin_sma'] });
             updateIndicatorButtonsUI();
             saveCurrentUserPreferences();
             setTimeout(() => { closeAllDropdowns(); }, 120);
@@ -4836,143 +4836,202 @@ function showIndicatorLineActionPill(ind, point) {
             deleteIndicatorById(ind.id);
         }
 
-        // Render Top-Left Active Indicator Tags Strip (Image 2 TradingView Style UX)
+        let isIndicatorLegendExpanded = false;
+        let hiddenIndicatorKeys = {};
+
+        function toggleIndicatorLegendExpanded() {
+            isIndicatorLegendExpanded = !isIndicatorLegendExpanded;
+            renderActiveIndicatorTags();
+        }
+
+        function toggleIndicatorEye(key) {
+            hiddenIndicatorKeys[key] = !hiddenIndicatorKeys[key];
+            const isHidden = !!hiddenIndicatorKeys[key];
+            const show = !isHidden;
+
+            if (key === 'builtin_vwap') {
+                if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled && show });
+            } else if (key === 'builtin_bands') {
+                if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled && show });
+                if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled && show });
+            } else if (key === 'builtin_sma') {
+                if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled && show });
+            } else if (key === 'overlay_ema9') {
+                if (ema9Series) ema9Series.applyOptions({ visible: !!indConfig.ema9_enabled && show });
+            } else if (key === 'overlay_ema20') {
+                if (ema20Series) ema20Series.applyOptions({ visible: !!indConfig.ema20_enabled && show });
+            } else if (key === 'overlay_ema50') {
+                if (ema50Series) ema50Series.applyOptions({ visible: !!indConfig.ema50_enabled && show });
+            } else if (key === 'overlay_sma200') {
+                if (sma200Series) sma200Series.applyOptions({ visible: !!indConfig.sma200_enabled && show });
+            } else if (key === 'overlay_bb') {
+                const vis = !!indConfig.bb_enabled && show;
+                if (bbUpperSeries) bbUpperSeries.applyOptions({ visible: vis });
+                if (bbMiddleSeries) bbMiddleSeries.applyOptions({ visible: vis });
+                if (bbLowerSeries) bbLowerSeries.applyOptions({ visible: vis });
+            } else if (typeof dynamicIndicators !== 'undefined' && Array.isArray(dynamicIndicators)) {
+                const ind = dynamicIndicators.find(x => x && x.id === key);
+                if (ind) {
+                    ind.hidden = isHidden;
+                    if (ind.series) try { ind.series.applyOptions({ visible: show }); } catch (e) {}
+                    if (ind.seriesUpper) try { ind.seriesUpper.applyOptions({ visible: show }); } catch (e) {}
+                    if (ind.seriesLower) try { ind.seriesLower.applyOptions({ visible: show }); } catch (e) {}
+                }
+            }
+            renderActiveIndicatorTags();
+        }
+
+        // Render Top-Left Active Indicator Tags Strip (Collapsed Count Pill + Expandable TradingView Rows)
         function renderActiveIndicatorTags() {
             const strip = document.getElementById('active-indicator-tags');
             if (!strip) return;
             strip.innerHTML = '';
 
-            // 1. Built-in Session VWAP
+            const items = [];
+
             if (typeof isVWAPEnabled !== 'undefined' && isVWAPEnabled) {
-                const pill = document.createElement('div');
-                pill.className = 'ind-tag-pill';
-                pill.id = 'pill-builtin_vwap';
-                pill.innerHTML = `
-                    <span class="ind-tag-dot" style="background: #2962ff; box-shadow: 0 0 6px #2962ff;"></span>
-                    <span class="ind-tag-title">VWAP close</span>
-                    <b class="ind-tag-val" id="ind-val-builtin_vwap" style="color: #60a5fa;">--</b>
-                    <button class="ind-tag-action" onclick="openDynamicIndicatorModal('builtin_vwap')" title="VWAP Settings">⚙️</button>
-                    <button class="ind-tag-action tag-del" onclick="toggleVWAP()" title="Turn Off VWAP">✕</button>
-                `;
-                strip.appendChild(pill);
-            }
-
-            // 2. Built-in ±2σ Bands
-            if (typeof isBandsEnabled !== 'undefined' && isBandsEnabled) {
-                const pill = document.createElement('div');
-                pill.className = 'ind-tag-pill';
-                pill.id = 'pill-builtin_bands';
-                pill.innerHTML = `
-                    <span class="ind-tag-dot" style="background: #fbbf24; box-shadow: 0 0 6px #fbbf24;"></span>
-                    <span class="ind-tag-title">±2σ Bands</span>
-                    <b class="ind-tag-val" id="ind-val-builtin_bands" style="color: #fbbf24;">--</b>
-                    <button class="ind-tag-action tag-del" onclick="toggleVWAPBands()" title="Turn Off ±2σ Bands">✕</button>
-                `;
-                strip.appendChild(pill);
-            }
-
-            // 3. Built-in SMA 20
-            if (typeof isSMAEnabled !== 'undefined' && isSMAEnabled) {
-                const pill = document.createElement('div');
-                pill.className = 'ind-tag-pill';
-                pill.id = 'pill-builtin_sma';
-                pill.innerHTML = `
-                    <span class="ind-tag-dot" style="background: #ff9800; box-shadow: 0 0 6px #ff9800;"></span>
-                    <span class="ind-tag-title">SMA 20 close</span>
-                    <b class="ind-tag-val" id="ind-val-builtin_sma" style="color: #ff9800;">--</b>
-                    <button class="ind-tag-action tag-del" onclick="toggleSMA()" title="Turn Off SMA">✕</button>
-                `;
-                strip.appendChild(pill);
-            }
-
-            // 4. Static Overlays from indConfig (EMA 9, EMA 20, EMA 50, SMA 200, BB)
-            if (typeof indConfig !== 'undefined') {
-                if (indConfig.ema9_enabled) {
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = 'pill-overlay_ema9';
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: #06b6d4;"></span>
-                        <span class="ind-tag-title">EMA ${indConfig.ema9_len || 9} close</span>
-                        <b class="ind-tag-val" id="ind-val-overlay_ema9" style="color: #06b6d4;">--</b>
-                        <button class="ind-tag-action tag-del" onclick="indConfig.ema9_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();" title="Turn Off">✕</button>
-                    `;
-                    strip.appendChild(pill);
-                }
-                if (indConfig.ema20_enabled) {
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = 'pill-overlay_ema20';
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: #3b82f6;"></span>
-                        <span class="ind-tag-title">EMA ${indConfig.ema20_len || 20} close</span>
-                        <b class="ind-tag-val" id="ind-val-overlay_ema20" style="color: #3b82f6;">--</b>
-                        <button class="ind-tag-action tag-del" onclick="indConfig.ema20_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();" title="Turn Off">✕</button>
-                    `;
-                    strip.appendChild(pill);
-                }
-                if (indConfig.ema50_enabled) {
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = 'pill-overlay_ema50';
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: #8b5cf6;"></span>
-                        <span class="ind-tag-title">EMA ${indConfig.ema50_len || 50} close</span>
-                        <b class="ind-tag-val" id="ind-val-overlay_ema50" style="color: #8b5cf6;">--</b>
-                        <button class="ind-tag-action tag-del" onclick="indConfig.ema50_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();" title="Turn Off">✕</button>
-                    `;
-                    strip.appendChild(pill);
-                }
-                if (indConfig.sma200_enabled) {
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = 'pill-overlay_sma200';
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: #ec4899;"></span>
-                        <span class="ind-tag-title">SMA ${indConfig.sma200_len || 200} close</span>
-                        <b class="ind-tag-val" id="ind-val-overlay_sma200" style="color: #ec4899;">--</b>
-                        <button class="ind-tag-action tag-del" onclick="indConfig.sma200_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();" title="Turn Off">✕</button>
-                    `;
-                    strip.appendChild(pill);
-                }
-                if (indConfig.bb_enabled) {
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = 'pill-overlay_bb';
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: #eab308;"></span>
-                        <span class="ind-tag-title">BB (${indConfig.bb_period || 20}, ${indConfig.bb_std || 2})</span>
-                        <b class="ind-tag-val" id="ind-val-overlay_bb" style="color: #eab308;">--</b>
-                        <button class="ind-tag-action tag-del" onclick="indConfig.bb_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();" title="Turn Off">✕</button>
-                    `;
-                    strip.appendChild(pill);
-                }
-            }
-
-            // 5. Dynamic Indicators (Custom EMA, SMA, BB, Supertrend, Volume, etc.)
-            if (typeof dynamicIndicators !== 'undefined' && Array.isArray(dynamicIndicators)) {
-                dynamicIndicators.forEach(ind => {
-                    if (!ind.visible) return;
-                    const pill = document.createElement('div');
-                    pill.className = 'ind-tag-pill';
-                    pill.id = `pill-${ind.id}`;
-                    const color = ind.color || '#06b6d4';
-                    let labelText = `${ind.label || ind.type.toUpperCase()}`;
-                    if (ind.type === 'ema' || ind.type === 'sma') {
-                        labelText += ' close';
-                    } else if (ind.type === 'supertrend') {
-                        labelText += ' close';
-                    }
-                    pill.innerHTML = `
-                        <span class="ind-tag-dot" style="background: ${color}; box-shadow: 0 0 6px ${color};"></span>
-                        <span class="ind-tag-title">${labelText}</span>
-                        <b class="ind-tag-val" id="ind-val-${ind.id}" style="color: ${color};">--</b>
-                        <button class="ind-tag-action" onclick="openDynamicIndicatorModal('${ind.id}')" title="Settings">⚙️</button>
-                        <button class="ind-tag-action tag-del" onclick="deleteIndicatorById('${ind.id}')" title="Delete">✕</button>
-                    `;
-                    strip.appendChild(pill);
+                items.push({
+                    key: 'builtin_vwap',
+                    dotStyle: 'background: #2962ff; box-shadow: 0 0 6px #2962ff;',
+                    title: 'VWAP close',
+                    valId: 'ind-val-builtin_vwap',
+                    valColor: '#60a5fa',
+                    onSettings: `openDynamicIndicatorModal('builtin_vwap')`,
+                    onDelete: `delete hiddenIndicatorKeys['builtin_vwap']; toggleVWAP()`
                 });
             }
+            if (typeof isBandsEnabled !== 'undefined' && isBandsEnabled) {
+                items.push({
+                    key: 'builtin_bands',
+                    dotStyle: 'background: #fbbf24; box-shadow: 0 0 6px #fbbf24;',
+                    title: '±2σ Bands',
+                    valId: 'ind-val-builtin_bands',
+                    valColor: '#fbbf24',
+                    onSettings: null,
+                    onDelete: `delete hiddenIndicatorKeys['builtin_bands']; toggleVWAPBands()`
+                });
+            }
+            if (typeof isSMAEnabled !== 'undefined' && isSMAEnabled) {
+                items.push({
+                    key: 'builtin_sma',
+                    dotStyle: 'background: #ff9800; box-shadow: 0 0 6px #ff9800;',
+                    title: 'SMA 20 close',
+                    valId: 'ind-val-builtin_sma',
+                    valColor: '#ff9800',
+                    onSettings: null,
+                    onDelete: `delete hiddenIndicatorKeys['builtin_sma']; toggleSMA()`
+                });
+            }
+            if (typeof indConfig !== 'undefined') {
+                if (indConfig.ema9_enabled) {
+                    items.push({
+                        key: 'overlay_ema9',
+                        dotStyle: 'background: #06b6d4;',
+                        title: `EMA ${indConfig.ema9_len || 9} close`,
+                        valId: 'ind-val-overlay_ema9',
+                        valColor: '#06b6d4',
+                        onSettings: null,
+                        onDelete: `delete hiddenIndicatorKeys['overlay_ema9']; indConfig.ema9_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();`
+                    });
+                }
+                if (indConfig.ema20_enabled) {
+                    items.push({
+                        key: 'overlay_ema20',
+                        dotStyle: 'background: #3b82f6;',
+                        title: `EMA ${indConfig.ema20_len || 20} close`,
+                        valId: 'ind-val-overlay_ema20',
+                        valColor: '#3b82f6',
+                        onSettings: null,
+                        onDelete: `delete hiddenIndicatorKeys['overlay_ema20']; indConfig.ema20_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();`
+                    });
+                }
+                if (indConfig.ema50_enabled) {
+                    items.push({
+                        key: 'overlay_ema50',
+                        dotStyle: 'background: #8b5cf6;',
+                        title: `EMA ${indConfig.ema50_len || 50} close`,
+                        valId: 'ind-val-overlay_ema50',
+                        valColor: '#8b5cf6',
+                        onSettings: null,
+                        onDelete: `delete hiddenIndicatorKeys['overlay_ema50']; indConfig.ema50_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();`
+                    });
+                }
+                if (indConfig.sma200_enabled) {
+                    items.push({
+                        key: 'overlay_sma200',
+                        dotStyle: 'background: #ec4899;',
+                        title: `SMA ${indConfig.sma200_len || 200} close`,
+                        valId: 'ind-val-overlay_sma200',
+                        valColor: '#ec4899',
+                        onSettings: null,
+                        onDelete: `delete hiddenIndicatorKeys['overlay_sma200']; indConfig.sma200_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();`
+                    });
+                }
+                if (indConfig.bb_enabled) {
+                    items.push({
+                        key: 'overlay_bb',
+                        dotStyle: 'background: #eab308;',
+                        title: `BB (${indConfig.bb_period || 20}, ${indConfig.bb_std || 2})`,
+                        valId: 'ind-val-overlay_bb',
+                        valColor: '#eab308',
+                        onSettings: null,
+                        onDelete: `delete hiddenIndicatorKeys['overlay_bb']; indConfig.bb_enabled=false; saveIndicatorConfig(); syncIndicatorUI(); renderAdvancedIndicators(); renderActiveIndicatorTags();`
+                    });
+                }
+            }
+            if (typeof dynamicIndicators !== 'undefined' && Array.isArray(dynamicIndicators)) {
+                dynamicIndicators.forEach(ind => {
+                    if (!ind || (!ind.visible && !hiddenIndicatorKeys[ind.id])) return;
+                    const color = ind.color || '#06b6d4';
+                    let labelText = `${ind.label || ind.type.toUpperCase()}`;
+                    if (ind.type === 'ema' || ind.type === 'sma' || ind.type === 'supertrend') {
+                        labelText += ' close';
+                    }
+                    items.push({
+                        key: ind.id,
+                        dotStyle: `background: ${color}; box-shadow: 0 0 6px ${color};`,
+                        title: labelText,
+                        valId: `ind-val-${ind.id}`,
+                        valColor: color,
+                        onSettings: `openDynamicIndicatorModal('${ind.id}')`,
+                        onDelete: `delete hiddenIndicatorKeys['${ind.id}']; deleteIndicatorById('${ind.id}')`
+                    });
+                });
+            }
+
+            if (items.length === 0) return;
+
+            // Always render compact count + chevron pill (Image 1)
+            const collapseBtn = document.createElement('button');
+            collapseBtn.type = 'button';
+            collapseBtn.className = 'ind-collapse-pill' + (isIndicatorLegendExpanded ? ' is-expanded' : '');
+            collapseBtn.title = isIndicatorLegendExpanded ? 'Collapse active indicators' : `Show ${items.length} active indicator(s)`;
+            collapseBtn.onclick = toggleIndicatorLegendExpanded;
+            collapseBtn.innerHTML = `<span>${items.length}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
+            strip.appendChild(collapseBtn);
+
+            if (!isIndicatorLegendExpanded) return;
+
+            const eyeOpenSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+            const eyeOffSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
+            const gearSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`;
+            const trashSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+
+            items.forEach(item => {
+                const isHidden = !!hiddenIndicatorKeys[item.key];
+                const pill = document.createElement('div');
+                pill.className = 'ind-tag-pill' + (isHidden ? ' is-hidden-ind' : '');
+                pill.id = `pill-${item.key}`;
+                pill.innerHTML = `
+                    <span class="ind-tag-dot" style="${item.dotStyle}"></span>
+                    <span class="ind-tag-title">${item.title}</span>
+                    <b class="ind-tag-val" id="${item.valId}" style="color: ${item.valColor};">--</b>
+                    <button type="button" class="ind-tag-action${isHidden ? ' is-eye-off' : ''}" onclick="toggleIndicatorEye('${item.key}')" title="${isHidden ? 'Show Indicator' : 'Hide Indicator'}">${isHidden ? eyeOffSvg : eyeOpenSvg}</button>
+                    ${item.onSettings ? `<button type="button" class="ind-tag-action" onclick="${item.onSettings}" title="Settings">${gearSvg}</button>` : ''}
+                    <button type="button" class="ind-tag-action tag-del" onclick="${item.onDelete}" title="Remove">${trashSvg}</button>
+                `;
+                strip.appendChild(pill);
+            });
 
             // Populate current values immediately
             updateIndicatorPointerValues(null);
@@ -7366,7 +7425,7 @@ function showIndicatorLineActionPill(ind, point) {
 
             // 1. Overlays
             if (ema9Series) {
-                ema9Series.applyOptions({ visible: indConfig.ema9_enabled, title: `EMA ${indConfig.ema9_len}` });
+                ema9Series.applyOptions({ visible: indConfig.ema9_enabled && !hiddenIndicatorKeys['overlay_ema9'], title: `EMA ${indConfig.ema9_len}` });
                 if (indConfig.ema9_enabled) {
                     const d = calculateEMA(activeCandles, indConfig.ema9_len);
                     ema9Series.setData(d);
@@ -7374,7 +7433,7 @@ function showIndicatorLineActionPill(ind, point) {
                 }
             }
             if (ema20Series) {
-                ema20Series.applyOptions({ visible: indConfig.ema20_enabled, title: `EMA ${indConfig.ema20_len}` });
+                ema20Series.applyOptions({ visible: indConfig.ema20_enabled && !hiddenIndicatorKeys['overlay_ema20'], title: `EMA ${indConfig.ema20_len}` });
                 if (indConfig.ema20_enabled) {
                     const d = calculateEMA(activeCandles, indConfig.ema20_len);
                     ema20Series.setData(d);
@@ -7382,7 +7441,7 @@ function showIndicatorLineActionPill(ind, point) {
                 }
             }
             if (ema50Series) {
-                ema50Series.applyOptions({ visible: indConfig.ema50_enabled, title: `EMA ${indConfig.ema50_len}` });
+                ema50Series.applyOptions({ visible: indConfig.ema50_enabled && !hiddenIndicatorKeys['overlay_ema50'], title: `EMA ${indConfig.ema50_len}` });
                 if (indConfig.ema50_enabled) {
                     const d = calculateEMA(activeCandles, indConfig.ema50_len);
                     ema50Series.setData(d);
@@ -7390,7 +7449,7 @@ function showIndicatorLineActionPill(ind, point) {
                 }
             }
             if (sma200Series) {
-                sma200Series.applyOptions({ visible: indConfig.sma200_enabled, title: `SMA ${indConfig.sma200_len}` });
+                sma200Series.applyOptions({ visible: indConfig.sma200_enabled && !hiddenIndicatorKeys['overlay_sma200'], title: `SMA ${indConfig.sma200_len}` });
                 if (indConfig.sma200_enabled) {
                     const d = calculateSMA(activeCandles, indConfig.sma200_len);
                     sma200Series.setData(d);
@@ -7398,9 +7457,10 @@ function showIndicatorLineActionPill(ind, point) {
                 }
             }
             if (bbUpperSeries && bbMiddleSeries && bbLowerSeries) {
-                bbUpperSeries.applyOptions({ visible: indConfig.bb_enabled });
-                bbMiddleSeries.applyOptions({ visible: indConfig.bb_enabled, title: `BB Basis (${indConfig.bb_period})` });
-                bbLowerSeries.applyOptions({ visible: indConfig.bb_enabled });
+                const bbVis = indConfig.bb_enabled && !hiddenIndicatorKeys['overlay_bb'];
+                bbUpperSeries.applyOptions({ visible: bbVis });
+                bbMiddleSeries.applyOptions({ visible: bbVis, title: `BB Basis (${indConfig.bb_period})` });
+                bbLowerSeries.applyOptions({ visible: bbVis });
                 if (indConfig.bb_enabled) {
                     const bb = calculateBollingerBands(activeCandles, indConfig.bb_period, indConfig.bb_std);
                     bbUpperSeries.setData(bb.upper);
@@ -15877,7 +15937,7 @@ function showIndicatorLineActionPill(ind, point) {
                     if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled });
                     if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled });
                     if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled });
-                    if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled });
+                    if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled && !hiddenIndicatorKeys['builtin_sma'] });
                     if (Array.isArray(dynamicIndicators)) {
                         dynamicIndicators.forEach((d, idx) => {
                             const vis = _pf9SavedState.dynVis[idx] !== false;
@@ -17190,7 +17250,7 @@ function showIndicatorLineActionPill(ind, point) {
                 if (vwapSeries) vwapSeries.applyOptions({ visible: isVWAPEnabled });
                 if (vwapUpper2Series) vwapUpper2Series.applyOptions({ visible: isBandsEnabled });
                 if (vwapLower2Series) vwapLower2Series.applyOptions({ visible: isBandsEnabled });
-                if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled });
+                if (smaSeries) smaSeries.applyOptions({ visible: isSMAEnabled && !hiddenIndicatorKeys['builtin_sma'] });
 
                 updateIndicatorButtonsUI();
                 updateSignalsButtonUI();

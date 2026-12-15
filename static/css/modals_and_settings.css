@@ -328,35 +328,69 @@
             background: rgba(255, 255, 255, 0.1);
         }
 
-        /* Top-Left Active Indicator Tags Strip */
+        /* Top-Left Active Indicator Tags Strip (Collapsed Count Pill + Expandable TradingView Rows) */
         .active-indicator-tags {
             position: absolute;
             top: 36px;
             left: 14px;
             z-index: 20;
             display: flex;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
             pointer-events: auto;
-            max-width: calc(100% - 150px);
+            max-width: calc(100% - 90px);
+        }
+        .ind-collapse-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 999px;
+            padding: 3px 9px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #e2e8f0;
+            cursor: pointer;
+            backdrop-filter: blur(4px);
+            transition: all 0.15s ease;
+            line-height: 1.2;
+        }
+        .ind-collapse-pill:hover {
+            border-color: rgba(56, 189, 248, 0.65);
+            background: rgba(15, 23, 42, 0.9);
+        }
+        .ind-collapse-pill svg {
+            width: 12px;
+            height: 12px;
+            transition: transform 0.15s ease;
+        }
+        .ind-collapse-pill.is-expanded svg {
+            transform: rotate(180deg);
         }
         .ind-tag-pill {
-            background: rgba(10, 15, 30, 0.28) !important;
-            border: 1px solid rgba(255, 255, 255, 0.12) !important;
-            border-radius: 4px;
-            padding: 2px 7px;
+            background: rgba(10, 15, 30, 0.68) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 999px;
+            padding: 3px 9px;
             font-size: 11px;
             color: #cbd5e1;
             display: inline-flex;
             align-items: center;
-            gap: 5px;
-            backdrop-filter: blur(2px) !important;
+            gap: 6px;
+            backdrop-filter: blur(4px) !important;
             transition: all 0.15s ease;
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+        }
+        .ind-tag-pill.is-hidden-ind {
+            opacity: 0.52;
+        }
+        .ind-tag-pill.is-hidden-ind .ind-tag-title {
+            text-decoration: line-through;
         }
         .ind-tag-title {
-            color: #94a3b8;
+            color: #cbd5e1;
             font-weight: 500;
             font-size: 11px;
         }
@@ -367,7 +401,7 @@
         }
         .ind-tag-pill:hover {
             border-color: rgba(56, 189, 248, 0.6) !important;
-            background: rgba(15, 23, 42, 0.55) !important;
+            background: rgba(15, 23, 42, 0.85) !important;
         }
         .ind-tag-dot {
             width: 6px;
@@ -378,16 +412,27 @@
         .ind-tag-action {
             background: transparent;
             border: none;
-            color: #64748b;
+            color: #94a3b8;
             cursor: pointer;
-            font-size: 10px;
-            padding: 1px 3px;
-            border-radius: 3px;
-            transition: color 0.15s;
+            font-size: 11px;
+            padding: 2px 3px;
+            border-radius: 4px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.15s, background 0.15s;
+        }
+        .ind-tag-action svg {
+            width: 13px;
+            height: 13px;
+            display: block;
         }
         .ind-tag-action:hover {
             color: #60a5fa;
-            background: rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.1);
+        }
+        .ind-tag-action.is-eye-off {
+            color: #f59e0b;
         }
         .ind-tag-action.tag-del:hover {
             color: #ef4444;
