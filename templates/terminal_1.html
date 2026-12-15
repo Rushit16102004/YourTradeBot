@@ -72,7 +72,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Terminal 1 Master Stylesheet (World's Best Animated UI/UX) -->
-    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_03">
+    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261215_04">
 </head>
 <body>
     <!-- Top Scroll Progress Glow Bar -->
@@ -86,17 +86,19 @@
     <canvas id="candlestick-ai-canvas"></canvas>
     <div class="candlestick-ai-vignette"></div>
 
-    <!-- 0. Returning User Welcome Bar -->
-    <div id="returning-banner" class="returning-banner">
-        <div class="returning-banner-inner">
-            <span class="pulse-icon">👑</span>
-            <span>Welcome back, <strong id="returning-username">Trader</strong>! Your quantitative workspace is synced and ready.</span>
-            <a href="/terminal" class="btn-return-terminal">Launch Live Terminal ➜</a>
+    <!-- Fixed Top Stack (Returning Banner + Navbar) -->
+    <div class="t1-fixed-top-stack" id="t1-fixed-top-stack">
+        <!-- 0. Returning User Welcome Bar -->
+        <div id="returning-banner" class="returning-banner">
+            <div class="returning-banner-inner">
+                <span class="pulse-icon">👑</span>
+                <span>Welcome back, <strong id="returning-username">Trader</strong>! Your quantitative workspace is synced and ready.</span>
+                <a href="/terminal" class="btn-return-terminal">Launch Live Terminal ➜</a>
+            </div>
         </div>
-    </div>
 
-    <!-- 1. Top Navbar -->
-    <header class="navbar" id="master-navbar">
+        <!-- 1. Top Navbar -->
+        <header class="navbar" id="master-navbar">
         <div class="nav-brand">
             <a href="/" style="display:flex; align-items:center; gap:10px;">
                 <div class="logo-shield">
@@ -144,6 +146,7 @@
             </button>
         </div>
     </header>
+    </div>
 
     <!-- 2. Hero Section -->
     <main>
@@ -1180,6 +1183,6 @@
 
     <!-- Master Interactive Scripts -->
     <script src="/static/js/terminal_1_bg.js?v=20261127_13"></script>
-    <script src="/static/js/terminal_1.js?v=20261215_02"></script>
+    <script src="/static/js/terminal_1.js?v=20261215_04"></script>
 </body>
 </html>

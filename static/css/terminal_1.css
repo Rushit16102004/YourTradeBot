@@ -329,9 +329,19 @@ a:hover {
 /* =====================================================================
    4. RETURNING USER WELCOME BAR
    ===================================================================== */
+.t1-fixed-top-stack {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
 .returning-banner {
   display: none;
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.28) 0%, rgba(16, 185, 129, 0.24) 50%, rgba(56, 189, 248, 0.28) 100%);
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.97) 0%, rgba(16, 42, 67, 0.97) 50%, rgba(15, 23, 42, 0.97) 100%);
   border-bottom: 1px solid rgba(56, 189, 248, 0.45);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
   position: relative;
@@ -381,10 +391,7 @@ a:hover {
    5. MASTER GLASS NAVBAR & LIVE TICKER
    ===================================================================== */
 .navbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
   width: 100%;
   box-sizing: border-box;
   z-index: 1000;

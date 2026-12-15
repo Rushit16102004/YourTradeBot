@@ -3312,6 +3312,18 @@
       }
     }, { passive: true });
 
+    // Sync main top padding to fixed top stack height (banner + navbar)
+    function syncTopStackPadding() {
+      const stack = document.getElementById('t1-fixed-top-stack');
+      const mainEl = document.querySelector('main');
+      if (stack && mainEl) {
+        mainEl.style.paddingTop = `${stack.offsetHeight}px`;
+      }
+    }
+    syncTopStackPadding();
+    setTimeout(syncTopStackPadding, 350);
+    window.addEventListener('resize', syncTopStackPadding, { passive: true });
+
     // Initialize default AI Demo Prompt
     if (typeof window.runAIDemoPrompt === 'function') {
       window.runAIDemoPrompt(0);
