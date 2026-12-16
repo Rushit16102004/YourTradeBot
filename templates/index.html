@@ -10822,10 +10822,10 @@ function showIndicatorLineActionPill(ind, point) {
             circle.style.pointerEvents = 'none';
             g.appendChild(circle);
 
-            // Generous Touch/Mouse Hit Target (36px radius = 72px diameter touch target on mobile)
+            // Touch/Mouse Hit Target (20px radius = 40px diameter on mobile so handles don't overlap each other)
             const hitCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
             hitCircle.setAttribute('cx', cx); hitCircle.setAttribute('cy', cy);
-            hitCircle.setAttribute('r', isMobile ? '36' : '24');
+            hitCircle.setAttribute('r', isMobile ? '20' : '16');
             hitCircle.setAttribute('fill', '#000000');
             hitCircle.setAttribute('fill-opacity', '0');
             hitCircle.style.cursor = cursor || 'pointer';
@@ -12073,7 +12073,13 @@ function showIndicatorLineActionPill(ind, point) {
             rectTgt.setAttribute('fill-opacity', '0.25');
             rectTgt.setAttribute('stroke', 'none');
             rectTgt.setAttribute('data-role', 'rectTgt');
-            rectTgt.style.pointerEvents = 'none'; // Green fill never captures clicks!
+            if (isSel) {
+                rectTgt.style.pointerEvents = 'all';
+                rectTgt.style.cursor = 'move';
+                attachRepositionDrag(rectTgt, d);
+            } else {
+                rectTgt.style.pointerEvents = 'none';
+            }
             g.appendChild(rectTgt);
 
             // Visual Target border
@@ -12114,7 +12120,13 @@ function showIndicatorLineActionPill(ind, point) {
             rectStp.setAttribute('fill-opacity', '0.25');
             rectStp.setAttribute('stroke', 'none');
             rectStp.setAttribute('data-role', 'rectStp');
-            rectStp.style.pointerEvents = 'none'; // Red fill never captures clicks!
+            if (isSel) {
+                rectStp.style.pointerEvents = 'all';
+                rectStp.style.cursor = 'move';
+                attachRepositionDrag(rectStp, d);
+            } else {
+                rectStp.style.pointerEvents = 'none'; // Red fill never captures clicks!
+            }
             g.appendChild(rectStp);
 
             // Visual Stop border
@@ -12211,7 +12223,9 @@ function showIndicatorLineActionPill(ind, point) {
             const hTop = createHandle(rx + width / 2, yTopEdge, topColor, 'ns-resize', (nx, ny) => {
                 const np = yToPrice(ny);
                 if (np != null) {
-                    if (isShort) d.stop = np;
+                    selectedShapeId = d.id;
+                    const nowShort = (d.target < d.entry) || (d.direction && /sell|put|short/i.test(d.direction)) || (d.remark && /sell|put|short/i.test(d.remark));
+                    if (nowShort) d.stop = np;
                     else d.target = np;
                     updateTargetSLDOM(d, g);
                     return true;
@@ -12224,7 +12238,9 @@ function showIndicatorLineActionPill(ind, point) {
             const hBottom = createHandle(rx + width / 2, yBottomEdge, bottomColor, 'ns-resize', (nx, ny) => {
                 const np = yToPrice(ny);
                 if (np != null) {
-                    if (isShort) d.target = np;
+                    selectedShapeId = d.id;
+                    const nowShort = (d.target < d.entry) || (d.direction && /sell|put|short/i.test(d.direction)) || (d.remark && /sell|put|short/i.test(d.remark));
+                    if (nowShort) d.target = np;
                     else d.stop = np;
                     updateTargetSLDOM(d, g);
                     return true;
@@ -12237,7 +12253,9 @@ function showIndicatorLineActionPill(ind, point) {
             const hRight = createHandle(rx + width, yEntry, '#2962ff', 'ew-resize', (nx, ny) => {
                 const nt = xToTime(nx);
                 if (nt != null) {
-                    d.timeEnd = nt;
+                    selectedShapeId = d.id;
+                    if (d.timeEnd >= d.timeStart) d.timeEnd = Math.max(d.timeStart + 60, nt);
+                    else d.timeStart = Math.max(d.timeEnd + 60, nt);
                     updateTargetSLDOM(d, g);
                     return true;
                 }
@@ -12249,7 +12267,9 @@ function showIndicatorLineActionPill(ind, point) {
             const hLeft = createHandle(rx, yEntry, '#2962ff', 'ew-resize', (nx, ny) => {
                 const nt = xToTime(nx);
                 if (nt != null) {
-                    d.timeStart = nt;
+                    selectedShapeId = d.id;
+                    if (d.timeStart <= d.timeEnd) d.timeStart = Math.min(d.timeEnd - 60, nt);
+                    else d.timeEnd = Math.min(d.timeStart - 60, nt);
                     updateTargetSLDOM(d, g);
                     return true;
                 }
