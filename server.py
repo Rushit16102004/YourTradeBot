@@ -799,6 +799,57 @@ async def get_live_candle(
     return JSONResponse(content=payload)
 
 
+@app.get("/api/terminal1/hero-snapshot")
+async def get_terminal1_hero_snapshot():
+    """
+    Zero-latency (<1ms) single-shot payload for Terminal 1 Hero Live Card:
+    Combines live LTP, change %, 50-stock breadth, last 20 sparkline closes/vwap,
+    and 4-month (1&2&3&4) non-local S&R prices strictly from memory caches.
+    """
+    live = engine.get_live_tick_snapshot(timeframe="5m") or {}
+    closes: list[float] = []
+    vwaps: list[float] = []
+    df_5m = getattr(engine, "latest_df_5m", None)
+    if df_5m is not None and not df_5m.empty:
+        tail_df = df_5m.tail(20)
+        if "close" in tail_df.columns:
+            closes = [round(float(x), 2) for x in tail_df["close"].dropna().tolist()]
+        if "vwap" in tail_df.columns:
+            vwaps = [round(float(x), 2) if pd.notna(x) else 0.0 for x in tail_df["vwap"].tolist()]
+        elif "mean" in tail_df.columns:
+            vwaps = [round(float(x), 2) if pd.notna(x) else 0.0 for x in tail_df["mean"].tolist()]
+
+    with _sr_cache_lock:
+        raw_all = list(_sr_cache_data.get("periods", {}).get("all", []) or [])
+
+    if not raw_all and df_5m is not None and not df_5m.empty:
+        threading.Thread(
+            target=precalculate_sr_levels,
+            kwargs={"force": False},
+            daemon=True,
+        ).start()
+
+    sr_prices = sorted({
+        round(float(l.get("avg_price") if l.get("avg_price") is not None else l.get("price1")), 2)
+        for l in raw_all
+        if isinstance(l, dict)
+        and not l.get("is_local")
+        and "local" not in str(l.get("role", "")).lower()
+        and (l.get("avg_price") is not None or l.get("price1") is not None)
+    })
+
+    return JSONResponse(content={
+        "price": live.get("price"),
+        "change": live.get("change"),
+        "change_pct": live.get("change_pct"),
+        "is_positive": live.get("is_positive"),
+        "market_breadth": live.get("market_breadth"),
+        "closes": closes,
+        "vwaps": vwaps,
+        "sr_prices": sr_prices,
+    })
+
+
 @app.get("/api/candles/since")
 async def get_candles_since(
     timeframe: str = Query("5m", description="Candle timeframe: 5m, 15m, 1h, 1d"),

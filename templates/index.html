@@ -2979,7 +2979,18 @@
             // Crosshair inspection for OHLCV legend & haptic phone vibration on candle scrub
             let _lastVibratedCandleTime = null;
             let isCrosshairHovering = false;
+            function updateYTimerCursorPriority(cursorY) {
+                const yTimer = document.getElementById('yaxis-candle-timer');
+                if (!yTimer || yTimer.style.display === 'none') return;
+                if (typeof cursorY === 'number' && !isNaN(cursorY)) {
+                    const tTop = parseFloat(yTimer.style.top || yTimer.offsetTop || 0);
+                    yTimer.style.opacity = Math.abs(cursorY - (tTop + 9)) < 26 ? '0' : '1';
+                } else {
+                    yTimer.style.opacity = '1';
+                }
+            }
             chart.subscribeCrosshairMove(param => {
+                updateYTimerCursorPriority(param && param.point ? param.point.y : null);
                 if (param && param.time && param.point !== undefined) {
                     if (param.time !== _lastVibratedCandleTime) {
                         _lastVibratedCandleTime = param.time;
@@ -3037,25 +3048,23 @@
                 }
                 updateSubPaneLiveVals(param);
                 updateIndicatorPointerValues(param);
-
-                // Give Y-axis cursor price 1st priority over the candle countdown badge
-                const yTimer = document.getElementById('yaxis-candle-timer');
-                if (yTimer && yTimer.style.display !== 'none') {
-                    if (param && param.point && typeof param.point.y === 'number') {
-                        const tTop = parseFloat(yTimer.style.top || yTimer.offsetTop || 0);
-                        yTimer.style.opacity = Math.abs(param.point.y - (tTop + 9)) < 26 ? '0' : '1';
-                    } else {
-                        yTimer.style.opacity = '1';
-                    }
-                }
             });
 
             const chartDomElem = document.getElementById('chart-container');
             if (chartDomElem) {
+                chartDomElem.addEventListener('mousemove', e => {
+                    const rect = chartDomElem.getBoundingClientRect();
+                    updateYTimerCursorPriority(e.clientY - rect.top);
+                }, { passive: true });
+                chartDomElem.addEventListener('touchmove', e => {
+                    if (e.touches && e.touches.length > 0) {
+                        const rect = chartDomElem.getBoundingClientRect();
+                        updateYTimerCursorPriority(e.touches[0].clientY - rect.top);
+                    }
+                }, { passive: true });
                 chartDomElem.addEventListener('mouseleave', () => {
                     isCrosshairHovering = false;
-                    const yTimer = document.getElementById('yaxis-candle-timer');
-                    if (yTimer) yTimer.style.opacity = '1';
+                    updateYTimerCursorPriority(null);
                     if (activeCandles && activeCandles.length > 0) {
                         updateOHLCVLegend(activeCandles[activeCandles.length - 1]);
                         updateIndicatorPointerValues(null);

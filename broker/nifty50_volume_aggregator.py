@@ -360,37 +360,30 @@ class Nifty50VolumeAggregator:
                 # Compute authentic market breadth across 50 constituent stocks
                 if "Close" in df_today.columns and "Open" in df_today.columns:
                     try:
-                        c_last = df_today["Close"].iloc[-1]
-                        o_first = df_today["Open"].iloc[0]
+                        c_last = df_today["Close"].ffill().iloc[-1]
+                        o_first = df_today["Open"].bfill().iloc[0]
                         diff = c_last - o_first
                         valid_diff = diff.dropna()
-                        if len(valid_diff) > 0:
+                        if len(valid_diff) >= 10:
                             raw_adv = int((valid_diff > 0).sum())
                             raw_dec = int((valid_diff < 0).sum())
                             raw_flat = int((valid_diff == 0).sum())
                             valid_total = raw_adv + raw_dec + raw_flat
-                            if valid_total > 0:
+                            if valid_total >= 10 and (raw_adv > 0 or raw_dec > 0):
                                 adv_scaled = int(round((raw_adv + (raw_flat / 2.0)) / valid_total * 50.0))
                                 adv = max(0, min(50, adv_scaled))
                                 dec = 50 - adv
-                            else:
-                                adv = 25
-                                dec = 25
-                        else:
-                            adv = 25
-                            dec = 25
+                                adv_pct = round((adv / 50.0) * 100.0, 1)
+                                dec_pct = round(100.0 - adv_pct, 1)
 
-                        adv_pct = round((adv / 50.0) * 100.0, 1)
-                        dec_pct = round(100.0 - adv_pct, 1)
-
-                        with self._data_lock:
-                            self._market_breadth = {
-                                "advances": adv,
-                                "declines": dec,
-                                "advances_pct": adv_pct,
-                                "declines_pct": dec_pct,
-                                "total": 50,
-                            }
+                                with self._data_lock:
+                                    self._market_breadth = {
+                                        "advances": adv,
+                                        "declines": dec,
+                                        "advances_pct": adv_pct,
+                                        "declines_pct": dec_pct,
+                                        "total": 50,
+                                    }
                     except Exception as e_br:
                         logger.debug("Market breadth calculation note: %s", e_br)
 
@@ -663,6 +656,7 @@ class Nifty50VolumeAggregator:
             "advances_pct": 50.0,
             "declines_pct": 50.0,
             "total": 50,
+            "is_fallback": True,
         }
 
     def get_stock_list_status(self) -> Dict[str, Any]:

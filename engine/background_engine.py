@@ -1554,7 +1554,7 @@ class BackgroundTradingEngine:
             breadth_func = getattr(va, "get_market_breadth", None)
             if callable(breadth_func):
                 b_info = va.get_market_breadth()
-                if b_info and "advances" in b_info:
+                if b_info and "advances" in b_info and not b_info.get("is_fallback"):
                     advances = int(b_info.get("advances", 25))
                     declines = 50 - advances
                 else:
@@ -1737,7 +1737,7 @@ class BackgroundTradingEngine:
                 va = get_volume_aggregator()
                 b_func = getattr(va, "get_market_breadth", None)
                 b_info = b_func() if callable(b_func) else None
-                if b_info and "advances" in b_info:
+                if b_info and "advances" in b_info and not b_info.get("is_fallback"):
                     advances = int(b_info.get("advances", 25))
                 else:
                     advances = int(round(25 + (change_pct / 1.5) * 18))
