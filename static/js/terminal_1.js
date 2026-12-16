@@ -66,43 +66,53 @@
     _spotAnimIds.set(el, requestAnimationFrame(step));
   }
 
-  // Animation 2: Looping Typewriter Effect for AI Status Line
-  function startAITypewriterLoop() {
-    const msgEl = document.getElementById('hlp-ai-msg');
-    if (!msgEl) return;
-    const statusLines = [
-      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
-      '50-Stock Institutional Breadth & Fair-Value Bands synced.',
-      'Trusted-News Macro Whitelist & Trap Radar online.'
+  // Animation 2: Looping Typewriter Effect on Hero Headline (#hero-rotator)
+  function startHeroTypewriterLoop() {
+    const rotEl = document.getElementById('hero-rotator');
+    if (!rotEl) return;
+    const phrases = [
+      'Trading AI Precision.',
+      'Auto S&R Confluence.',
+      'Institutional Trap Radar.',
+      '50-Stock Breadth & OI.'
     ];
     if (prefersReducedMotion) {
-      msgEl.textContent = statusLines[0];
+      rotEl.textContent = phrases[0];
       return;
     }
-    let lineIdx = 0;
-    let charIdx = 0;
-    msgEl.classList.add('is-typing');
-    msgEl.textContent = '';
+    let phraseIdx = 0;
+    let charIdx = phrases[0].length;
+    let isDeleting = true;
+    rotEl.classList.add('is-typing');
 
-    function typeNextChar() {
+    function tickTypewriter() {
       if (document.hidden) {
-        setTimeout(typeNextChar, 1000);
+        setTimeout(tickTypewriter, 800);
         return;
       }
-      const target = statusLines[lineIdx];
-      if (charIdx <= target.length) {
-        msgEl.textContent = target.slice(0, charIdx);
+      const target = phrases[phraseIdx];
+      if (!isDeleting) {
         charIdx += 1;
-        setTimeout(typeNextChar, 32);
+        rotEl.textContent = target.slice(0, charIdx);
+        if (charIdx >= target.length) {
+          isDeleting = true;
+          setTimeout(tickTypewriter, 2600);
+          return;
+        }
+        setTimeout(tickTypewriter, 55);
       } else {
-        setTimeout(() => {
-          lineIdx = (lineIdx + 1) % statusLines.length;
-          charIdx = 0;
-          typeNextChar();
-        }, 4200);
+        charIdx -= 1;
+        rotEl.textContent = target.slice(0, Math.max(0, charIdx));
+        if (charIdx <= 0) {
+          isDeleting = false;
+          phraseIdx = (phraseIdx + 1) % phrases.length;
+          setTimeout(tickTypewriter, 280);
+          return;
+        }
+        setTimeout(tickTypewriter, 28);
       }
     }
-    typeNextChar();
+    setTimeout(tickTypewriter, 1800);
   }
 
   function renderHeroSparkline() {
@@ -240,12 +250,17 @@
     const prevVal = heroPrevSpotPrice;
     const nextVal = data.price;
     const tickDir = prevVal !== null ? (nextVal > prevVal ? 1 : (nextVal < prevVal ? -1 : 0)) : 0;
-    const countFrom = prevVal !== null ? prevVal : 0;
-    const animMs = prevVal !== null ? 500 : 700;
+    const formattedPrice = nextVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    if (prevVal === null || Math.abs(nextVal - prevVal) >= 0.01) {
-      animateSpotCountUp(priceEl, countFrom, nextVal, animMs, 'NIFTY 50 • ');
-      animateSpotCountUp(heroSpotEl, countFrom, nextVal, animMs, '₹');
+    // Animation 6: Number count-up ONLY on #hero-preview-spot (Image 2), ONLY on initial page load (3 sec)
+    if (prevVal === null) {
+      if (priceEl) priceEl.textContent = `NIFTY 50 • ${formattedPrice}`;
+      animateSpotCountUp(heroSpotEl, 0, nextVal, 3000, '₹');
+      heroPrevSpotPrice = nextVal;
+    } else if (Math.abs(nextVal - prevVal) >= 0.01) {
+      // Live ticks: immediate update (no count-up) + Animation 1 flash/glow
+      if (priceEl) priceEl.textContent = `NIFTY 50 • ${formattedPrice}`;
+      if (heroSpotEl) heroSpotEl.textContent = `₹${formattedPrice}`;
       if (tickDir !== 0) {
         triggerPriceFlash(priceEl, tickDir);
         triggerPriceFlash(heroSpotEl, tickDir);
@@ -2601,7 +2616,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     fetchHeroCandlesAndSR();
     startHeroLiveStream();
-    startAITypewriterLoop();
+    startHeroTypewriterLoop();
     if (!liveTickerTimer) liveTickerTimer = setInterval(fetchLiveNavbarTicker, 4000);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
@@ -3540,27 +3555,20 @@
         cinemaFrame.style.transform = 'perspective(1200px) rotateY(0deg) rotateX(0deg)';
       });
     }
-    // 3. Hero Keyword Rotator + Mini AI Ticker + Sparkline Animation
-    const rotatorPhrases = [
-      'Trading AI Precision.',
-      'Auto S&R Confluence.',
-      'Institutional Trap Radar.',
-      '50-Stock Breadth & OI.'
+    // 3. Hero Keyword Typewriter is driven by startHeroTypewriterLoop(); rotate mini AI status line gently
+    const aiInsights = [
+      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
+      '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
+      'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.'
     ];
-    let rotIdx = 0;
-    const rotEl = document.getElementById('hero-rotator');
-    if (rotEl) {
+    let aiMsgIdx = 0;
+    const aiMsgEl = document.getElementById('hlp-ai-msg');
+    if (aiMsgEl) {
       setInterval(() => {
-        rotIdx = (rotIdx + 1) % rotatorPhrases.length;
-        rotEl.style.opacity = '0.25';
-        setTimeout(() => {
-          rotEl.textContent = rotatorPhrases[rotIdx];
-          rotEl.style.opacity = '1';
-        }, 180);
-      }, 3200);
+        aiMsgIdx = (aiMsgIdx + 1) % aiInsights.length;
+        aiMsgEl.textContent = aiInsights[aiMsgIdx];
+      }, 4500);
     }
-
-    // (AI status ticker is driven by startAITypewriterLoop() above)
 
     // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');

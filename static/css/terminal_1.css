@@ -4253,42 +4253,44 @@ textarea.form-control {
   animation: priceFlashDown 650ms ease-out forwards;
 }
 
-/* Animation 2: Typewriter Blinking Cursor for AI Status Line */
+/* Animation 2: Typewriter Blinking Cursor for Hero Headline Rotator */
 @keyframes typewriterCaretBlink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
 }
-.hlp-ai-msg.is-typing::after {
+#hero-rotator.is-typing::after {
   content: '|';
   display: inline-block;
-  margin-left: 2px;
+  margin-left: 3px;
   color: #38bdf8;
+  -webkit-text-fill-color: #38bdf8;
   font-weight: 700;
   animation: typewriterCaretBlink 0.75s step-end infinite;
 }
 
 /* Animation 3: Pure CSS Radar Scanning Line over S&R Zones */
 @keyframes hlpSrScanSweep {
-  0%   { transform: translateY(-2px); opacity: 0; }
-  12%  { opacity: 0.85; }
-  88%  { opacity: 0.85; }
-  100% { transform: translateY(58px); opacity: 0; }
+  0%   { transform: translateY(-14px); opacity: 0; }
+  12%  { opacity: 0.95; }
+  88%  { opacity: 0.95; }
+  100% { transform: translateY(60px); opacity: 0; }
 }
 .hlp-sr-scanline {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.95), rgba(34, 197, 94, 0.8), transparent);
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+  height: 14px;
+  background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.22), rgba(56, 189, 248, 0.75));
+  border-bottom: 2px solid #38bdf8;
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.8);
   pointer-events: none;
-  z-index: 2;
+  z-index: 3;
   will-change: transform, opacity;
-  animation: hlpSrScanSweep 3.8s linear infinite;
+  animation: hlpSrScanSweep 3.6s linear infinite;
 }
 
-/* Animation 4: SVG Sparkline / Fair-Value Left-to-Right Draw-In on Page Load */
+/* Animation 4: SVG Sparkline Left-to-Right Draw-In on Page Load (3s) */
 @keyframes svgChartDrawIn {
   from { stroke-dashoffset: var(--spark-len, 380); }
   to   { stroke-dashoffset: 0; }
@@ -4296,7 +4298,7 @@ textarea.form-control {
 .hlp-spark-draw {
   stroke-dasharray: var(--spark-len, 380);
   stroke-dashoffset: var(--spark-len, 380);
-  animation: svgChartDrawIn 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: svgChartDrawIn 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Animation 5: Lightweight CSS-Only Floating Background Particles */
@@ -4357,7 +4359,7 @@ textarea.form-control {
 @media (prefers-reduced-motion: reduce) {
   .price-flash-up,
   .price-flash-down,
-  .hlp-ai-msg.is-typing::after,
+  #hero-rotator.is-typing::after,
   .hlp-sr-scanline,
   .hlp-spark-draw,
   .hero-data-particles span {
