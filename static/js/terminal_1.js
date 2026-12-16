@@ -126,7 +126,9 @@
       if (srRes.ok) {
         const srData = await srRes.json();
         const lvls = srData.levels_all || srData.levels || [];
+        // Strictly consider ONLY 4-Month (1&2&3&4) main S&R levels, never Local S&R
         heroAllSRPrices = lvls
+          .filter(l => l && !(l.is_local || (l.role && String(l.role).toLowerCase().includes('local'))))
           .map(l => Number(l.avg_price != null ? l.avg_price : l.price1))
           .filter(v => !isNaN(v) && v > 0)
           .sort((a, b) => a - b);

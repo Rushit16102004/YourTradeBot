@@ -3037,12 +3037,25 @@
                 }
                 updateSubPaneLiveVals(param);
                 updateIndicatorPointerValues(param);
+
+                // Give Y-axis cursor price 1st priority over the candle countdown badge
+                const yTimer = document.getElementById('yaxis-candle-timer');
+                if (yTimer && yTimer.style.display !== 'none') {
+                    if (param && param.point && typeof param.point.y === 'number') {
+                        const tTop = parseFloat(yTimer.style.top || yTimer.offsetTop || 0);
+                        yTimer.style.opacity = Math.abs(param.point.y - (tTop + 9)) < 26 ? '0' : '1';
+                    } else {
+                        yTimer.style.opacity = '1';
+                    }
+                }
             });
 
             const chartDomElem = document.getElementById('chart-container');
             if (chartDomElem) {
                 chartDomElem.addEventListener('mouseleave', () => {
                     isCrosshairHovering = false;
+                    const yTimer = document.getElementById('yaxis-candle-timer');
+                    if (yTimer) yTimer.style.opacity = '1';
                     if (activeCandles && activeCandles.length > 0) {
                         updateOHLCVLegend(activeCandles[activeCandles.length - 1]);
                         updateIndicatorPointerValues(null);
@@ -8791,9 +8804,6 @@ function showIndicatorLineActionPill(ind, point) {
             }
 
             svg.style.display = 'block';
-            if (!forceShow && activeTool !== 'select' && typeof updateDrawingRefBadge === 'function') {
-                updateDrawingRefBadge(curX, curY, '✏️ Draw', null);
-            }
 
             // 1. Full Vertical Line spanning chart height
             const lineV = document.getElementById('dcross-v');
