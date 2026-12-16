@@ -139,11 +139,14 @@
       fvEl.setAttribute('d', 'M' + fvPts.join(' L'));
     }
 
-    // Animation 4: Chart draw-in animation (left-to-right once on initial load)
+    // Animation 4: Chart draw-in animation (left-to-right once on initial load, keeping fvEl dashed)
     if (!heroSparkHasDrawn && !prefersReducedMotion) {
       heroSparkHasDrawn = true;
+      try {
+        const len = Math.ceil(lineEl.getTotalLength ? lineEl.getTotalLength() : 380);
+        lineEl.style.setProperty('--spark-len', String(len));
+      } catch (e) {}
       lineEl.classList.add('hlp-spark-draw');
-      if (fvEl) fvEl.classList.add('hlp-spark-draw');
     }
   }
 
@@ -3557,20 +3560,7 @@
       }, 3200);
     }
 
-    const aiInsights = [
-      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
-      '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
-      'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.',
-      'Strict Level Grounding: zero fake prices or social rumors.'
-    ];
-    let aiMsgIdx = 0;
-    const aiMsgEl = document.getElementById('hlp-ai-msg');
-    if (aiMsgEl) {
-      setInterval(() => {
-        aiMsgIdx = (aiMsgIdx + 1) % aiInsights.length;
-        aiMsgEl.textContent = aiInsights[aiMsgIdx];
-      }, 3600);
-    }
+    // (AI status ticker is driven by startAITypewriterLoop() above)
 
     // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');
