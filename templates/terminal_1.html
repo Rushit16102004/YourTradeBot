@@ -75,7 +75,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Terminal 1 Master Stylesheet (World's Best Animated UI/UX) -->
-    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261216_01">
+    <link rel="stylesheet" href="/static/css/terminal_1.css?v=20261216_02">
 </head>
 <body>
     <!-- Top Scroll Progress Glow Bar -->
@@ -154,6 +154,11 @@
     <!-- 2. Hero Section -->
     <main>
         <section class="hero hero-command-layout" id="hero-section">
+            <!-- Animation 5: Lightweight CSS-only floating background particles (data flow) -->
+            <div class="hero-data-particles" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span>
+            </div>
             <div class="hero-left-col">
                 <div class="hero-top-announcement">
                     <span class="hero-pill-badge">TRADING AI &amp; QUANT TERMINAL</span>
@@ -238,6 +243,8 @@
 
                     <!-- S&R Price Magnet Bar (Live 1&2&3&4 S&R with Auto-Flip) -->
                     <div class="hlp-magnet-box">
+                        <!-- Animation 3: Pure CSS radar scanning line over S&R zones -->
+                        <span class="hlp-sr-scanline" aria-hidden="true"></span>
                         <div class="hlp-magnet-labels">
                             <span class="hlp-sup-txt" id="hlp-sup-txt">Support --</span>
                             <span class="hlp-mid-txt" id="hlp-mid-txt">Live Spot</span>
@@ -982,7 +989,7 @@
                 <strong>Regulatory &amp; Educational Disclaimer:</strong> YourTradeBot is an institutional algorithmic charting and educational analysis platform designed for informational purposes only. We are not a SEBI-registered financial advisor, broker, or portfolio manager. All content, indicators, AI Copilot responses, and automated Support &amp; Resistance levels are computational outputs and should not be construed as financial advice or an invitation to trade. Options and futures trading carry high risk. Always consult a certified financial advisor before risking capital.
             </p>
             <p>
-                © 2026 YourTradeBot (V265.1). All rights reserved. Sub-second Pure HTML5/Python Quantitative Engine.
+                © 2026 YourTradeBot (V265.2). All rights reserved. Sub-second Pure HTML5/Python Quantitative Engine.
             </p>
         </div>
     </footer>
@@ -1189,6 +1196,6 @@
 
     <!-- Master Interactive Scripts -->
     <script src="/static/js/terminal_1_bg.js?v=20261127_13"></script>
-    <script src="/static/js/terminal_1.js?v=20261216_02"></script>
+    <script src="/static/js/terminal_1.js?v=20261216_03"></script>
 </body>
 </html>

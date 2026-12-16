@@ -28,6 +28,82 @@
   let heroPrevSup = null;
   let heroPrevRes = null;
   let heroFlipNotice = '';
+  let heroPrevSpotPrice = null;
+  let heroSparkHasDrawn = false;
+  const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Animation 1: Live Price Flash / Glow (Green on up-tick, Red on down-tick)
+  function triggerPriceFlash(el, dir) {
+    if (!el || !dir || prefersReducedMotion) return;
+    el.classList.remove('price-flash-up', 'price-flash-down');
+    void el.offsetWidth; // Restart CSS keyframe cleanly
+    el.classList.add(dir > 0 ? 'price-flash-up' : 'price-flash-down');
+  }
+
+  // Animation 6: Smooth Number Count-Up / Roll Animation using requestAnimationFrame
+  const _spotAnimIds = new WeakMap();
+  function animateSpotCountUp(el, fromVal, toVal, durationMs, prefix) {
+    if (!el) return;
+    const formatNum = (v) => v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (prefersReducedMotion || Math.abs(toVal - fromVal) < 0.01) {
+      el.textContent = `${prefix}${formatNum(toVal)}`;
+      return;
+    }
+    const prevRaf = _spotAnimIds.get(el);
+    if (prevRaf) cancelAnimationFrame(prevRaf);
+    const startTs = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3); // Ease-out cubic
+      const cur = fromVal + (toVal - fromVal) * eased;
+      el.textContent = `${prefix}${formatNum(cur)}`;
+      if (t < 1) {
+        _spotAnimIds.set(el, requestAnimationFrame(step));
+      } else {
+        _spotAnimIds.delete(el);
+      }
+    };
+    _spotAnimIds.set(el, requestAnimationFrame(step));
+  }
+
+  // Animation 2: Looping Typewriter Effect for AI Status Line
+  function startAITypewriterLoop() {
+    const msgEl = document.getElementById('hlp-ai-msg');
+    if (!msgEl) return;
+    const statusLines = [
+      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
+      '50-Stock Institutional Breadth & Fair-Value Bands synced.',
+      'Trusted-News Macro Whitelist & Trap Radar online.'
+    ];
+    if (prefersReducedMotion) {
+      msgEl.textContent = statusLines[0];
+      return;
+    }
+    let lineIdx = 0;
+    let charIdx = 0;
+    msgEl.classList.add('is-typing');
+    msgEl.textContent = '';
+
+    function typeNextChar() {
+      if (document.hidden) {
+        setTimeout(typeNextChar, 1000);
+        return;
+      }
+      const target = statusLines[lineIdx];
+      if (charIdx <= target.length) {
+        msgEl.textContent = target.slice(0, charIdx);
+        charIdx += 1;
+        setTimeout(typeNextChar, 32);
+      } else {
+        setTimeout(() => {
+          lineIdx = (lineIdx + 1) % statusLines.length;
+          charIdx = 0;
+          typeNextChar();
+        }, 4200);
+      }
+    }
+    typeNextChar();
+  }
 
   function renderHeroSparkline() {
     if (heroSparkCloses.length < 2) return;
@@ -61,6 +137,13 @@
         return `${x.toFixed(1)},${toY(v).toFixed(1)}`;
       });
       fvEl.setAttribute('d', 'M' + fvPts.join(' L'));
+    }
+
+    // Animation 4: Chart draw-in animation (left-to-right once on initial load)
+    if (!heroSparkHasDrawn && !prefersReducedMotion) {
+      heroSparkHasDrawn = true;
+      lineEl.classList.add('hlp-spark-draw');
+      if (fvEl) fvEl.classList.add('hlp-spark-draw');
     }
   }
 
@@ -149,17 +232,22 @@
 
     const priceEl = document.getElementById('ticker-price-text');
     const deltaEl = document.getElementById('ticker-delta-text');
-    const formattedPrice = data.price.toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    });
-
-    if (priceEl) {
-      priceEl.textContent = `NIFTY 50 • ${formattedPrice}`;
-    }
     const heroSpotEl = document.getElementById('hero-preview-spot');
-    if (heroSpotEl) {
-      heroSpotEl.textContent = `₹${formattedPrice}`;
+
+    const prevVal = heroPrevSpotPrice;
+    const nextVal = data.price;
+    const tickDir = prevVal !== null ? (nextVal > prevVal ? 1 : (nextVal < prevVal ? -1 : 0)) : 0;
+    const countFrom = prevVal !== null ? prevVal : 0;
+    const animMs = prevVal !== null ? 500 : 700;
+
+    if (prevVal === null || Math.abs(nextVal - prevVal) >= 0.01) {
+      animateSpotCountUp(priceEl, countFrom, nextVal, animMs, 'NIFTY 50 • ');
+      animateSpotCountUp(heroSpotEl, countFrom, nextVal, animMs, '₹');
+      if (tickDir !== 0) {
+        triggerPriceFlash(priceEl, tickDir);
+        triggerPriceFlash(heroSpotEl, tickDir);
+      }
+      heroPrevSpotPrice = nextVal;
     }
     if (heroSparkCloses.length >= 2) {
       heroSparkCloses[heroSparkCloses.length - 1] = data.price;
@@ -2510,6 +2598,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     fetchHeroCandlesAndSR();
     startHeroLiveStream();
+    startAITypewriterLoop();
     if (!liveTickerTimer) liveTickerTimer = setInterval(fetchLiveNavbarTicker, 4000);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
