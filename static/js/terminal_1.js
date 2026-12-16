@@ -22,6 +22,121 @@
   // LIVE NAVBAR TICKER STREAM (Authentic Live NIFTY 50 via /api/live-candle)
   // =====================================================================
   let liveTickerTimer = null;
+  let heroSparkCloses = [];
+  let heroSparkVwap = [];
+  let heroAllSRPrices = [];
+  let heroPrevSup = null;
+  let heroPrevRes = null;
+  let heroFlipNotice = '';
+
+  function renderHeroSparkline() {
+    if (heroSparkCloses.length < 2) return;
+    const lineEl = document.getElementById('hlp-spark-line');
+    const areaEl = document.getElementById('hlp-spark-area');
+    const dotEl = document.getElementById('hlp-spark-dot');
+    const fvEl = document.getElementById('hlp-fv-line');
+    if (!lineEl || !areaEl || !dotEl) return;
+
+    const allVals = heroSparkCloses.concat(heroSparkVwap.filter(v => typeof v === 'number' && v > 0));
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(...allVals);
+    const span = Math.max(maxV - minV, 5);
+    const w = 320, h = 72, pad = 8;
+    const toY = (val) => (h - pad) - ((val - minV) / span) * (h - pad * 2);
+
+    const pts = heroSparkCloses.map((v, i) => {
+      const x = (i / (heroSparkCloses.length - 1)) * w;
+      return `${x.toFixed(1)},${toY(v).toFixed(1)}`;
+    });
+    const dLine = 'M' + pts.join(' L');
+    lineEl.setAttribute('d', dLine);
+    areaEl.setAttribute('d', `${dLine} L${w},${h} L0,${h} Z`);
+    const lastY = toY(heroSparkCloses[heroSparkCloses.length - 1]);
+    dotEl.setAttribute('cx', String(w));
+    dotEl.setAttribute('cy', lastY.toFixed(1));
+
+    if (fvEl && heroSparkVwap.length === heroSparkCloses.length && heroSparkVwap.every(v => v > 0)) {
+      const fvPts = heroSparkVwap.map((v, i) => {
+        const x = (i / (heroSparkVwap.length - 1)) * w;
+        return `${x.toFixed(1)},${toY(v).toFixed(1)}`;
+      });
+      fvEl.setAttribute('d', 'M' + fvPts.join(' L'));
+    }
+  }
+
+  function updateHeroSRMagnet(curPrice) {
+    if (typeof curPrice !== 'number' || !heroAllSRPrices.length) return;
+    const below = heroAllSRPrices.filter(p => p < curPrice);
+    const above = heroAllSRPrices.filter(p => p > curPrice);
+    const nearestSup = below.length ? below[below.length - 1] : null;
+    const nearestRes = above.length ? above[0] : null;
+
+    if (heroPrevSup != null && nearestRes != null && Math.abs(nearestRes - heroPrevSup) < 1.5) {
+      heroFlipNotice = `🔄 Support ₹${heroPrevSup.toFixed(0)} crossed → now Resistance`;
+    } else if (heroPrevRes != null && nearestSup != null && Math.abs(nearestSup - heroPrevRes) < 1.5) {
+      heroFlipNotice = `🔄 Resistance ₹${heroPrevRes.toFixed(0)} broken → now Support`;
+    }
+    heroPrevSup = nearestSup;
+    heroPrevRes = nearestRes;
+
+    const supEl = document.getElementById('hlp-sup-txt');
+    const resEl = document.getElementById('hlp-res-txt');
+    const midEl = document.getElementById('hlp-mid-txt');
+    const pinEl = document.getElementById('hlp-magnet-pin');
+    const expEl = document.getElementById('hlp-sr-explain');
+
+    if (supEl) {
+      supEl.textContent = nearestSup != null
+        ? `Sup ₹${nearestSup.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (-${(curPrice - nearestSup).toFixed(0)})`
+        : 'Sup --';
+    }
+    if (resEl) {
+      resEl.textContent = nearestRes != null
+        ? `Res ₹${nearestRes.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (+${(nearestRes - curPrice).toFixed(0)})`
+        : 'Res --';
+    }
+    if (midEl) {
+      midEl.textContent = `Spot ₹${curPrice.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
+    }
+    if (pinEl && nearestSup != null && nearestRes != null && nearestRes > nearestSup) {
+      const pct = Math.max(6, Math.min(94, ((curPrice - nearestSup) / (nearestRes - nearestSup)) * 100));
+      pinEl.style.left = `${pct.toFixed(1)}%`;
+    }
+    if (expEl && heroFlipNotice) {
+      expEl.textContent = heroFlipNotice;
+      expEl.style.color = '#38bdf8';
+    }
+  }
+
+  async function fetchHeroCandlesAndSR() {
+    try {
+      const [cRes, srRes] = await Promise.all([
+        fetch('/api/candles?timeframe=5m&limit=20'),
+        fetch('/api/sr-levels?timeframe=5m&period=all')
+      ]);
+      if (cRes.ok) {
+        const cData = await cRes.json();
+        const arr = Array.isArray(cData.candles) ? cData.candles.slice(-20) : [];
+        if (arr.length >= 2) {
+          heroSparkCloses = arr.map(c => Number(c.close)).filter(v => !isNaN(v));
+          heroSparkVwap = arr.map(c => Number(c.vwap || c.mean || 0));
+          renderHeroSparkline();
+        }
+      }
+      if (srRes.ok) {
+        const srData = await srRes.json();
+        const lvls = srData.levels_all || srData.levels || [];
+        heroAllSRPrices = lvls
+          .map(l => Number(l.avg_price != null ? l.avg_price : l.price1))
+          .filter(v => !isNaN(v) && v > 0)
+          .sort((a, b) => a - b);
+        if (heroSparkCloses.length > 0) {
+          updateHeroSRMagnet(heroSparkCloses[heroSparkCloses.length - 1]);
+        }
+      }
+    } catch (e) {}
+  }
+
   async function fetchLiveNavbarTicker() {
     try {
       const res = await fetch('/api/live-candle');
@@ -43,9 +158,26 @@
       if (heroSpotEl) {
         heroSpotEl.textContent = `₹${formattedPrice}`;
       }
-      const heroVwapEl = document.getElementById('hero-preview-vwap');
-      if (heroVwapEl && typeof data.vwap === 'number' && data.vwap > 0) {
-        heroVwapEl.textContent = `₹${data.vwap.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (heroSparkCloses.length >= 2) {
+        heroSparkCloses[heroSparkCloses.length - 1] = data.price;
+        renderHeroSparkline();
+      }
+      updateHeroSRMagnet(data.price);
+
+      // Live 50-Stock Breadth update
+      if (data.market_breadth && typeof data.market_breadth.advances === 'number') {
+        const adv = data.market_breadth.advances;
+        const dec = data.market_breadth.declines != null ? data.market_breadth.declines : (50 - adv);
+        const advPct = data.market_breadth.advances_pct != null ? data.market_breadth.advances_pct : ((adv / 50) * 100);
+        const decPct = 100 - advPct;
+        const upEl = document.getElementById('hlp-b-up');
+        const dnEl = document.getElementById('hlp-b-dn');
+        const gEl = document.getElementById('hlp-b-green');
+        const rEl = document.getElementById('hlp-b-red');
+        if (upEl) upEl.textContent = `${adv} Advances`;
+        if (dnEl) dnEl.textContent = `${dec} Declines`;
+        if (gEl) gEl.style.width = `${advPct.toFixed(1)}%`;
+        if (rEl) rEl.style.width = `${decPct.toFixed(1)}%`;
       }
       
       if (deltaEl && typeof data.change === 'number') {
@@ -3324,7 +3456,9 @@
     setTimeout(syncTopStackPadding, 350);
     window.addEventListener('resize', syncTopStackPadding, { passive: true });
 
-    // Initialize default AI Demo Prompt
+    // Initialize default AI Demo Prompt & Live Hero Sparkline + 1&2&3&4 S&R
+    fetchHeroCandlesAndSR();
+    setInterval(fetchHeroCandlesAndSR, 30000);
     if (typeof window.runAIDemoPrompt === 'function') {
       window.runAIDemoPrompt(0);
     }

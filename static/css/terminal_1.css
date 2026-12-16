@@ -843,6 +843,12 @@ html, body {
 .hlp-sup-txt { color: #22c55e; }
 .hlp-mid-txt { color: #94a3b8; }
 .hlp-res-txt { color: #ef4444; }
+.hlp-sr-explain {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: #94a3b8;
+  line-height: 1.35;
+}
 .hlp-magnet-track {
   position: relative;
   height: 6px;

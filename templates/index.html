@@ -8771,8 +8771,8 @@ function showIndicatorLineActionPill(ind, point) {
         // 🎯 PRECISION POINTER CROSSHAIR GUIDE FOR ALL DRAWING TOOLS
         // (Full Vertical & Horizontal Guide Lines + Exact Price & Time Location)
         // ========================================================
-        function updateDrawingCrosshair(curX, curY) {
-            if (activeTool === 'select' || drawingsHidden) {
+        function updateDrawingCrosshair(curX, curY, forceShow = false) {
+            if ((!forceShow && activeTool === 'select') || drawingsHidden) {
                 hideDrawingCrosshair();
                 return;
             }
@@ -8791,6 +8791,9 @@ function showIndicatorLineActionPill(ind, point) {
             }
 
             svg.style.display = 'block';
+            if (!forceShow && activeTool !== 'select' && typeof updateDrawingRefBadge === 'function') {
+                updateDrawingRefBadge(curX, curY, '✏️ Draw', null);
+            }
 
             // 1. Full Vertical Line spanning chart height
             const lineV = document.getElementById('dcross-v');
@@ -8900,6 +8903,7 @@ function showIndicatorLineActionPill(ind, point) {
         function hideDrawingCrosshair() {
             const svg = document.getElementById('drawing-crosshair-svg');
             if (svg) svg.style.display = 'none';
+            if (typeof hideDrawingRefBadge === 'function') hideDrawingRefBadge();
         }
 
         function initDrawingEvents() {
@@ -10828,12 +10832,17 @@ function showIndicatorLineActionPill(ind, point) {
                 preDragDrawingsSnapshot = JSON.parse(safeJSONStringify(drawings || []));
                 const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
                 const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
+                const startYRel = cachedDragOverlayRect ? (clientY - cachedDragOverlayRect.top) : clientY;
+                const startPriceVal = (typeof yToPrice === 'function') ? yToPrice(startYRel) : null;
                 draggingState = {
                     type: 'handle',
                     onDrag: onDragFn,
                     hasActuallyMoved: false,
                     clickClientX: clientX,
-                    clickClientY: clientY
+                    clickClientY: clientY,
+                    startX: cachedDragOverlayRect ? (clientX - cachedDragOverlayRect.left) : clientX,
+                    startY: startYRel,
+                    startPrice: startPriceVal
                 };
             };
 
@@ -12268,6 +12277,7 @@ function showIndicatorLineActionPill(ind, point) {
             cachedDragOverlayRect = overlay ? overlay.getBoundingClientRect() : null;
             const startX = cachedDragOverlayRect ? (clientX - cachedDragOverlayRect.left) : clientX;
             const startY = cachedDragOverlayRect ? (clientY - cachedDragOverlayRect.top) : clientY;
+            const startPriceVal = (typeof yToPrice === 'function') ? yToPrice(startY) : null;
 
             preDragDrawingsSnapshot = JSON.parse(safeJSONStringify(drawings || []));
             const shapeG = document.getElementById('shape_g_' + d.id);
@@ -12276,6 +12286,7 @@ function showIndicatorLineActionPill(ind, point) {
                 shape: d,
                 shapeG: shapeG,
                 startX, startY,
+                startPrice: startPriceVal,
                 snapshot: JSON.parse(JSON.stringify(d)),
                 hasActuallyMoved: false,
                 clickClientX: clientX,
@@ -12295,6 +12306,43 @@ function showIndicatorLineActionPill(ind, point) {
             }
         }
 
+        function updateDrawingRefBadge(curX, curY, labelText, startPrice) {
+            const overlay = document.getElementById('drawing-overlay');
+            if (!overlay || !overlay.parentElement) return;
+            let badge = document.getElementById('drawing-drag-ref-badge');
+            if (!badge) {
+                badge = document.createElement('div');
+                badge.id = 'drawing-drag-ref-badge';
+                badge.style.cssText = 'position:fixed; pointer-events:none; z-index:9999; background:rgba(10,15,30,0.94); border:1px solid #38bdf8; color:#f8fafc; padding:4px 9px; border-radius:7px; font-size:11.5px; font-weight:700; box-shadow:0 6px 20px rgba(0,0,0,0.55); white-space:nowrap; font-family:JetBrains Mono,monospace; display:none;';
+                document.body.appendChild(badge);
+            }
+            const curP = (typeof yToPrice === 'function') ? yToPrice(curY) : null;
+            if (curP == null || isNaN(curP)) {
+                badge.style.display = 'none';
+                return;
+            }
+            let deltaHtml = '';
+            if (startPrice != null && !isNaN(startPrice)) {
+                const diff = curP - startPrice;
+                const dCol = diff >= 0 ? '#22c55e' : '#ef4444';
+                const sign = diff >= 0 ? '+' : '';
+                deltaHtml = ` <span style="color:${dCol};">(${sign}${diff.toFixed(1)} pts)</span>`;
+            }
+            badge.innerHTML = `<span style="color:#38bdf8;">${labelText}:</span> ₹${curP.toFixed(2)}${deltaHtml}`;
+            const rect = cachedDragOverlayRect || overlay.getBoundingClientRect();
+            const isMob = window.innerWidth <= 768;
+            const leftPos = Math.max(8, Math.min(window.innerWidth - 190, rect.left + curX + (isMob ? -70 : 16)));
+            const topPos = Math.max(8, rect.top + curY + (isMob ? -54 : -32));
+            badge.style.left = `${leftPos}px`;
+            badge.style.top = `${topPos}px`;
+            badge.style.display = 'block';
+        }
+
+        function hideDrawingRefBadge() {
+            const badge = document.getElementById('drawing-drag-ref-badge');
+            if (badge) badge.style.display = 'none';
+        }
+
         function performDragStep() {
             rafDragId = null;
             if (!draggingState || !pendingDragCoords) return;
@@ -12308,16 +12356,16 @@ function showIndicatorLineActionPill(ind, point) {
             const curX = clientX - cachedDragOverlayRect.left;
             const curY = clientY - cachedDragOverlayRect.top;
 
-            if (activeTool !== 'select') {
-                updateDrawingCrosshair(curX, curY);
-            }
+            updateDrawingCrosshair(curX, curY, true);
 
             if (draggingState.type === 'handle') {
+                updateDrawingRefBadge(curX, curY, '📍 Point', draggingState.startPrice);
                 const handledInPlace = draggingState.onDrag ? draggingState.onDrag(curX, curY) : false;
                 if (!handledInPlace) {
                     renderAllDrawings(true);
                 }
             } else if (draggingState.type === 'reposition') {
+                updateDrawingRefBadge(curX, curY, '✥ Move', draggingState.startPrice);
                 draggingState.lastCurX = curX;
                 draggingState.lastCurY = curY;
                 const dx = curX - draggingState.startX;
@@ -12403,6 +12451,7 @@ function showIndicatorLineActionPill(ind, point) {
                     if (activeTool === 'select') {
                         hideDrawingCrosshair();
                     }
+                    hideDrawingRefBadge();
                     renderAllDrawings(true);
                 }
             };
