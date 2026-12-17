@@ -4225,3 +4225,44 @@ textarea.form-control {
 .hud-element-44 {
   transition-delay: 440ms;
 }
+
+/* Live Price Flash / Glow on Up-Tick & Down-Tick */
+@keyframes priceFlashUp {
+  0%   { color: #4ade80; text-shadow: 0 0 12px rgba(34, 197, 94, 0.8); }
+  100% { color: inherit; text-shadow: none; }
+}
+@keyframes priceFlashDown {
+  0%   { color: #f87171; text-shadow: 0 0 12px rgba(239, 68, 68, 0.8); }
+  100% { color: inherit; text-shadow: none; }
+}
+.price-flash-up {
+  animation: priceFlashUp 650ms ease-out forwards;
+}
+.price-flash-down {
+  animation: priceFlashDown 650ms ease-out forwards;
+}
+
+/* Typewriter Blinking Cursor for Hero Headline & AI Status Bar */
+@keyframes t1TypeCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+#hero-rotator.t1-typing::after,
+#hlp-ai-msg.t1-typing::after {
+  content: '|';
+  display: inline-block;
+  margin-left: 3px;
+  color: #38bdf8;
+  -webkit-text-fill-color: #38bdf8;
+  font-weight: 700;
+  animation: t1TypeCaretBlink 0.75s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .price-flash-up,
+  .price-flash-down,
+  #hero-rotator.t1-typing::after,
+  #hlp-ai-msg.t1-typing::after {
+    animation: none !important;
+  }
+}

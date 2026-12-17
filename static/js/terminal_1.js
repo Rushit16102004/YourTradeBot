@@ -28,6 +28,63 @@
   let heroPrevSup = null;
   let heroPrevRes = null;
   let heroFlipNotice = '';
+  let heroPrevSpotPrice = null;
+  const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Brief green/red flash when live NIFTY price updates
+  function triggerPriceFlash(el, dir) {
+    if (!el || !dir || prefersReducedMotion) return;
+    el.classList.remove('price-flash-up', 'price-flash-down');
+    void el.offsetWidth;
+    el.classList.add(dir > 0 ? 'price-flash-up' : 'price-flash-down');
+  }
+
+  // Reusable smooth typewriter loop for Hero Rotator & AI Status Bar
+  function startTypewriterLoop(el, phrases, opts) {
+    if (!el || !Array.isArray(phrases) || !phrases.length) return;
+    if (prefersReducedMotion) {
+      el.textContent = phrases[0];
+      return;
+    }
+    const typeMs = (opts && opts.typeMs) || 45;
+    const deleteMs = (opts && opts.deleteMs) || 24;
+    const holdMs = (opts && opts.holdMs) || 2800;
+    const startDelayMs = (opts && opts.startDelayMs) || 1200;
+
+    let idx = 0;
+    let charIdx = (el.textContent || phrases[0]).length;
+    let isDeleting = true;
+    el.classList.add('t1-typing');
+
+    function step() {
+      if (document.hidden) {
+        setTimeout(step, 800);
+        return;
+      }
+      const target = phrases[idx];
+      if (!isDeleting) {
+        charIdx += 1;
+        el.textContent = target.slice(0, charIdx);
+        if (charIdx >= target.length) {
+          isDeleting = true;
+          setTimeout(step, holdMs);
+          return;
+        }
+        setTimeout(step, typeMs);
+      } else {
+        charIdx -= 1;
+        el.textContent = target.slice(0, Math.max(0, charIdx));
+        if (charIdx <= 0) {
+          isDeleting = false;
+          idx = (idx + 1) % phrases.length;
+          setTimeout(step, 240);
+          return;
+        }
+        setTimeout(step, deleteMs);
+      }
+    }
+    setTimeout(step, startDelayMs);
+  }
 
   function renderHeroSparkline() {
     if (heroSparkCloses.length < 2) return;
@@ -149,7 +206,10 @@
 
     const priceEl = document.getElementById('ticker-price-text');
     const deltaEl = document.getElementById('ticker-delta-text');
-    const formattedPrice = data.price.toLocaleString('en-IN', {
+    const prevVal = heroPrevSpotPrice;
+    const nextVal = data.price;
+    const tickDir = prevVal !== null ? (nextVal > prevVal ? 1 : (nextVal < prevVal ? -1 : 0)) : 0;
+    const formattedPrice = nextVal.toLocaleString('en-IN', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     });
@@ -162,10 +222,16 @@
       heroSpotEl.textContent = `₹${formattedPrice}`;
     }
     if (heroSparkCloses.length >= 2) {
-      heroSparkCloses[heroSparkCloses.length - 1] = data.price;
+      heroSparkCloses[heroSparkCloses.length - 1] = nextVal;
       renderHeroSparkline();
     }
-    updateHeroSRMagnet(data.price);
+    updateHeroSRMagnet(nextVal);
+    if (tickDir !== 0) {
+      triggerPriceFlash(priceEl, tickDir);
+      triggerPriceFlash(heroSpotEl, tickDir);
+      triggerPriceFlash(document.getElementById('hlp-mid-txt'), tickDir);
+    }
+    heroPrevSpotPrice = nextVal;
 
     // Live 50-Stock Breadth update
     if (data.market_breadth && typeof data.market_breadth.advances === 'number') {
@@ -3448,40 +3514,20 @@
         cinemaFrame.style.transform = 'perspective(1200px) rotateY(0deg) rotateX(0deg)';
       });
     }
-    // 3. Hero Keyword Rotator + Mini AI Ticker + Sparkline Animation
-    const rotatorPhrases = [
+    // 3. Hero Keyword Typewriter + Mini AI Ticker Typewriter
+    startTypewriterLoop(document.getElementById('hero-rotator'), [
       'Trading AI Precision.',
       'Auto S&R Confluence.',
       'Institutional Trap Radar.',
       '50-Stock Breadth & OI.'
-    ];
-    let rotIdx = 0;
-    const rotEl = document.getElementById('hero-rotator');
-    if (rotEl) {
-      setInterval(() => {
-        rotIdx = (rotIdx + 1) % rotatorPhrases.length;
-        rotEl.style.opacity = '0.25';
-        setTimeout(() => {
-          rotEl.textContent = rotatorPhrases[rotIdx];
-          rotEl.style.opacity = '1';
-        }, 180);
-      }, 3200);
-    }
+    ], { typeMs: 52, deleteMs: 26, holdMs: 2600, startDelayMs: 1400 });
 
-    const aiInsights = [
+    startTypewriterLoop(document.getElementById('hlp-ai-msg'), [
       'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
       '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
       'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.',
       'Strict Level Grounding: zero fake prices or social rumors.'
-    ];
-    let aiMsgIdx = 0;
-    const aiMsgEl = document.getElementById('hlp-ai-msg');
-    if (aiMsgEl) {
-      setInterval(() => {
-        aiMsgIdx = (aiMsgIdx + 1) % aiInsights.length;
-        aiMsgEl.textContent = aiInsights[aiMsgIdx];
-      }, 3600);
-    }
+    ], { typeMs: 30, deleteMs: 16, holdMs: 3200, startDelayMs: 1800 });
 
     // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');
