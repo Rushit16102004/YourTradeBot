@@ -33,7 +33,7 @@
 
   // Brief green/red flash when live NIFTY price updates
   function triggerPriceFlash(el, dir) {
-    if (!el || !dir || prefersReducedMotion) return;
+    if (!el || !dir) return;
     el.classList.remove('price-flash-up', 'price-flash-down');
     void el.offsetWidth;
     el.classList.add(dir > 0 ? 'price-flash-up' : 'price-flash-down');
@@ -42,14 +42,10 @@
   // Reusable smooth typewriter loop for Hero Rotator & AI Status Bar
   function startTypewriterLoop(el, phrases, opts) {
     if (!el || !Array.isArray(phrases) || !phrases.length) return;
-    if (prefersReducedMotion) {
-      el.textContent = phrases[0];
-      return;
-    }
     const typeMs = (opts && opts.typeMs) || 45;
     const deleteMs = (opts && opts.deleteMs) || 24;
     const holdMs = (opts && opts.holdMs) || 2800;
-    const startDelayMs = (opts && opts.startDelayMs) || 1200;
+    const startDelayMs = (opts && opts.startDelayMs) || 500;
 
     let idx = 0;
     let charIdx = (el.textContent || phrases[0]).length;
@@ -3520,14 +3516,14 @@
       'Auto S&R Confluence.',
       'Institutional Trap Radar.',
       '50-Stock Breadth & OI.'
-    ], { typeMs: 52, deleteMs: 26, holdMs: 2600, startDelayMs: 1400 });
+    ], { typeMs: 52, deleteMs: 26, holdMs: 2400, startDelayMs: 400 });
 
     startTypewriterLoop(document.getElementById('hlp-ai-msg'), [
       'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
       '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
       'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.',
       'Strict Level Grounding: zero fake prices or social rumors.'
-    ], { typeMs: 30, deleteMs: 16, holdMs: 3200, startDelayMs: 1800 });
+    ], { typeMs: 30, deleteMs: 16, holdMs: 2800, startDelayMs: 600 });
 
     // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');
