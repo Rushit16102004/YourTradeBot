@@ -13347,9 +13347,9 @@ function showIndicatorLineActionPill(ind, point) {
                 isUrgent = remSec <= 60; // Final 60 seconds alert!
                 if (yaxisTimer) yaxisTimer.title = `15-Minute candle closes in ${Math.floor(remSec / 60)}m ${remSec % 60}s`;
             } else if (tf === '1h') {
-                // Hourly candles start at 09:15 IST and close at :15 after each hour, ending at 15:30:00
+                // Hourly candles start at 09:15 IST and close at :15 after each hour, ending at 15:45:00
                 if (ist.totalSeconds >= (15 * 3600 + 15 * 60)) {
-                    remSec = (15 * 3600 + 30 * 60) - ist.totalSeconds;
+                    remSec = (15 * 3600 + 45 * 60) - ist.totalSeconds;
                 } else {
                     const minToNext15 = (ist.minute < 15) ? (15 - ist.minute) : (75 - ist.minute);
                     remSec = minToNext15 * 60 - ist.second;
@@ -13358,11 +13358,11 @@ function showIndicatorLineActionPill(ind, point) {
                 isUrgent = remSec <= 120; // Final 2 minutes alert!
                 if (yaxisTimer) yaxisTimer.title = `1-Hour candle closes in ${Math.floor(remSec / 60)}m ${remSec % 60}s`;
             } else if (tf === '1d') {
-                // Daily candle closes at 15:30:00 IST
-                remSec = (15 * 3600 + 30 * 60) - ist.totalSeconds;
+                // Daily session closes at 15:45:00 IST (EOD)
+                remSec = (15 * 3600 + 45 * 60) - ist.totalSeconds;
                 if (remSec <= 0) remSec = 0;
                 isUrgent = remSec <= 300; // Final 5 minutes of trading session!
-                if (yaxisTimer) yaxisTimer.title = `Daily session closes at 15:30:00 IST`;
+                if (yaxisTimer) yaxisTimer.title = `Daily session closes at 15:45:00 IST`;
             }
 
             // Format display

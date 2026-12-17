@@ -1112,7 +1112,7 @@ class BackgroundTradingEngine:
             try:
                 from RAG.rag_database import RAGDatabase
                 now_dt = datetime.now(IST)
-                is_exp = (now_dt.weekday() == 3)  # Thursday Expiry
+                is_exp = (now_dt.weekday() == 1)  # Tuesday Expiry
                 orb_status = "Evaluating Open Range"
                 today_candles = df_ind[df_ind.index.normalize() == df_ind.index[-1].normalize()]
                 if len(today_candles) >= 3:

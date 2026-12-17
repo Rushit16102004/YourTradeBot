@@ -2118,7 +2118,7 @@
       const isWeekday = (day >= 1 && day <= 5);
       const preMarketStart = 9 * 60; // 09:00 IST
       const marketOpen = 9 * 60 + 15; // 09:15 IST
-      const marketClose = 15 * 60 + 30; // 15:30 IST
+      const marketClose = 15 * 60 + 45; // 15:45 IST (EOD Close)
       const postMarketEnd = 16 * 60; // 16:00 IST
 
       let status = 'CLOSED';

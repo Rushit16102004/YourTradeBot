@@ -147,14 +147,14 @@ STRATEGY_KNOWLEDGE_DOCS: List[Dict[str, Any]] = [
         "id": "strat_market_regimes_expiry",
         "title": "Market Regimes, Opening Range Breakout (ORB) & Expiry Rules",
         "category": "MARKET_REGIMES",
-        "tags": "market_regimes, expiry, orb, thursday, theta, volatility",
+        "tags": "market_regimes, expiry, orb, tuesday, theta, volatility",
         "content": (
             "Market Regimes, Session Dynamics & Expiry Rules on NIFTY 50:\n"
             "1. 15-Minute Opening Range Breakout (ORB: 09:15 - 09:30 IST):\n"
             "   - High and Low of the first 15 minutes define the initial balance.\n"
             "   - If price breaks out above ORB High with MTF Bullish confirmation, high probability of a trending day.\n"
             "   - If price stays trapped inside the ORB for over 90 minutes, market is in a Choppy / Range-bound regime. Favor mean-reversion around VWAP.\n"
-            "2. Weekly Expiry Day (Thursday) Dynamics:\n"
+            "2. Weekly Expiry Day (Tuesday) Dynamics:\n"
             "   - Aggressive Option Theta Decay: Avoid buying deep Out-Of-The-Money (OTM) strikes. Always trade In-The-Money (ITM) or At-The-Money (ATM) options.\n"
             "   - Afternoon Zero-Hero Volatility: Between 13:30 and 15:15 IST, option gamma spikes. Tighten stop loss to 10 points and never hold losing option contracts.\n"
             "3. Trending vs Choppy Regime Tactics:\n"
