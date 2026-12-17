@@ -1600,8 +1600,11 @@ class GeminiLLMClient:
                     f"• **How to Use:** Draw a line or zone box with the left toolbar, and apply a label (e.g. 'Major Support' or 'Breakout Line'). I will instantly track it and evaluate it against live VWAP and institutional S&R levels!"
                 )
 
-        # 0.048 Dedicated answer for Drawing Tools Knowledge & Usage
-        if not synthesis and any(k in q_lower for k in [
+        # 0.048 Dedicated answer for Drawing Tools Knowledge & Usage (exclude market range/target/liquidity queries)
+        is_market_range_q = any(m in q_lower for m in [
+            "nifty", "closing", "projected", "trading range", "liquidity", "consolidation", "spot"
+        ]) and not any(t in q_lower for t in ["tool", "how to draw", "drawing tool"])
+        if not synthesis and not is_market_range_q and any(k in q_lower for k in [
             "trendline", "target sl", "target_sl", "rectangle", "zone", "supply", "demand",
             "order block", "channel", "fibonacci", "fib", "drawing tool", "types of drawing", "how to draw"
         ]) and any(w in q_lower for w in ["what is", "how to", "explain", "meaning", "define", "tool", "purpose", "types", "which"]):
@@ -1612,7 +1615,7 @@ class GeminiLLMClient:
                     f"• **How AI Interprets It:** I measure the exact geometric slope angle (e.g., 35°–45° indicates a steady institutional trend; > 60° indicates an overextended climax).\n\n"
                     f"• **Trading Rule:** A breakout is confirmed only when a 5-minute candle closes across the trendline with institutional volume."
                 )
-            elif any(k in q_lower for k in ["target", "target sl", "risk reward"]):
+            elif any(k in q_lower for k in ["target sl", "target_sl", "target tool", "risk reward"]):
                 synthesis = (
                     f"Hey {uname},\n\n"
                     f"• **Target & Stop-Loss Tool (🎯):** Visualizes your active trade setup by plotting Entry Price, Profit Target runway, and Protective Stop-Loss with minimum 1:2.0 Risk-Reward ratio.\n\n"
@@ -1650,6 +1653,39 @@ class GeminiLLMClient:
                     f"  6. **Fibonacci (📐):** Identifies 50% & 61.8% golden ratio pullback levels.\n\n"
                     f"• **AI Tip:** Assign names to your drawings (e.g. 'Major Support') so I can track them with 100% precision!"
                 )
+
+        # 0.0485 Dedicated answer for Projected Closing Target, Expected Trading Range & Liquidity Zones
+        if not synthesis and any(w in q_lower for w in [
+            "closing target", "projected closing", "expected trading range", "trading range",
+            "liquidity level", "liquidity levels", "consolidation zone", "consolidation zones",
+            "today's range", "expected range"
+        ]):
+            vwap_cur = float(v.get("value", cur_p) or cur_p)
+            u2_cur = float(v.get("upper_2", cur_p + 80.0) or (cur_p + 80.0))
+            l2_cur = float(v.get("lower_2", cur_p - 80.0) or (cur_p - 80.0))
+            sr_list = market_state.get("sr_levels", []) if market_state else []
+            sr_prices = sorted({
+                float(l.get("price") or l.get("avg_price") or l.get("price1"))
+                for l in sr_list
+                if isinstance(l, dict) and (l.get("price") or l.get("avg_price") or l.get("price1"))
+            })
+            sup_lvls = [p for p in sr_prices if p < cur_p]
+            res_lvls = [p for p in sr_prices if p > cur_p]
+            near_sup = sup_lvls[-1] if sup_lvls else min(l2_cur, float(put_floor or (cur_p - 80.0)))
+            near_res = res_lvls[0] if res_lvls else max(u2_cur, float(call_wall or (cur_p + 80.0)))
+            range_low = min(near_sup, float(put_floor or near_sup))
+            range_high = max(near_res, float(call_wall or near_res))
+            mid_zone_low = round(min(vwap_cur, cur_p) - 15.0, 0)
+            mid_zone_high = round(max(vwap_cur, cur_p) + 15.0, 0)
+            pcr_cur = oc.get("pcr", 1.0)
+            vix_cur = float((market_state or {}).get("vix", 13.8) or 13.8)
+            bias_txt = "Bullish above VWAP" if cur_p >= vwap_cur else "Bearish/Cautious below VWAP"
+            synthesis = (
+                f"Hey {uname},\n\n"
+                f"• **Expected Trading Range:** **₹{range_low:,.0f} – ₹{range_high:,.0f}** (Spot: ₹{cur_p:,.2f} | {bias_txt}, VIX {vix_cur:.2f}).\n\n"
+                f"• **Key Liquidity Levels:** Support at **₹{near_sup:,.0f}** (Put OI Floor: ₹{float(put_floor):,.0f}) | Session VWAP: **₹{vwap_cur:,.1f}** | Resistance at **₹{near_res:,.0f}** (Call OI Wall: ₹{float(call_wall):,.0f}, PCR: {pcr_cur}).\n\n"
+                f"• **Likely Closing / Consolidation Zone:** **₹{mid_zone_low:,.0f} – ₹{mid_zone_high:,.0f}** around Session VWAP unless a volume-backed break clears ₹{near_res:,.0f} or ₹{near_sup:,.0f}."
+            )
 
         # 0.049 Dedicated answer for Technical Terms & Institutional Glossary (What is...)
         if not synthesis and any(w in q_lower for w in [
@@ -1696,9 +1732,10 @@ class GeminiLLMClient:
                     f"• **Actionable Assessment:** {oc.get('pcr_bias_text', 'Normal market range.')}"
                 )
             elif any(k in q_lower for k in ["vix", "india vix"]):
+                vix_live = float((market_state or {}).get("vix", 13.8) or 13.8)
                 synthesis = (
                     f"Hey {uname},\n\n"
-                    f"• **India VIX:** Volatility Index measuring expected 30-day market volatility (currently real market value **~17.16 – 17.20**).\n\n"
+                    f"• **India VIX:** Volatility Index measuring expected 30-day market volatility (currently live at **{vix_live:.2f}**).\n\n"
                     f"• **Trading Rule:** 15–19 VIX indicates a normal trend regime with standard 20 pt Stop-Loss (₹1,300 per lot on 65 qty) and 40–60 pt target runways."
                 )
             elif any(k in q_lower for k in ["vwap", "session vwap"]):
