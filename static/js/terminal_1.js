@@ -140,13 +140,13 @@
 
     if (supEl) {
       supEl.textContent = nearestSup != null
-        ? `Sup ₹${nearestSup.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (-${(curPrice - nearestSup).toFixed(0)})`
-        : 'Sup --';
+        ? `Support ₹${nearestSup.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (-${(curPrice - nearestSup).toFixed(0)})`
+        : 'Support --';
     }
     if (resEl) {
       resEl.textContent = nearestRes != null
-        ? `Res ₹${nearestRes.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (+${(nearestRes - curPrice).toFixed(0)})`
-        : 'Res --';
+        ? `Resistance ₹${nearestRes.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (+${(nearestRes - curPrice).toFixed(0)})`
+        : 'Resistance --';
     }
     if (midEl) {
       midEl.textContent = `Spot ₹${curPrice.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
