@@ -4264,6 +4264,15 @@ textarea.form-control {
   animation: priceFlashDown 900ms ease-out forwards;
 }
 
+#hero-rotator {
+  display: inline-block;
+  min-height: 1.18em;
+  vertical-align: bottom;
+}
+.hero-live-preview-card {
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(56, 189, 248, 0.25);
+}
+
 /* Typewriter Blinking Cursor for Hero Headline & AI Status Bar */
 @keyframes t1TypeCaretBlink {
   0%, 49% { opacity: 1; }

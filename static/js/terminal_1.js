@@ -3512,18 +3512,18 @@
     }
     // 3. Hero Keyword Typewriter + Mini AI Ticker Typewriter
     startTypewriterLoop(document.getElementById('hero-rotator'), [
-      'Trading AI Precision.',
+      'Institutional Precision.',
       'Auto S&R Confluence.',
-      'Institutional Trap Radar.',
+      'Trading AI Copilot.',
       '50-Stock Breadth & OI.'
-    ], { typeMs: 52, deleteMs: 26, holdMs: 2400, startDelayMs: 400 });
+    ], { typeMs: 52, deleteMs: 24, holdMs: 2600, startDelayMs: 600 });
 
     startTypewriterLoop(document.getElementById('hlp-ai-msg'), [
-      'Auto S&R 10pt Confluence & Option Chain OI Walls active.',
-      '50-Stock NIFTY Breadth & Trusted-News Macro Filter online.',
-      'Multi-Timeframe 5m, 15m, 1H & 1D structure synchronized.',
-      'Strict Level Grounding: zero fake prices or social rumors.'
-    ], { typeMs: 30, deleteMs: 16, holdMs: 2800, startDelayMs: 600 });
+      'Auto S&R Confluence & Option OI Walls active.',
+      '50-Stock Breadth & Trusted-News Filter live.',
+      '5m • 15m • 1H • 1D Multi-TF Structure synced.',
+      'Strict Level Grounding — zero rumors or noise.'
+    ], { typeMs: 30, deleteMs: 16, holdMs: 2800, startDelayMs: 800 });
 
     // 4. Scroll Progress Glow Bar
     const scrollBar = document.getElementById('t1-scroll-progress');
