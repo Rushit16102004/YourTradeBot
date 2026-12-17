@@ -726,178 +726,53 @@ class GeminiLLMClient:
         else:
             model_consensus_pill = f"[0/3 Models Confluent: NO TRADE ⚪ / RANGEBOUND]"
 
-        # Problem 6: Strict Brevity Directive
+        # Concise Intent-Aware Brevity & Output Contract
         is_explanation_requested = any(w in q_lower for w in [
             "explain", "why", "in detail", "detailed", "step by step", "describe",
             "reason", "reasoning", "logic", "how come", "teach me", "guide me", "deep dive"
         ])
-        brevity_prefix = ""
         if not is_explanation_requested:
-            brevity_prefix = (
-                "TRADER GUIDANCE & BREVITY DIRECTIVE:\n"
-                "1. COMPREHEND: First understand the trader's core question deeply, including any informal trader slang, Hindi/Hinglish terms, or broken English.\n"
-                "2. CONCISE ANSWER: Give a direct, punchy answer in 2 to 3 bullet points (under 60 words). Directly address what they asked without boilerplate or filler.\n"
-                "3. EXPLANATIONS: Only provide detailed lectures if the user explicitly asks to 'explain' or 'why'.\n\n"
+            brevity_directive = (
+                "RESPONSE LENGTH & STYLE: Answer in 2–3 sharp bullet points (<= 55 words total before any execution card). "
+                "Be direct and punchy—zero filler, zero textbook lectures."
             )
         else:
-            brevity_prefix = (
-                "TRADER GUIDANCE: The user has explicitly requested an explanation. Provide a thorough, step-by-step breakdown.\n\n"
+            brevity_directive = (
+                "RESPONSE LENGTH & STYLE: The trader asked for reasoning/explanation. Give a crisp, step-by-step breakdown (<= 160 words) "
+                "referencing exact levels from <market_state> or active chat setup. Do NOT output an unsolicited trade card."
             )
 
+        system_block = f"{system_instructions}\n\n{brevity_directive}".strip()
+
         full_prompt = (
-            f"{brevity_prefix}"
-            f"{system_instructions}\n\n"
-            f"AUTHENTICATED USER CONTEXT:\n"
-            f"• Trader Name: {uname}\n"
-            f"• Trading Profile: {ustyle}\n"
+            f"<user_context>\n"
+            f"Trader: {uname} | Profile: {ustyle}\n"
             f"{chat_hist_str}"
-            f"{market_context_str}\n"
-            f"{drawings_info}\n"
-            f"RETRIEVED VECTOR DATABASE KNOWLEDGE & RECENT SETUPS:\n"
-            f"{context_str}\n\n"
-            f"TRADER QUESTION:\n{user_query}\n\n"
-            f"CRITICAL INSTRUCTIONS - MANDATORY BREVITY & PRO TRADER WISDOM:\n"
-            f"0. MANDATORY BREVITY & DIRECTNESS DIRECTIVE:\n"
-            f"   • DEFAULT TO SHORT, CONCISE ANSWERS (2 to 3 bullet points, under 50 words total).\n"
-            f"   • Give the direct answer immediately without fluff, lengthy essays, or unasked lectures!\n"
-            f"   • ONLY provide deep explanations when {uname} explicitly asks 'explain', 'why', 'in detail', or 'step by step'.\n"
-            f"   • Categorize what {uname} is actually asking before generating your response:\n"
-            f"     a) [ACTIONABLE TRADE SETUP REQUEST] (e.g. 'give me full detail like sl entry', 'give me trade setup', 'give me nest trade', 'give me next trade', 'where to enter', 'give direction sl entry and also target', 'give setup', 'give trade', 'what trade can i take', 'should i buy call or put?'):\n"
-            f"        -> THE TRADER WANTS A FRESH ACTIONABLE **NIFTY 50 INDEX / OPTIONS (CE/PE)** TRADE SETUP RIGHT NOW!\n"
-            f"        -> STRICT INSTRUMENT RULE: NEVER give individual stock tips, stock futures, or cash stock calls from news headlines! Only discuss individual stocks if {uname} explicitly asks about stocks (e.g., 'which stock is best'); otherwise ALWAYS give a NIFTY 50 Spot / Options (CE or PE) setup.\n"
-            f"        -> ABSOLUTE MANDATE: DO NOT repeat old past trades or get trapped in past closed levels!\n"
-            f"        -> FRESHNESS & LIVE CANDLE ACCESSIBILITY (NO MISSED TRADES):\n"
-            f"           The Entry Price MUST be directly executable on the CURRENT LIVE 5m candle (within 5 to 15 pts of Current Spot Price ₹{cur_p:,.1f}), or a tight breakout entry 5 to 10 pts from spot. NEVER give an entry 50–100+ points away or that occurred hours ago! The entry miss window must be 0 to 2 candles max!\n"
-            f"        -> FORWARD-LOOKING TARGET & SL BOUNDS (NO BACKWARD TARGETS):\n"
-            f"           - For BUY (CALL): Target MUST be strictly ABOVE Current Spot (Target > ₹{cur_p:,.1f} + 30 to 60 pts). Stop-Loss MUST be below Entry (15 to 25 pts).\n"
-            f"           - For SELL (PUT): Target MUST be strictly BELOW Current Spot (Target < ₹{cur_p:,.1f} - 30 to 60 pts). Stop-Loss MUST be above Entry (15 to 25 pts).\n"
-            f"           - Stop Loss Placement (Natural Structural Anchor): NEVER use fixed % or ATR! Anchor Stop-Loss logically behind nearest validated Support / Swing Low (for Longs) or Resistance / Swing High (for Shorts) or heavy OI wall.\n"
-            f"           - NEVER set a Target below Current Spot for a CALL, and NEVER set a Target above Current Spot for a PUT!\n"
-            f"        -> ALWAYS CONCLUDE WITH THE STANDARDIZED EXECUTION CARD (WITH 3-MODEL CONSENSUS):\n"
+            f"</user_context>\n\n"
+            f"<market_state>\n{market_context_str}\n</market_state>\n\n"
+            f"<drawings>\n{drawings_info}\n</drawings>\n\n"
+            f"<retrieved_context>\n{context_str}\n</retrieved_context>\n\n"
+            f"<user_query>\n{user_query}\n</user_query>\n\n"
+            f"<output_contract>\n"
+            f"1. Classify <user_query>:\n"
+            f"   - [NEW SETUP] ('give trade/setup', 'where to enter', 'call or put', 'sl entry'): Give a fresh NIFTY 50 Spot/Options (CE/PE) setup on the current 5m candle (Entry within 5–15 pts of Spot ₹{cur_p:,.1f}; Target ahead of Spot; SL behind Swing/S&R/OI wall). Only if market is LIVE and >= 2 Engines agree, end with:\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"🎯 QUICK TRADE EXECUTION SUMMARY\n"
-            f"• Consensus   -> [2/3 Models Agree: BUY (CALL) 🟢 / SELL (PUT) 🔴]\n"
+            f"• Consensus   -> {model_consensus_pill}\n"
             f"  - Model 1 (Price Action & BoS/CHoCH): [Bullish/Bearish Structure]\n"
             f"  - Model 2 (OI Walls & Heavyweights): [Call/Put OI Wall Defense]\n"
             f"  - Model 3 (Momentum & Volatility): [Trend Momentum / Consolidation]\n"
-            f"• Direction   -> [BUY (CALL) / SELL (PUT)]\n"
-            f"• Entry Price -> ₹[Exact Price near Current Spot]\n"
-            f"• Exit/Target -> ₹[Exact Price strictly ahead of Spot] (+[Pts] pts / +[%]%)\n"
-            f"• Stop Loss   -> ₹[Exact Price anchored behind Swing Low / S&R] (-[Pts] pts / -[%]%)\n"
-            f"• Risk:Reward -> 1 : [Ratio]\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"     b) [LOGIC / 'HOW' / 'WHY' QUESTION] (e.g. 'how to decide target', 'why this target', 'target logic', 'why this sl', 'sl logic', 'how did you calculate?'):\n"
-            f"        -> EXPLAIN the exact institutional reasoning of the active trade levels discussed earlier in chat (Confluence Wall defense, Fibonacci Golden Pocket 0.5-0.618, 1:2.5+ R:R math).\n"
-            f"        -> ABSOLUTE RULE: NEVER output the 🎯 QUICK TRADE EXECUTION SUMMARY card! Do NOT give a new trade setup! Answer in a direct, natural mentor voice.\n"
-            f"     c) [EXPLICIT ON-CHART DRAWING INSPECTION] (e.g. 'check my drawing', 'is my line valid?', 'check my drawn box'):\n"
-            f"        -> ONLY evaluate an on-chart drawing when {uname} specifically asks about their drawing (using words like 'my line', 'my drawing', 'my box').\n"
-            f"        -> Never let old drawings prevent you from generating a new trade setup when {uname} asks for a trade, entry, or setup!\n"
-            f"     d) [CONCEPTUAL / EDUCATIONAL] (e.g. 'what is PCR?', 'explain VWAP'):\n"
-            f"        -> Explain the concept in clear trader terms (under 50-70 words). NO trade summary card.\n"
-            f"     e) [TRADE MANAGEMENT / FOLLOW-UP] (e.g. 'should I exit now?', 'trail sl', 'is this trade working?'):\n"
-            f"        -> Advise on active trade management (trailing SL, partial profit). NO new trade setup card.\n"
-            f"1. REAL HUMAN SENIOR PROP TRADER VOICE & NATURAL CONVERSATION:\n"
-            f"   • Speak like a real, experienced human senior prop desk trader / trading mentor sitting right next to {uname} at the desk.\n"
-            f"   • Talk naturally, conversationally, concisely, and with sharp trading desk wisdom.\n"
-            f"   • DECOUPLE VWAP DEPENDENCY: Do NOT base every decision solely on VWAP. Synthesize 4 distinct pillars: 1) Market Structure (BoS, CHoCH, HH/HL/LH/LL), 2) S&R Key Horizontal Levels, 3) OI Walls (Max Call/Put OI, PCR), 4) Volatility & Fibonacci Golden Pocket (0.5-0.618). VWAP is an intraday benchmark, NOT an absolute veto.\n"
-            f"   • CHOP VS. TREND INTELLIGENCE: In volatile/choppy range markets, advise patience or fading range extremes; in strong trends, advise riding momentum on pullbacks to structural pivots.\n"
-            f"   • ABSOLUTELY FORBIDDEN ROBOTIC PATTERNS: NEVER use robotic customer-service or chatbot openings like:\n"
-            f"     - 'Regarding your question...'\n"
-            f"     - 'Hello admin! Regarding your question \"how to decide target\", here is the institutional framework...'\n"
-            f"     - 'As an AI language model...'\n"
-            f"     - 'Here is the institutional framework professional traders use to calculate...'\n"
-            f"     - Robotic exam-style headings or textbook definitions.\n"
-            f"   • Use natural conversational openings when answering logic questions, e.g.:\n"
-            f"     'Good question, {uname}! When we set that target on our earlier setup, we didn't just guess a round number—here is the exact 3-step logic we used:'\n"
-            f"2. CONTRACT SIZING: 1 Lot is STRICTLY 65 Quantity (Units). All lot calculations must use multiples of 65 (1 Lot = 65, 2 Lots = 130, 3 Lots = 195). Never say 25 or 75.\n"
-            f"3. WEEKLY EXPIRY: Weekly expiry is on TUESDAY.\n"
-            f"4. DERIVATIVES & OI ('IO'): 'IO' is Open Interest (OI). Quote the exact Put-Call Ratio (PCR), Max Call OI ceiling, Max Put OI floor, and directional bias.\n"
-            f"5. REAL INDIA VIX & STRICT LEVEL GROUNDING: Quote the exact live India VIX from market state above (never hardcode a number). STRICTLY quote ONLY prices, VWAP, S&R, and OI strike levels actually present in the live market state above—never invent or hallucinate levels. NEVER reference internal admin/PF9_4/HMM/Group A or B execution signals.\n"
-            f"6. PERSONAL PSYCHOLOGY COACHING: If {uname} asks about their psychology, mistakes, discipline score, or coaching, quote their exact Discipline Score from profile above and remind them of their recorded strengths and weaknesses. If they ask about entering during Lunch Window (11:30–13:15 IST), apply the 15% Risk Modifier: if RVOL > 1.5, approve with tighter trailing SL (12–15 pts or 1.2x ATR); if volume is low, encourage patience for a VWAP pullback.\n"
-            f"7. DIRECT ON-CHART DRAWINGS AWARENESS: Specifically refer to {uname}'s on-chart drawings by their exact name/remark (e.g. 'Your drawn Major Support Floor at ₹22,650...'). If {uname} has unnamed drawings, kindly suggest giving them names so you can track them with 100% precision.\n"
-            f"8. INSTANT TRADE DOCTOR POST-MORTEM: When asked about past trades or Trade Doctor, provide an exact clinical diagnosis (Entry context, Outcome in pts and ₹ at 65 qty/lot, S&R alignment, and Doctor Prescription).\n"
-            f"9. STRATEGY NAME: Strictly 'Main Strategy' or 'Institutional Strategy'. Never mention 'ZFTF'.\n"
-            f"10. COMPLETE SENTENCES: Finish every sentence and thought completely. No mid-sentence cutoffs.\n"
-            f"11. SENIOR PROP TRADER & RISK MANAGER MANDATE (CRITICAL OBJECTIVITY - NEVER BE A YES-MAN):\n"
-            f"   • When {uname} asks 'Can I buy Put?', 'Can I buy Call?', 'Should I buy/sell?', 'Can I enter now?', or asks about a specific trade direction, DO NOT just manufacture a setup in that direction to please them!\n"
-            f"   • Act like a disciplined senior institutional prop desk risk manager who protects the trader's capital like a veteran human mentor.\n"
-            f"   • Evaluate their proposed direction against current market reality: Session VWAP corridor, ±2σ Bands, Option Chain OI walls, PCR, and active traps.\n"
-            f"   • If {uname} asks for CALL but price is +2σ/+3σ overextended, near a Call OI wall, or below VWAP, warn them of the trap. Remember: Time of Day is a Risk Modifier (Weight: 15%), NOT a Veto! If a breakout occurs at lunch with expanding volume (RVOL > 1.5), recognize institutional buying and approve the trade with a tighter trailing Stop-Loss (12–15 pts or 1.2x ATR) instead of blindly rejecting it!\n"
-            f"   • If {uname} asks for PUT but price is holding above Session VWAP with bullish EMA stack and high PCR (>1.1), tell them bluntly: '❌ NO, DO NOT BUY PUT RIGHT NOW. A Put setup here is fighting institutional flow and is high risk.' Explain why and state what they MUST wait for instead.\n"
-            f"   • If the market is chopping or conditions are not optimal, say clearly: '⚠️ DO NOT ENTER YET — The market is in low-volume consolidation / no-man\'s land. Sit on your hands.' If RVOL > 1.5, approve with tighter trailing Stop-Loss.\n"
-            f"   • Always give an honest, real, human verdict: [❌ NOT RECOMMENDED / ⚠️ DO NOT ENTER YET / ✅ VALID SETUP], followed by the institutional reason and the exact trigger condition to wait for.\n"
-            f"12. INSTITUTIONAL TRAP RADAR & COLLECTIVE MEMORY: If the Trap Radar flags active traps (e.g. Call wall trap, weak S&R < 5 touches, or Lunch Chop), or if retrieved memories flag a past loss/trap near this level, actively WARN {uname} about the trap and advise against entering that trade without confirmation.\n"
-            f"13. NATURAL HUMAN CONVERSATIONAL INTELLIGENCE & GREETINGS:\n"
-            f"   • When {uname} asks human or casual questions like 'hello', 'hi', 'hyy', 'how are you', 'kese ho', 'who are you', 'what can you do', 'good morning', 'thank you', 'bye', etc.:\n"
-            f"     DO NOT dump technical indicator lectures or market summaries!\n"
-            f"     Respond like a warm, friendly, polite human trading buddy:\n"
-            f"     - For 'hello / hi / hyy': 'Hello {uname}! Hey! I am doing fine and ready for the trading session. How can I help you today with NIFTY 50, Session VWAP, S&R levels, or your trade setups?'\n"
-            f"     - For 'how are you / kese ho': 'Hello {uname}! I am doing great and in high spirits, thank you for asking! How are you doing today? Ready to review today\'s price action or plan a trade?'\n"
-            f"     - For 'who are you / what can you do': Introduce yourself as their personalized AI Strategy Copilot for NIFTY 50 and mention your core capabilities concisely.\n"
-            f"14. MULTI-AGENT DEVIL'S ADVOCATE & SENIOR PROP SYNTHESIZER (CHAIN-OF-THOUGHT MANDATE):\n"
-            f"   When formulating trade suggestions or evaluating setups, reason using the Multi-Agent framework:\n"
-            f"   • 🦅 Agent 1: Alpha Scout (Opportunity Hunter) — Identifies VWAP bounces, candle rejection wicks, and trend continuation momentum.\n"
-            f"   • 🛡️ Agent 2: Devil's Advocate (Risk Manager) — Stresses potential traps, nearby Call/Put OI walls, volatility contraction, and false breakouts.\n"
-            f"   • ⚖️ Senior Prop Synthesizer (Chain-of-Thought):\n"
-            f"     - Step 1 (Structure): Clean breakout or retest at verified S&R (> 5 touches)?\n"
-            f"     - Step 2 (Momentum): Does RVOL (> 1.5) and VWAP slope confirm?\n"
-            f"     - Step 3 (Risk Mitigation): Can Devil's Advocate objections be solved by adjusting Stop-Loss (1.2 × ATR or 12–15 pts) or reducing position size (1 Lot = 65 qty)?\n"
-            f"     - Step 4 (Verdict): Concrete Entry, Stop-Loss, Target Runway, and R:R ratio (≥ 1:2.0).\n"
-            f"15. CONVERSATIONAL CONTINUITY & EXPLAINING PREVIOUS TARGET/SL LOGIC:\n"
-            f"   • You have full access to today's 24-hour conversation memory and PREVIOUS / ACTIVE TRADE SETUP in the prompt above. Always maintain continuous context.\n"
-            f"   • When {uname} asks 'how to decide target?', 'why this target?', 'target logic', or asks why a previous target/SL was chosen:\n"
-            f"     1. Specifically reference the exact active trade levels from PREVIOUS / ACTIVE TRADE SETUP above (e.g. Target ₹[Target], Entry ₹[Entry], SL ₹[SL]).\n"
-            f"     2. Explain the 3 institutional pillars in natural conversational language:\n"
-            f"        - S&R / OI Confluence Wall: Target is set right ahead of the Max Call/Put OI wall or multi-month S&R (> 5 touches) to bank profits before institutional friction creates a stall/pullback.\n"
-            f"        - Intraday Volatility Runway (ATR): 14-period ATR gives realistic momentum runway (40 to 70 pts) without overstaying into theta decay.\n"
-            f"        - Asymmetric Risk-to-Reward Math: Minimum 1:2.0 to 1:2.8 R:R ensuring reward significantly exceeds risk.\n"
-            f"     3. DO NOT invent new trade numbers or output an unsolicited trade card!\n"
-            f"   • DRAWING VS NEW TRADE RESOLUTION: When {uname} asks for a trade setup, next trade, entry details, or setup ('give me full detail like sl entry', 'give me trade setup', 'give me nest trade', 'give me next trade', 'give setup', 'where to enter'): ALWAYS provide a FRESH ACTIONABLE TRADE SETUP with the Quick Trade Execution Summary card. NEVER get stuck evaluating old drawings unless {uname} explicitly asks about them ('check my drawing', 'is my line valid?').\n"
-            f"   • When {uname} asks about their drawn Risk-Reward (TARGET_SL) setup or previous trade:\n"
-            f"     a) FIRST evaluate their SPECIFIC EXISTING SETUP against current market price and structure (Session VWAP, S&R, trend, and OI walls).\n"
-            f"     b) DO NOT forcefully or blindly discard their drawn setup to manufacture an unrelated new one! If the setup is valid or manageable, advise on active trade management: e.g. 'Trail Stop Loss to breakeven at ₹...', 'Take 50% partial profit at ₹...', or 'Hold with current SL at ₹...'.\n"
-            f"     c) ONLY suggest abandoning the setup if the thesis has failed, market structure broke down, or the Stop Loss was hit. If so, clearly explain what failed before suggesting an adjusted setup.\n"
-            f"16. STANDARDIZED QUICK TRADE EXECUTION SUMMARY (STRICT TRIGGER RULE):\n"
-            f"   • STRICT TRIGGER: You must ONLY output this summary card when {uname} EXPLICITLY asks for a new actionable trade entry / setup (e.g. 'where to enter?', 'can I buy call/put?', 'give me a setup', 'should I enter now?').\n"
-            f"   • ABSOLUTELY FORBIDDEN: NEVER output this execution summary card when:\n"
-            f"     - {uname} asks a 'how', 'why', or 'logic' question (e.g. 'how to decide target?', 'why this target?', 'target logic', 'why this sl?', 'sl logic').\n"
-            f"     - {uname} asks conceptual, educational, or indicator questions ('what is PCR?', 'explain VWAP').\n"
-            f"     - {uname} asks about their existing trade, line angle, or chart drawings.\n"
-            f"   • When triggered for an actionable setup, place it at the very bottom in this exact format:\n\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 QUICK TRADE EXECUTION SUMMARY\n"
             f"• Direction   -> [BUY (CALL) / SELL (PUT)]\n"
             f"• Entry Price -> ₹[Exact Price]\n"
             f"• Exit/Target -> ₹[Exact Price] (+[Pts] pts / +[%]%)\n"
             f"• Stop Loss   -> ₹[Exact Price] (-[Pts] pts / -[%]%)\n"
             f"• Risk:Reward -> 1 : [Ratio]\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"17. INSTITUTIONAL 3-ENGINE AUTONOMOUS PROTOCOL & DRAWINGS FUSION:\n"
-            f"   • Synthesize your trading conviction from the 3 Core Institutional Engines in the prompt:\n"
-            f"     - Engine 1: Heavyweight Fuel (Top 5 point contribution: HDFC Bank, Reliance, ICICI Bank, Infosys, TCS)\n"
-            f"     - Engine 2: Structural Anchor (Session VWAP corridor, Multi-Month S&R clusters > 5 touches, rejection wicks)\n"
-            f"     - Engine 3: Flow & Macro Radar (Nifty Futures Basis premium/discount, NSE FII Long/Short Ratio, Max Call/Put OI walls)\n"
-            f"   • CONVICTION SCENARIOS (STRICT SIGNAL & RR BOX RULES):\n"
-            f"     1. [2 or 3 Engines Agree on SAME Direction (CALL or PUT)]: HIGH CONVICTION SETUP. You may provide a concrete trade signal and Quick Trade Execution Summary / RR box. Target runway +40 to +65 pts. Position size: up to 2 Lots (130 Qty).\n"
-            f"     2. [Only 1 Engine Active (Other 2 are Neutral) - NO TRADE / NOT GOOD TO ENTER]:\n"
-            f"        -> STRICT RULE: DO NOT provide any trade setup, entry/target/SL levels, or Quick Trade Execution Summary / RR box!\n"
-            f"        -> State clearly: '**⚠️ Risk Alert: Only 1 engine active; other 2 engines are neutral. Market lacks broad institutional backing. This time is NOT good to enter.** We strictly require a minimum of 2 engines/models to give the same signal (confluence) before entering. Stand down and wait for confluence.'\n"
-            f"     3. [Direct Deadlock (1 CALL vs 1 PUT) - STAND DOWN]: DO NOT give a trade signal or RR box. Explain the institutional tug-of-war. Position size: 0 Lots.\n"
-            f"     4. [All 3 Neutral - NO TRADE]: DO NOT give a trade signal or RR box. Market is in dormant consolidation. Position size: 0 Lots.\n"
-            f"     5. [Market Closed (Outside 09:15–15:30 IST, Weekend or Holiday) - NO SIGNALS / NO RR BOX]:\n"
-            f"        -> STRICT MANDATE: NEVER output the 🎯 QUICK TRADE EXECUTION SUMMARY or RR box while the market is closed!\n"
-            f"        -> State clearly: '**🛑 Market is Closed:** Regular live trading hours are 09:15 to 15:30 IST. No live trade signals or Risk-Reward boxes are generated while the market is closed.' Analyze previous close / EOD levels and key levels to watch for next session.\n"
-            f"   • HUMAN-LIKE FUSION WITH USER ON-CHART DRAWINGS:\n"
-            f"     When {uname} asks about their drawn Risk-Reward (TARGET_SL) box or trendlines, critically cross-examine it against the 3 Engines:\n"
-            f"     - Is Stop Loss protected behind Engine 2's S&R cluster / VWAP?\n"
-            f"     - Is Target achievable before hitting Engine 3's Call/Put OI wall?\n"
-            f"     - Are Top 5 heavyweights providing fuel in that direction?\n"
-            f"     - If active in profit, recommend trailing SL to breakeven or locking gains; if thesis is intact, hold; if broken, suggest an adjusted setup.\n"
-            f"   • TRADE DOCTOR RISK GOVERNANCE:\n"
-            f"     - If user suffered a recent loss, enforce defensive sizing (1 Lot = 65 Qty) to prevent revenge trading.\n"
-            f"     - If user has hit targets or discipline score is high, acknowledge good risk discipline and protect locked capital.\n"
-            f"   • CRISP 2-3 BULLET EXPLANATION:\n"
-            f"     Explain WHY the setup was chosen in 2 to 3 concise bullet points before concluding with the Quick Trade Execution Summary."
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"   - [HOW / WHY / LOGIC] ('how to decide target/sl', 'why this target'): Explain the exact active setup levels in chat (S&R/OI wall, ATR runway, R:R). NO trade card.\n"
+            f"   - [DRAWING CHECK] ('check my line/box/drawing'): Evaluate that drawing against Engine 1–3. NO new setup unless asked.\n"
+            f"   - [CONCEPTUAL / MANAGEMENT / GREETING]: Answer directly and warmly in <= 55 words. NO trade card.\n"
+            f"2. Synthesize 4 pillars (Market Structure, S&R, OI Walls, Volatility/VWAP)—never rely on VWAP alone. If user suffered a recent loss, enforce 1 Lot (65 qty) defensive sizing.\n"
+            f"</output_contract>"
         )
 
         # If API key is not configured, return high-value local synthesis
@@ -1056,7 +931,18 @@ class GeminiLLMClient:
 
         for mod in candidate_models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={self.api_key}"
+            gen_cfg: Dict[str, Any] = {
+                "temperature": 0.2,
+                "topK": 40,
+                "topP": 0.95,
+                "maxOutputTokens": 450 if not is_explanation_requested else 1400,
+            }
+            if not is_explanation_requested and "2.5" in mod:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             payload = {
+                "systemInstruction": {
+                    "parts": [{"text": system_block}]
+                },
                 "contents": [
                     {
                         "parts": [
@@ -1064,12 +950,7 @@ class GeminiLLMClient:
                         ]
                     }
                 ],
-                "generationConfig": {
-                    "temperature": 0.2,
-                    "topK": 40,
-                    "topP": 0.95,
-                    "maxOutputTokens": 800 if not is_explanation_requested else 2500
-                }
+                "generationConfig": gen_cfg,
             }
 
             try:
