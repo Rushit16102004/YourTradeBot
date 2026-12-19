@@ -1321,7 +1321,7 @@ def _build_pf9_markers() -> list:
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
             if z_dir is not None and z_dir != last_z_dir:
-                if (z_dir == "UP" and (not reg or reg in STRONG_UP)) or (z_dir == "DOWN" and (not reg or reg in STRONG_DN)):
+                if (z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN):
                     key = (ts_sec, "GROUP_A")
                     if key not in seen_markers:
                         seen_markers.add(key)
@@ -1334,10 +1334,10 @@ def _build_pf9_markers() -> list:
                         })
             last_z_dir = z_dir
 
-            # Group B: Supertrend(14, 2.5) + HMM (display every valid signal, not gated by open position)
+            # Group B: Supertrend(14, 2.5) + HMM (strictly HMM regime filtered)
             if st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
-                if (b_dir == "UP" and (not reg or reg in UP_REGIMES)) or (b_dir == "DOWN" and (not reg or reg in DOWN_REGIMES)):
+                if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
                     key = (ts_sec, "GROUP_B")
                     if key not in seen_markers:
                         seen_markers.add(key)
