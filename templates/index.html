@@ -305,8 +305,8 @@
 
                     
 
-                    <!-- ⚡ Buy / Sell Strategy Signals Toggle -->
-                    <div class="dropdown-toggle-row" onclick="toggleSignals()" style="background: rgba(0, 230, 118, 0.05); border-left: 2px solid #00e676;">
+                    <!-- ⚡ Buy / Sell Strategy Signals Toggle (Old Main Signals Only) -->
+                    <div class="dropdown-toggle-row" id="row-ind-signals" onclick="toggleSignals()" style="background: rgba(0, 230, 118, 0.06); border-left: 3px solid #00e676;">
                         <div class="ind-info">
                             <span class="ind-color-dot" style="background: #00e676; box-shadow: 0 0 8px #00e676;"></span>
                             <div>
@@ -318,6 +318,23 @@
                             <input type="checkbox" id="chk-signals" onchange="toggleSignals()">
                             <span class="modern-switch-slider"></span>
                         </label>
+                    </div>
+
+                    <!-- PF9_4 Strong Signals (HMM Filtered Only - Registered Users) -->
+                    <div class="dropdown-toggle-row" id="row-ind-pf9" onclick="toggleUserPf9Signals()" style="background: rgba(245, 158, 11, 0.07); border-left: 3px solid #f59e0b;">
+                        <div class="ind-info">
+                            <span class="ind-color-dot" style="background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);"></span>
+                            <div>
+                                <div class="ind-name" style="color: #fbbf24;">🔥 PF9_4 Strong Signals <span id="pf9-lock-badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); padding: 1px 6px; border-radius: 999px; margin-left: 4px;">🔒 Register</span></div>
+                                <div class="ind-sub">HMM Regime Filtered Group A &amp; B Signals</div>
+                            </div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 4px;" onclick="event.stopPropagation()">
+                            <label class="modern-switch-wrap">
+                                <input type="checkbox" id="chk-user-pf9" onchange="toggleUserPf9Signals()">
+                                <span class="modern-switch-slider"></span>
+                            </label>
+                        </div>
                     </div>
 
                     <!-- Supertrend (10, 3.0) -->
@@ -406,23 +423,6 @@
                             <button class="ind-gear-btn" onclick="openIndicatorModalForType('volume')" title="Volume & MA Settings">⚙️</button>
                             <label class="modern-switch-wrap">
                                 <input type="checkbox" id="chk-dyn-volume" onchange="toggleDynamicType('volume', 20)">
-                                <span class="modern-switch-slider"></span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- PF9_4 Strong Signals (HMM Filtered - Registered Users Only) -->
-                    <div class="dropdown-toggle-row" id="row-ind-pf9" onclick="toggleUserPf9Signals()">
-                        <div class="ind-info">
-                            <span class="ind-color-dot" style="background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);"></span>
-                            <div>
-                                <div class="ind-name">PF9_4 Strong Signals <span id="pf9-lock-badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); padding: 1px 6px; border-radius: 999px; margin-left: 4px;">🔒 Register</span></div>
-                                <div class="ind-sub">HMM Regime Filtered Group A &amp; B Signals</div>
-                            </div>
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 4px;" onclick="event.stopPropagation()">
-                            <label class="modern-switch-wrap">
-                                <input type="checkbox" id="chk-user-pf9" onchange="toggleUserPf9Signals()">
                                 <span class="modern-switch-slider"></span>
                             </label>
                         </div>
@@ -1850,10 +1850,21 @@
             if (chkSma) chkSma.checked = isSMAEnabled;
 
             let activeCount = (isVWAPEnabled ? 1 : 0) + (isBandsEnabled ? 1 : 0) + (isSMAEnabled ? 1 : 0) + (isSignalsEnabled ? 1 : 0)
+                + ((typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled) ? 1 : 0)
                 + (indConfig.ema9_enabled ? 1 : 0) + (indConfig.ema20_enabled ? 1 : 0) + (indConfig.ema50_enabled ? 1 : 0)
                 + (indConfig.sma200_enabled ? 1 : 0) + (indConfig.bb_enabled ? 1 : 0)
                 + (indConfig.rsi_enabled ? 1 : 0) + (indConfig.macd_enabled ? 1 : 0)
                 + (indConfig.atr_enabled ? 1 : 0) + (indConfig.adx_enabled ? 1 : 0);
+
+            const rowSig = document.getElementById('row-ind-signals');
+            if (rowSig) {
+                rowSig.style.background = isSignalsEnabled ? 'rgba(0, 230, 118, 0.14)' : 'rgba(0, 230, 118, 0.06)';
+            }
+            const rowPf9 = document.getElementById('row-ind-pf9');
+            if (rowPf9) {
+                const pf9On = typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled;
+                rowPf9.style.background = pf9On ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.07)';
+            }
             const countEl = document.getElementById('ind-active-count');
             if (countEl) countEl.innerText = activeCount;
 
