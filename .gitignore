@@ -92,3 +92,5 @@ PF9_4_Strategy_Rules_and_Logic.pdf
 live_execution/data/*.db*
 live_execution/data/csv/
 temp_storage/market_cache.db*
+
+database/chart_signals.db*

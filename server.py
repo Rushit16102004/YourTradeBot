@@ -1221,154 +1221,17 @@ async def dismiss_sr_alert():
 
 
 def _build_pf9_markers() -> list:
-    """Builds the HMM-filtered PF9_4 Group A & Group B chart signal markers (3m CSV + live)."""
-    import csv
-    import os
-    import numpy as np
-    import pandas as pd
-    from datetime import time as dtime
-    from live_execution.hmm_regime_engine import UP_REGIMES, DOWN_REGIMES
+    """Returns HMM-filtered PF9_4 Group A & Group B chart markers directly from SQLite DB (<1ms)."""
+    from database.chart_signals_db import ChartSignalsDB
 
-    markers = []
-    seen_markers = set()
-    max_a_exit_ts = 0
-    max_b_exit_ts = 0
+    cs_db = ChartSignalsDB.get_instance()
+    if cs_db.get_last_processed_ts("PF9") == 0:
+        snapshot = engine.get_snapshot(timeframe="5m")
+        df_ind = snapshot.get("df")
+        if df_ind is not None and len(df_ind) >= 30:
+            engine._sync_pf9_signals_to_db(df_ind)
 
-    # 1. Load permanent historical signals from back_test_data/pf9_4_last_3m_trades.csv
-    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "back_test_data", "pf9_4_last_3m_trades.csv")
-    if os.path.exists(csv_path):
-        try:
-            with open(csv_path, "r", encoding="utf-8", newline="") as f:
-                for row in csv.DictReader(f):
-                    et_str = (row.get("entry_time") or "").strip()
-                    ex_str = (row.get("exit_time") or "").strip()
-                    if not et_str:
-                        continue
-                    ts_sec = int(pd.Timestamp(et_str).timestamp())
-                    ex_sec = int(pd.Timestamp(ex_str).timestamp()) if ex_str else ts_sec
-                    grp = (row.get("group") or "").strip().upper()
-                    d_dir = (row.get("direction") or "").strip().upper()
-                    if grp == "GROUP_A" and ex_sec > max_a_exit_ts:
-                        max_a_exit_ts = ex_sec
-                    elif grp == "GROUP_B" and ex_sec > max_b_exit_ts:
-                        max_b_exit_ts = ex_sec
-                    key = (ts_sec, grp)
-                    if key in seen_markers:
-                        continue
-                    seen_markers.add(key)
-                    if grp == "GROUP_A":
-                        markers.append({
-                            "time": ts_sec,
-                            "position": "belowBar" if d_dir == "UP" else "aboveBar",
-                            "color": "#22c55e" if d_dir == "UP" else "#ef4444",
-                            "shape": "arrowUp" if d_dir == "UP" else "arrowDown",
-                            "text": f"GRP A {'BUY' if d_dir == 'UP' else 'SELL'}",
-                        })
-                    else:
-                        markers.append({
-                            "time": ts_sec,
-                            "position": "belowBar" if d_dir == "UP" else "aboveBar",
-                            "color": "#38bdf8" if d_dir == "UP" else "#f59e0b",
-                            "shape": "circle",
-                            "text": f"GRP B ST {'BUY' if d_dir == 'UP' else 'SELL'}",
-                        })
-        except Exception:
-            pass
-
-    # 2. Simulate live/ongoing PF9_4 signals
-    snapshot = engine.get_snapshot(timeframe="5m")
-    df_ind = snapshot.get("df")
-    with engine.state_lock:
-        hmm_cache = dict(getattr(engine, "_chart_hmm_reg_cache", {}))
-
-    if df_ind is not None and len(df_ind) >= 340 and not hmm_cache:
-        try:
-            from live_execution.hmm_regime_engine import (
-                HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES
-            )
-            hmm_eng = HMMRegimeEngine.get_instance()
-            if hmm_eng.is_loaded:
-                feat_h = compute_hmm_features(df_ind).dropna(subset=FEATURE_COLS)
-                if len(feat_h) >= 100:
-                    P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
-                    for k in range(99, len(feat_h)):
-                        st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
-                        hmm_cache[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
-                    with engine.state_lock:
-                        engine._chart_hmm_reg_cache = dict(hmm_cache)
-        except Exception:
-            pass
-
-    if df_ind is not None and len(df_ind) >= 30:
-        hi = df_ind["high"].values.astype(float)
-        lo = df_ind["low"].values.astype(float)
-        cl = df_ind["close"].values.astype(float)
-        zs = df_ind["z"].values.astype(float) if "z" in df_ind.columns else np.zeros(len(df_ind))
-        slps = df_ind["slope"].values.astype(float) if "slope" in df_ind.columns else np.zeros(len(df_ind))
-        stds = df_ind["std"].values.astype(float) if "std" in df_ind.columns else np.zeros(len(df_ind))
-        vws = df_ind["vwap"].values.astype(float) if "vwap" in df_ind.columns else np.zeros(len(df_ind))
-        vw_stds = np.maximum(df_ind["vwap_std"].values.astype(float), 1.0) if "vwap_std" in df_ind.columns else np.ones(len(df_ind))
-
-        tr_s = np.maximum(hi - lo, np.maximum(np.abs(hi - np.roll(cl, 1)), np.abs(lo - np.roll(cl, 1))))
-        atr14 = pd.Series(tr_s).ewm(alpha=1.0 / 14.0, adjust=False).mean().values
-        hl2 = 0.5 * (hi + lo)
-        ub, lb = hl2 + 2.5 * atr14, hl2 - 2.5 * atr14
-        st_d = np.ones(len(cl), dtype=np.int8)
-        fub, flb = ub.copy(), lb.copy()
-        for k in range(1, len(cl)):
-            fub[k] = ub[k] if (ub[k] < fub[k - 1] or cl[k - 1] > fub[k - 1]) else fub[k - 1]
-            flb[k] = lb[k] if (lb[k] > flb[k - 1] or cl[k - 1] < flb[k - 1]) else flb[k - 1]
-            st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
-
-        STRONG_UP = {"Expansion Up", "Markup"}
-        STRONG_DN = {"Expansion Down", "Markdown"}
-        last_z_dir = None
-
-        for i in range(1, len(df_ind)):
-            ts = df_ind.index[i]
-            t_only = ts.time()
-            ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
-
-            if not (dtime(9, 20) <= t_only < dtime(14, 25)):
-                continue
-            reg = hmm_cache.get(ts, "")
-
-            # Group A: ZFTF PF9_4 (display every valid signal, not gated by open position)
-            vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
-            z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
-            z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
-            z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
-            if z_dir is not None and z_dir != last_z_dir:
-                if (z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN):
-                    key = (ts_sec, "GROUP_A")
-                    if key not in seen_markers:
-                        seen_markers.add(key)
-                        markers.append({
-                            "time": ts_sec,
-                            "position": "belowBar" if z_dir == "UP" else "aboveBar",
-                            "color": "#22c55e" if z_dir == "UP" else "#ef4444",
-                            "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                            "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
-                        })
-            last_z_dir = z_dir
-
-            # Group B: Supertrend(14, 2.5) + HMM (strictly HMM regime filtered)
-            if st_d[i] != st_d[i - 1]:
-                b_dir = "UP" if st_d[i] == 1 else "DOWN"
-                if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
-                    key = (ts_sec, "GROUP_B")
-                    if key not in seen_markers:
-                        seen_markers.add(key)
-                        markers.append({
-                            "time": ts_sec,
-                            "position": "belowBar" if b_dir == "UP" else "aboveBar",
-                            "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
-                            "shape": "circle",
-                            "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
-                        })
-
-    markers.sort(key=lambda m: m["time"])
-    return markers
+    return cs_db.get_pf9_markers()
 
 
 @app.get("/api/user/pf9-signals")

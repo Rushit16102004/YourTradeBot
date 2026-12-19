@@ -238,23 +238,8 @@ class BackgroundTradingEngine:
             self.latest_price = float(cached_df["close"].iloc[-1])
             self.latest_mtf_matrix = self.compute_mtf_trend_matrix(df_ind)
             
-            # Immediately evaluate strategy signals on restored 4-month candles!
-            self.sig_mgr.signal_history.clear()
-            self.sig_mgr.strategy.reset()
-            last_state = None
-            for idx, r in df_ind.iterrows():
-                state_temp = self.sig_mgr.strategy.update(r)
-                if state_temp.signal in (1, -1) or state_temp.exit_reason:
-                    self.sig_mgr.signal_history.append({
-                        "timestamp": idx,
-                        "signal": state_temp.signal_name,
-                        "price": r["close"],
-                        "entry_price": state_temp.entry_price,
-                        "target_price": state_temp.target_price,
-                        "stop_loss": state_temp.stop_loss,
-                        "reason": state_temp.exit_reason or state_temp.signal_name,
-                    })
-                last_state = state_temp
+            # Immediately restore/seed Main & PF9_4 signals from DB (1-time historical seed if empty)
+            last_state = self._sync_main_and_pf9_to_db(df_ind, getattr(self, "_chart_hmm_reg_cache", {}))
             if last_state is not None:
                 self.sig_mgr.current_state = last_state
             logger.info("Instantly restored 4-month candles and evaluated %d signals from cache memory.", len(self.sig_mgr.signal_history))
@@ -963,14 +948,11 @@ class BackgroundTradingEngine:
             except Exception as e_at_candle:
                 logger.debug("Non-fatal note in Option Auto Trading candle hook: %s", e_at_candle)
 
-            # Re-evaluate all candles across 4-month history with incremental HMM Regime Filter cache
-            self.sig_mgr.signal_history.clear()
-            self.sig_mgr.strategy.reset()
-
+            # Incremental HMM Regime Filter cache (only computes missing/latest bars)
             hmm_reg_map = dict(self._chart_hmm_reg_cache)
             try:
                 from live_execution.hmm_regime_engine import (
-                    HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES
+                    HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES
                 )
                 hmm_eng = HMMRegimeEngine.get_instance()
                 if hmm_eng.is_loaded and len(df_ind) >= 340:
@@ -989,20 +971,7 @@ class BackgroundTradingEngine:
             except Exception as ex_hmm_chart:
                 logger.debug("HMM chart filter note: %s", ex_hmm_chart)
 
-            last_state = None
-            for idx, r in df_ind.iterrows():
-                state_temp = self.sig_mgr.strategy.update(r)
-                if state_temp.signal in (1, -1) or state_temp.exit_reason:
-                    self.sig_mgr.signal_history.append({
-                        "timestamp": idx,
-                        "signal": state_temp.signal_name,
-                        "price": r["close"],
-                        "entry_price": state_temp.entry_price,
-                        "target_price": state_temp.target_price,
-                        "stop_loss": state_temp.stop_loss,
-                        "reason": state_temp.exit_reason or state_temp.signal_name,
-                    })
-                last_state = state_temp
+            last_state = self._sync_main_and_pf9_to_db(df_ind, hmm_reg_map)
 
             # Evaluate closed candle predictions
             try:
@@ -1843,3 +1812,197 @@ class BackgroundTradingEngine:
         }
         self._live_tf_cache[tf_clean] = ((tick_seq, df_len, snap_ver), payload)
         return dict(payload)
+
+    def _sync_main_and_pf9_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None):
+        """
+        Seeds Main Strategy and PF9_4 HMM signals into SQLite once across historical candles,
+        then incrementally evaluates ONLY newly closed 5m bars during live market.
+        """
+        from database.chart_signals_db import ChartSignalsDB
+        cs_db = ChartSignalsDB.get_instance()
+        last_main_ts = cs_db.get_last_processed_ts("MAIN")
+        last_state = getattr(self.sig_mgr, "current_state", None)
+
+        if df_ind is not None and len(df_ind) > 0:
+            if last_main_ts == 0:
+                self.sig_mgr.strategy.reset()
+                self._main_strategy_warmed = True
+                df_main_slice = df_ind
+            else:
+                if not getattr(self, "_main_strategy_warmed", False):
+                    self.sig_mgr.strategy.reset()
+                    for _, wr in df_ind.iloc[-50:].iterrows():
+                        ts_w = int(pd.Timestamp(wr.name).timestamp())
+                        if ts_w <= last_main_ts:
+                            last_state = self.sig_mgr.strategy.update(wr)
+                    self._main_strategy_warmed = True
+                df_main_slice = df_ind[[int(pd.Timestamp(i).timestamp()) > last_main_ts for i in df_ind.index]]
+
+            new_main_rows = []
+            max_seen_main_ts = last_main_ts
+            for idx, r in df_main_slice.iterrows():
+                ts_sec = int(pd.Timestamp(idx).timestamp())
+                state_temp = self.sig_mgr.strategy.update(r)
+                if state_temp.signal in (1, -1) or state_temp.exit_reason:
+                    new_main_rows.append({
+                        "signal_type": "MAIN",
+                        "time_ts": ts_sec,
+                        "timestamp": str(idx),
+                        "signal": state_temp.signal_name,
+                        "price": float(r["close"]),
+                        "entry_price": state_temp.entry_price,
+                        "target_price": state_temp.target_price,
+                        "stop_loss": state_temp.stop_loss,
+                        "reason": state_temp.exit_reason or state_temp.signal_name,
+                    })
+                if ts_sec > max_seen_main_ts:
+                    max_seen_main_ts = ts_sec
+                last_state = state_temp
+
+            if new_main_rows:
+                cs_db.bulk_insert_signals(new_main_rows)
+            if max_seen_main_ts > last_main_ts:
+                cs_db.set_last_processed_ts("MAIN", max_seen_main_ts)
+
+            db_main = cs_db.get_main_signals()
+            self.sig_mgr.signal_history = [
+                {
+                    "timestamp": pd.Timestamp(s["timestamp"]),
+                    "signal": s["signal"],
+                    "price": s["price"],
+                    "entry_price": s["entry_price"],
+                    "target_price": s["target_price"],
+                    "stop_loss": s["stop_loss"],
+                    "reason": s["reason"],
+                }
+                for s in db_main
+            ]
+
+            try:
+                self._sync_pf9_signals_to_db(df_ind, hmm_reg_map)
+            except Exception as ex_pf9_db:
+                logger.debug("PF9_4 DB sync note: %s", ex_pf9_db)
+
+        return last_state
+
+    def _sync_pf9_signals_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None) -> None:
+        """
+        Seeds PF9_4 (Group A & Group B HMM-filtered) signals into SQLite once, then
+        appends only newly closed 5m signals (> last_processed_ts) without re-scanning all bars.
+        """
+        if df_ind is None or len(df_ind) < 30:
+            return
+        from datetime import time as dtime
+        from database.chart_signals_db import ChartSignalsDB
+        from live_execution.hmm_regime_engine import (
+            HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES
+        )
+
+        cs_db = ChartSignalsDB.get_instance()
+        last_pf9_ts = cs_db.get_last_processed_ts("PF9")
+        latest_bar_ts = int(pd.Timestamp(df_ind.index[-1]).timestamp())
+        if last_pf9_ts >= latest_bar_ts and last_pf9_ts > 0:
+            return
+
+        hmm_cache = dict(hmm_reg_map or getattr(self, "_chart_hmm_reg_cache", {}) or {})
+        if len(df_ind) >= 340 and not hmm_cache:
+            hmm_eng = HMMRegimeEngine.get_instance()
+            if hmm_eng.is_loaded:
+                feat_h = compute_hmm_features(df_ind).dropna(subset=FEATURE_COLS)
+                if len(feat_h) >= 100:
+                    P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
+                    for k in range(99, len(feat_h)):
+                        st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
+                        hmm_cache[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
+                    self._chart_hmm_reg_cache = dict(hmm_cache)
+
+        hi = df_ind["high"].values.astype(float)
+        lo = df_ind["low"].values.astype(float)
+        cl = df_ind["close"].values.astype(float)
+        zs = df_ind["z"].values.astype(float) if "z" in df_ind.columns else np.zeros(len(df_ind))
+        slps = df_ind["slope"].values.astype(float) if "slope" in df_ind.columns else np.zeros(len(df_ind))
+        stds = df_ind["std"].values.astype(float) if "std" in df_ind.columns else np.zeros(len(df_ind))
+        vws = df_ind["vwap"].values.astype(float) if "vwap" in df_ind.columns else np.zeros(len(df_ind))
+        vw_stds = np.maximum(df_ind["vwap_std"].values.astype(float), 1.0) if "vwap_std" in df_ind.columns else np.ones(len(df_ind))
+
+        tr_s = np.maximum(hi - lo, np.maximum(np.abs(hi - np.roll(cl, 1)), np.abs(lo - np.roll(cl, 1))))
+        atr14 = pd.Series(tr_s).ewm(alpha=1.0 / 14.0, adjust=False).mean().values
+        hl2 = 0.5 * (hi + lo)
+        ub, lb = hl2 + 2.5 * atr14, hl2 - 2.5 * atr14
+        st_d = np.ones(len(cl), dtype=np.int8)
+        fub, flb = ub.copy(), lb.copy()
+        for k in range(1, len(cl)):
+            fub[k] = ub[k] if (ub[k] < fub[k - 1] or cl[k - 1] > fub[k - 1]) else fub[k - 1]
+            flb[k] = lb[k] if (lb[k] > flb[k - 1] or cl[k - 1] < flb[k - 1]) else flb[k - 1]
+            st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
+
+        STRONG_UP = {"Expansion Up", "Markup"}
+        STRONG_DN = {"Expansion Down", "Markdown"}
+
+        # If already seeded, only evaluate newly closed bars (> last_pf9_ts)
+        start_i = 1
+        last_z_dir = None
+        if last_pf9_ts > 0:
+            ts_all = [int(pd.Timestamp(t).timestamp()) for t in df_ind.index]
+            import bisect
+            pos = bisect.bisect_right(ts_all, last_pf9_ts)
+            start_i = max(1, pos)
+            if start_i > 1:
+                p_idx = start_i - 1
+                p_vw_z = (cl[p_idx] - vws[p_idx]) / vw_stds[p_idx] if vws[p_idx] > 0 else 0.0
+                pz_up = stds[p_idx] > 0 and zs[p_idx] > 2.0 and slps[p_idx] > 0.15 and (vws[p_idx] <= 0 or (cl[p_idx] > vws[p_idx] and p_vw_z <= 2.4))
+                pz_dn = stds[p_idx] > 0 and zs[p_idx] < -2.0 and slps[p_idx] < -0.15 and (vws[p_idx] <= 0 or (cl[p_idx] < vws[p_idx] and p_vw_z >= -2.4))
+                last_z_dir = "UP" if pz_up else ("DOWN" if pz_dn else None)
+
+        new_pf9_rows = []
+        max_seen_pf9_ts = last_pf9_ts
+        for i in range(start_i, len(df_ind)):
+            ts = df_ind.index[i]
+            t_only = ts.time()
+            ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
+            if ts_sec > max_seen_pf9_ts:
+                max_seen_pf9_ts = ts_sec
+            if not (dtime(9, 20) <= t_only < dtime(14, 25)):
+                continue
+            reg = hmm_cache.get(ts, "")
+
+            vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
+            z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
+            z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
+            z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
+            if z_dir is not None and z_dir != last_z_dir:
+                if (z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN):
+                    new_pf9_rows.append({
+                        "signal_type": "PF9_A",
+                        "time_ts": ts_sec,
+                        "timestamp": str(ts),
+                        "signal": "BUY" if z_dir == "UP" else "SELL",
+                        "price": float(cl[i]),
+                        "reason": f"HMM:{reg}",
+                        "position": "belowBar" if z_dir == "UP" else "aboveBar",
+                        "color": "#22c55e" if z_dir == "UP" else "#ef4444",
+                        "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
+                        "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
+                    })
+            last_z_dir = z_dir
+
+            if st_d[i] != st_d[i - 1]:
+                b_dir = "UP" if st_d[i] == 1 else "DOWN"
+                if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
+                    new_pf9_rows.append({
+                        "signal_type": "PF9_B",
+                        "time_ts": ts_sec,
+                        "timestamp": str(ts),
+                        "signal": "BUY" if b_dir == "UP" else "SELL",
+                        "price": float(cl[i]),
+                        "reason": f"HMM:{reg}",
+                        "position": "belowBar" if b_dir == "UP" else "aboveBar",
+                        "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
+                        "shape": "circle",
+                        "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
+                    })
+
+        if new_pf9_rows:
+            cs_db.bulk_insert_signals(new_pf9_rows)
+        if max_seen_pf9_ts > last_pf9_ts:
+            cs_db.set_last_processed_ts("PF9", max_seen_pf9_ts)
