@@ -30,7 +30,7 @@ IST = pytz.timezone("Asia/Kolkata")
 import numpy as np
 import pandas as pd
 import uvicorn
-from fastapi import FastAPI, Query, Body, Response, Request, Header, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Body, Response, Request, Header, WebSocket, WebSocketDisconnect
 import database.user_db as user_db
 import admin_center
 from engine.rate_limiter import copilot_rate_limiter, SlidingWindowRateLimiter

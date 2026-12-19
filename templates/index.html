@@ -2063,11 +2063,28 @@
                 }
                 if (typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled && !_pf9ModeActive && Array.isArray(_userPf9Markers) && _userPf9Markers.length > 0) {
                     const seenSigKeys = new Set(markers.map(m => `${m.time}_${m.text}`));
+                    const tfSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
                     _userPf9Markers.forEach(pm => {
-                        const k = `${pm.time}_${pm.text}`;
+                        if (!pm || !pm.time) return;
+                        let tVal = Number(pm.time);
+                        if (activeCandles && activeCandles.length > 0 && !(activeCandlesMap && activeCandlesMap.has(tVal))) {
+                            let closest = null;
+                            let minD = Infinity;
+                            for (let c of activeCandles) {
+                                const d = Math.abs(c.time - tVal);
+                                if (d < minD) { minD = d; closest = c; }
+                                if (d === 0) break;
+                            }
+                            if (closest && minD < tfSec) {
+                                tVal = closest.time;
+                            } else {
+                                return;
+                            }
+                        }
+                        const k = `${tVal}_${pm.text}`;
                         if (!seenSigKeys.has(k)) {
                             seenSigKeys.add(k);
-                            markers.push(pm);
+                            markers.push({ ...pm, time: tVal });
                         }
                     });
                 }
