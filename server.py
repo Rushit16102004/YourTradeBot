@@ -1220,31 +1220,19 @@ async def dismiss_sr_alert():
     return JSONResponse(content={"status": "ok", "message": "S&R alert dismissed"})
 
 
-@app.get("/api/pf9-signals")
-async def get_pf9_signals(request: Request, token: Optional[str] = None):
-    """Admin-only: returns PF9_4 Group A & Group B signals (3m CSV history + live signals) + active SL/TSL/Target lines."""
-    if not is_admin_request(request):
-        raise HTTPException(status_code=403, detail="Admin access required")
-
+def _compute_pf9_hmm_markers() -> list:
+    """Computes HMM-filtered PF9_4 Group A & Group B signal markers (3m CSV history + live bars)."""
     import csv
     import os
     import numpy as np
     import pandas as pd
     from datetime import time as dtime
     from live_execution.hmm_regime_engine import UP_REGIMES, DOWN_REGIMES
-    from live_execution.db import LiveExecDB
 
     markers = []
     seen_markers = set()
     max_a_exit_ts = 0
     max_b_exit_ts = 0
-
-    try:
-        db = LiveExecDB()
-        settings = db.get_settings()
-    except Exception:
-        db = None
-        settings = {}
 
     # 1. Load permanent historical signals from back_test_data/pf9_4_last_3m_trades.csv
     csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "back_test_data", "pf9_4_last_3m_trades.csv")
@@ -1287,7 +1275,7 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
         except Exception:
             pass
 
-    # 2. Simulate live/ongoing PF9_4 signals (max 1 active trade per group at a time)
+    # 2. Live/ongoing HMM-filtered PF9_4 signals
     snapshot = engine.get_snapshot(timeframe="5m")
     df_ind = snapshot.get("df")
     with engine.state_lock:
@@ -1362,13 +1350,43 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
                         })
 
     markers.sort(key=lambda m: m["time"])
+    return markers
 
-    # Active open trades SL / TSL / Target lines
+
+@app.get("/api/user/pf9-signals")
+async def get_user_pf9_signals(request: Request, token: Optional[str] = None):
+    """Registered-user endpoint: returns HMM-filtered PF9_4 Group A & B signals ONLY (no SL/TSL/Target lines)."""
+    user = get_current_user_from_request(request)
+    if not user and token:
+        payload = user_db.decode_access_token(token)
+        if payload:
+            uid = payload.get("sub") or payload.get("id")
+            if uid:
+                frozen, _ = user_db.is_user_frozen(uid)
+                if not frozen:
+                    user = payload
+    if not user or str(user.get("role", "")).lower() == "guest":
+        raise HTTPException(status_code=401, detail="Registered account required")
+
+    markers = _compute_pf9_hmm_markers()
+    return JSONResponse(content={"status": "ok", "count": len(markers), "markers": markers})
+
+
+@app.get("/api/pf9-signals")
+async def get_pf9_signals(request: Request, token: Optional[str] = None):
+    """Admin-only: returns PF9_4 Group A & Group B signals (3m CSV history + live signals) + active SL/TSL/Target lines."""
+    if not is_admin_request(request):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    from live_execution.db import LiveExecDB
+
+    markers = _compute_pf9_hmm_markers()
+
+    # Active open trades SL / TSL / Target lines (Admin Only)
     lines = []
     try:
-        if db is None:
-            db = LiveExecDB()
-            settings = db.get_settings()
+        db = LiveExecDB()
+        settings = db.get_settings()
         for tr in db.get_open_trades():
             e_spot = float(tr.get("entry_spot") or 0.0)
             if e_spot <= 0:

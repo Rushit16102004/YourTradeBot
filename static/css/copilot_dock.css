@@ -295,12 +295,12 @@
             position: fixed;
             bottom: 74px;
             right: 88px; /* Shifted left so right price scale and NIFTY index price axis remain 100% visible */
-            width: 440px;
-            min-width: 300px;
+            width: 520px;
+            min-width: 320px;
             max-width: 95vw;
-            height: 610px;
-            min-height: 260px;
-            max-height: 95vh;
+            height: 700px;
+            min-height: 300px;
+            max-height: 92vh;
             background: #131722;
             border: 1px solid #2a2e39;
             border-radius: 14px;

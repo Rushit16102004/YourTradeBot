@@ -102,7 +102,7 @@
     <!-- Modularized Production CSS Stylesheets -->
     <link rel='stylesheet' href='/static/css/terminal_base.css?v=20261219_01'>
     <link rel='stylesheet' href='/static/css/drawing_tools.css?v=20261219_01'>
-    <link rel='stylesheet' href='/static/css/copilot_dock.css?v=20261219_01'>
+    <link rel='stylesheet' href='/static/css/copilot_dock.css?v=20261219_02'>
     <link rel='stylesheet' href='/static/css/mobile_responsive.css?v=20261215_01'>
     <link rel='stylesheet' href='/static/css/modals_and_settings.css?v=20261219_01'>
     <!-- Centralized Reactive Terminal State Store -->
@@ -406,6 +406,23 @@
                             <button class="ind-gear-btn" onclick="openIndicatorModalForType('volume')" title="Volume & MA Settings">⚙️</button>
                             <label class="modern-switch-wrap">
                                 <input type="checkbox" id="chk-dyn-volume" onchange="toggleDynamicType('volume', 20)">
+                                <span class="modern-switch-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- PF9_4 Strong Signals (HMM Filtered - Registered Users Only) -->
+                    <div class="dropdown-toggle-row" id="row-ind-pf9" onclick="toggleUserPf9Signals()">
+                        <div class="ind-info">
+                            <span class="ind-color-dot" style="background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);"></span>
+                            <div>
+                                <div class="ind-name">PF9_4 Strong Signals <span id="pf9-lock-badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); padding: 1px 6px; border-radius: 999px; margin-left: 4px;">🔒 Register</span></div>
+                                <div class="ind-sub">HMM Regime Filtered Group A &amp; B Signals</div>
+                            </div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 4px;" onclick="event.stopPropagation()">
+                            <label class="modern-switch-wrap">
+                                <input type="checkbox" id="chk-user-pf9" onchange="toggleUserPf9Signals()">
                                 <span class="modern-switch-slider"></span>
                             </label>
                         </div>
@@ -2030,6 +2047,16 @@
                                 shape: 'arrowDown',
                                 text: `SELL @ ₹${p}`
                             });
+                        }
+                    });
+                }
+                if (typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled && !_pf9ModeActive && Array.isArray(_userPf9Markers) && _userPf9Markers.length > 0) {
+                    const seenSigKeys = new Set(markers.map(m => `${m.time}_${m.text}`));
+                    _userPf9Markers.forEach(pm => {
+                        const k = `${pm.time}_${pm.text}`;
+                        if (!seenSigKeys.has(k)) {
+                            seenSigKeys.add(k);
+                            markers.push(pm);
                         }
                     });
                 }
@@ -15929,6 +15956,73 @@ function showIndicatorLineActionPill(ind, point) {
         let _pf9PriceLines = [];
         let _pf9SavedState = null;
         let _pf9LastFetchMs = 0;
+
+        // Registered-User PF9_4 HMM Signals Overlay (Signals ONLY: never hides indicators/drawings, never shows SL/Target lines)
+        let isUserPf9Enabled = false;
+        let _userPf9Markers = [];
+        let _userPf9LastFetchMs = 0;
+
+        function syncUserPf9LockUI() {
+            const badge = document.getElementById('pf9-lock-badge');
+            const chk = document.getElementById('chk-user-pf9');
+            const token = localStorage.getItem('auth_token');
+            const isRegistered = !!(token && typeof currentUser !== 'undefined' && currentUser && String(currentUser.role || '').toLowerCase() !== 'guest');
+            if (badge) badge.style.display = isRegistered ? 'none' : 'inline-block';
+            if (chk) chk.checked = isRegistered && isUserPf9Enabled;
+        }
+
+        async function refreshUserPf9Signals(force = false) {
+            if (!isUserPf9Enabled || _pf9ModeActive) return;
+            const token = localStorage.getItem('auth_token');
+            if (!token || !currentUser || String(currentUser.role || '').toLowerCase() === 'guest') return;
+            const now = Date.now();
+            if (!force && (now - _userPf9LastFetchMs) < 15000) return;
+            _userPf9LastFetchMs = now;
+            try {
+                const res = await fetch('/api/user/pf9-signals', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (!res.ok) return;
+                const d = await res.json();
+                if (d.status === 'ok' && Array.isArray(d.markers)) {
+                    _userPf9Markers = d.markers;
+                    if (typeof renderSignals === 'function') renderSignals();
+                }
+            } catch (err) { console.warn('User PF9_4 load note:', err); }
+        }
+
+        async function toggleUserPf9Signals() {
+            const chk = document.getElementById('chk-user-pf9');
+            const token = localStorage.getItem('auth_token');
+            const isRegistered = !!(token && typeof currentUser !== 'undefined' && currentUser && String(currentUser.role || '').toLowerCase() !== 'guest');
+            if (!isRegistered) {
+                if (chk) chk.checked = false;
+                isUserPf9Enabled = false;
+                if (typeof requireAuth === 'function') {
+                    requireAuth('unlock PF9_4 Strong Signals (HMM Regime Filtered)', 'register');
+                } else if (typeof openAuthModal === 'function') {
+                    openAuthModal('register');
+                }
+                return;
+            }
+            isUserPf9Enabled = !isUserPf9Enabled;
+            if (chk) chk.checked = isUserPf9Enabled;
+            if (isUserPf9Enabled) {
+                await refreshUserPf9Signals(true);
+            } else {
+                _userPf9Markers = [];
+                if (typeof renderSignals === 'function') renderSignals();
+            }
+            if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setTimeout(syncUserPf9LockUI, 400);
+            setInterval(() => {
+                syncUserPf9LockUI();
+                if (isUserPf9Enabled && !_pf9ModeActive) refreshUserPf9Signals(false);
+            }, 15000);
+        });
 
         async function refreshPf9Overlay(force = false) {
             if (!_pf9ModeActive || !candleSeries) return;
