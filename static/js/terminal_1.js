@@ -701,14 +701,14 @@
         statusEl.className = 'v text-red';
         if (alertBanner) {
           alertBanner.style.display = 'block';
-          alertBanner.innerHTML = '⚡ INSTITUTIONAL VWAP +2.0σ EXHAUSTION DETECTED — REVERSAL PROBABILITY 89.4%';
+          alertBanner.innerHTML = '⚡ INSTITUTIONAL VWAP +2.0σ EXHAUSTION ZONE DETECTED — WATCH FOR REJECTION';
         }
       } else if (dev < -1.9) {
         statusEl.textContent = 'Oversold Dip-Buy (-2σ)';
         statusEl.className = 'v text-green';
         if (alertBanner) {
           alertBanner.style.display = 'block';
-          alertBanner.innerHTML = '🎯 INSTITUTIONAL VWAP -2.0σ OVERSOLD DETECTED — REVERSAL PROBABILITY 90.1%';
+          alertBanner.innerHTML = '🎯 INSTITUTIONAL VWAP -2.0σ OVERSOLD ZONE DETECTED — WATCH FOR REBOUND';
         }
       } else {
         statusEl.textContent = 'Institutional Fair Value';
@@ -764,7 +764,7 @@
       devDisplay.textContent = (v >= 0 ? '+' : '') + v.toFixed(1) + 'σ';
     }
 
-    // Gaussian CDF Reversal Curve Math
+    // Gaussian Stretch Meter
     const absV = Math.abs(v);
     let prob = 50 + (absV * 19.5);
     if (prob > 96.8) prob = 96.8;
@@ -772,7 +772,7 @@
 
     const probVal = document.getElementById('gauge-prob-val');
     if (probVal) {
-      probVal.textContent = prob.toFixed(1) + '%';
+      probVal.textContent = absV >= 2.0 ? 'HIGH' : (absV >= 1.2 ? 'MODERATE' : 'FAIR');
     }
 
     // Arc offset animation
@@ -791,10 +791,10 @@
     if (fb) {
       if (v >= 2.0) {
         fb.className = 'lab-feedback-box text-red';
-        fb.innerHTML = `⚡ <strong>Upper Exhaustion Zone (${v.toFixed(1)}σ • ₹${simPrice}):</strong> Overextended from session VWAP (₹25,620.00). Institutional algorithms initiate mean-reversion short rebalancing. 89%+ historical drop rate.`;
+        fb.innerHTML = `⚡ <strong>Upper Exhaustion Zone (${v.toFixed(1)}σ • ₹${simPrice}):</strong> Overextended from session VWAP (₹25,620.00). Watch for mean-reversion rebalancing or rejection confirmation.`;
       } else if (v <= -2.0) {
         fb.className = 'lab-feedback-box text-green';
-        fb.innerHTML = `🎯 <strong>Discount Exhaustion Zone (${v.toFixed(1)}σ • ₹${simPrice}):</strong> Statistical oversold dip-buy barrier. Mean reversion rebound probability exceeds 90%.`;
+        fb.innerHTML = `🎯 <strong>Discount Exhaustion Zone (${v.toFixed(1)}σ • ₹${simPrice}):</strong> Price is in the lower -2σ statistical stretch zone. Watch for institutional demand or rebound confirmation.`;
       } else {
         fb.className = 'lab-feedback-box text-accent';
         fb.innerHTML = `⚖️ <strong>Institutional Value Orbit (${(v >= 0 ? '+' : '') + v.toFixed(1)}σ • ₹${simPrice}):</strong> Price trades within 1st deviation of VWAP (₹25,620.00). Trend continuation regime active.`;
@@ -807,9 +807,9 @@
   let srCtx = null;
   let srCandles = [];
   let srLevels = [
-    { price: 25720, label: 'Major Resistance', touches: 5, score: '96% (Verified Zone)' },
-    { price: 25660, label: 'Session Pivot', touches: 4, score: '92% (Key Pivot)' },
-    { price: 25600, label: 'Demand Liquidity', touches: 5, score: '95% (Verified Zone)' }
+    { price: 25720, label: 'Major Resistance', touches: 5, score: 'Verified Zone (5x Touches)' },
+    { price: 25660, label: 'Session Pivot', touches: 4, score: 'Key Pivot (4x Touches)' },
+    { price: 25600, label: 'Demand Liquidity', touches: 5, score: 'Verified Zone (5x Touches)' }
   ];
 
   function generateRealSrCandles() {
@@ -1055,7 +1055,7 @@
       if (btnFake) btnFake.className = 'radar-mode-btn';
       if (fb) {
         fb.className = 'lab-feedback-box text-emerald';
-        fb.innerHTML = '✓ <strong>Authentic Rally:</strong> Top 4 constituents (Reliance +1.4%, HDFC Bank +1.2%, ICICI Bank +0.9%, Infosys +0.6%) actively accumulating (+84% institutional inflow). Volume delta fully supports index breakout.';
+        fb.innerHTML = '✓ <strong>Authentic Rally:</strong> Top 4 constituents (Reliance +1.4%, HDFC Bank +1.2%, ICICI Bank +0.9%, Infosys +0.6%) actively accumulating (strong institutional breadth alignment). Volume delta fully supports index breakout.';
       }
     } else {
       if (btnNorm) btnNorm.className = 'radar-mode-btn';
@@ -1074,7 +1074,7 @@
     gaugeVal.innerHTML = '⚡ Scanning 5M, 15M, 1H, 1D...';
     gaugeVal.className = 'gauge-val text-amber';
     setTimeout(() => {
-      gaugeVal.innerHTML = '88% BUY ALIGNMENT';
+      gaugeVal.innerHTML = 'STRONG BUY ALIGNMENT';
       gaugeVal.className = 'gauge-val text-emerald';
     }, 600);
   };
