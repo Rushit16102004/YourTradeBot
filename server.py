@@ -1220,8 +1220,8 @@ async def dismiss_sr_alert():
     return JSONResponse(content={"status": "ok", "message": "S&R alert dismissed"})
 
 
-def _compute_pf9_hmm_markers() -> list:
-    """Computes HMM-filtered PF9_4 Group A & Group B signal markers (3m CSV history + live bars)."""
+def _build_pf9_markers() -> list:
+    """Builds the HMM-filtered PF9_4 Group A & Group B chart signal markers (3m CSV + live)."""
     import csv
     import os
     import numpy as np
@@ -1275,7 +1275,7 @@ def _compute_pf9_hmm_markers() -> list:
         except Exception:
             pass
 
-    # 2. Live/ongoing HMM-filtered PF9_4 signals
+    # 2. Simulate live/ongoing PF9_4 signals
     snapshot = engine.get_snapshot(timeframe="5m")
     df_ind = snapshot.get("df")
     with engine.state_lock:
@@ -1354,22 +1354,12 @@ def _compute_pf9_hmm_markers() -> list:
 
 
 @app.get("/api/user/pf9-signals")
-async def get_user_pf9_signals(request: Request, token: Optional[str] = None):
-    """Registered-user endpoint: returns HMM-filtered PF9_4 Group A & B signals ONLY (no SL/TSL/Target lines)."""
+async def get_user_pf9_signals(request: Request):
+    """Registered-user endpoint: returns ONLY HMM-filtered PF9_4 signal markers (no SL/TSL/Target lines)."""
     user = get_current_user_from_request(request)
-    if not user and token:
-        payload = user_db.decode_access_token(token)
-        if payload:
-            uid = payload.get("sub") or payload.get("id")
-            if uid:
-                frozen, _ = user_db.is_user_frozen(uid)
-                if not frozen:
-                    user = payload
     if not user or str(user.get("role", "")).lower() == "guest":
-        raise HTTPException(status_code=401, detail="Registered account required")
-
-    markers = _compute_pf9_hmm_markers()
-    return JSONResponse(content={"status": "ok", "count": len(markers), "markers": markers})
+        raise HTTPException(status_code=403, detail="Registered account required to unlock PF9_4 Strong Signals")
+    return JSONResponse(content={"status": "ok", "markers": _build_pf9_markers()})
 
 
 @app.get("/api/pf9-signals")
@@ -1380,13 +1370,22 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
 
     from live_execution.db import LiveExecDB
 
-    markers = _compute_pf9_hmm_markers()
-
-    # Active open trades SL / TSL / Target lines (Admin Only)
-    lines = []
+    markers = _build_pf9_markers()
+    db = None
+    settings = {}
     try:
         db = LiveExecDB()
         settings = db.get_settings()
+    except Exception:
+        db = None
+        settings = {}
+
+    # Active open trades SL / TSL / Target lines
+    lines = []
+    try:
+        if db is None:
+            db = LiveExecDB()
+            settings = db.get_settings()
         for tr in db.get_open_trades():
             e_spot = float(tr.get("entry_spot") or 0.0)
             if e_spot <= 0:
