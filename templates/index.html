@@ -310,7 +310,7 @@
                         <div class="ind-info">
                             <span class="ind-color-dot" style="background: #00e676; box-shadow: 0 0 8px #00e676;"></span>
                             <div>
-                                <div class="ind-name" style="color: #00e676;">⚡ Buy / Sell Signals</div>
+                                <div class="ind-name" style="color: #00e676;">⚡ Main Signal</div>
                                 <div class="ind-sub">Main Strategy Execution Markers</div>
                             </div>
                         </div>
@@ -2109,10 +2109,17 @@
         function toggleSignals() {
             if (!requireAuth('access real-time algorithmic buy/sell strategy signals')) return;
             isSignalsEnabled = !isSignalsEnabled;
+            if (isSignalsEnabled && typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled) {
+                isUserPf9Enabled = false;
+                _userPf9Markers = [];
+                const chkPf9 = document.getElementById('chk-user-pf9');
+                if (chkPf9) chkPf9.checked = false;
+            }
             if (typeof trackVisitorAction === 'function') {
-                trackVisitorAction('signals_toggle', isSignalsEnabled ? 'Enabled Strategy Signals' : 'Disabled Strategy Signals');
+                trackVisitorAction('signals_toggle', isSignalsEnabled ? 'Enabled Main Signal' : 'Disabled Main Signal');
             }
             updateSignalsButtonUI();
+            if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
             
             // Immediately render or clear markers
             if (candleSeries) {
@@ -16019,6 +16026,10 @@ function showIndicatorLineActionPill(ind, point) {
             isUserPf9Enabled = !isUserPf9Enabled;
             if (chk) chk.checked = isUserPf9Enabled;
             if (isUserPf9Enabled) {
+                if (isSignalsEnabled) {
+                    isSignalsEnabled = false;
+                    if (typeof updateSignalsButtonUI === 'function') updateSignalsButtonUI();
+                }
                 await refreshUserPf9Signals(true);
             } else {
                 _userPf9Markers = [];
