@@ -35,6 +35,8 @@ BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
 CACHE_FILE = PROJECT_ROOT / "temp_storage" / "nifty50_volume_5m.csv"
 CONSTITUENTS_FILE = PROJECT_ROOT / "temp_storage" / "nifty50_constituents.json"
+BREADTH_CACHE_FILE = PROJECT_ROOT / "temp_storage" / "nifty50_breadth.json"
+TOKENS_CACHE_FILE = PROJECT_ROOT / "temp_storage" / "nifty50_angel_tokens.json"
 
 NSE_CONSTITUENTS_PRIMARY_URL = "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"
 NSE_CONSTITUENTS_BACKUP_URL = "https://niftyindices.com/IndexConstituent/ind_nifty50list.csv"
@@ -75,6 +77,10 @@ class Nifty50VolumeAggregator:
         self._is_fetching_today = False
         self._is_syncing_constituents = False
         self._is_fetching_hist = False
+        self._is_fetching_breadth = False
+        self._last_today_fetch_mono: float = 0.0
+        self._last_breadth_fetch_mono: float = 0.0
+        self._angel_tokens: Dict[str, str] = {}
         self._forming_bucket_state: Dict[str, Any] = {"ts": None, "volume": 0.0, "last_update": None}
 
         # Load active 50 constituents from cache or initialize
@@ -82,6 +88,8 @@ class Nifty50VolumeAggregator:
         self._stocks: List[str] = list(DEFAULT_OFFICIAL_NIFTY_50_STOCKS)
         self._tickers: List[str] = [f"{s}.NS" for s in self._stocks]
         self._load_constituents_meta()
+        self._load_cached_breadth()
+        self._load_angel_tokens()
 
         # 1. Load cached volume from disk on startup
         self._load_cached_volume()
@@ -340,25 +348,33 @@ class Nifty50VolumeAggregator:
             except Exception as e:
                 logger.warning("Error loading cached volume from %s: %s", CACHE_FILE, e)
 
-    def fetch_today_live_volume(self) -> Optional[pd.Series]:
+    def fetch_today_live_volume(self, force: bool = False) -> Optional[pd.Series]:
         """
         Downloads today's 5-minute volume across ALL 50 official NIFTY constituent stocks.
         Calculates the authentic sum: sum(Volume_i for i in 50 stocks).
         Zero multipliers, 100% authentic volume matching market reality.
         """
+        import time as _time
+        now_m = _time.monotonic()
         if self._is_fetching_today:
+            return None
+        if not force and self._last_today_fetch_mono > 0 and (now_m - self._last_today_fetch_mono) < 60.0:
             return None
 
         self._is_fetching_today = True
+        self._last_today_fetch_mono = now_m
         try:
+            # Prefer zero-delay Angel One 50-stock batch quote for Advances/Declines
+            self._fetch_angel_breadth()
+
             import yfinance as yf
             with self._data_lock:
                 tickers_to_fetch = list(self._tickers)
 
             df_today = yf.download(tickers_to_fetch, period="1d", interval="5m", progress=False, timeout=12)
             if df_today is not None and not df_today.empty:
-                # Compute authentic market breadth across 50 constituent stocks
-                if "Close" in df_today.columns and "Open" in df_today.columns:
+                # Fallback breadth from yfinance only if Angel One breadth wasn't updated recently
+                if "Close" in df_today.columns and "Open" in df_today.columns and (_time.monotonic() - self._last_breadth_fetch_mono) > 30.0:
                     try:
                         c_last = df_today["Close"].ffill().iloc[-1]
                         o_first = df_today["Open"].bfill().iloc[0]
@@ -384,6 +400,7 @@ class Nifty50VolumeAggregator:
                                         "declines_pct": dec_pct,
                                         "total": 50,
                                     }
+                                self._save_cached_breadth()
                     except Exception as e_br:
                         logger.debug("Market breadth calculation note: %s", e_br)
 
@@ -641,8 +658,135 @@ class Nifty50VolumeAggregator:
         """Updates the latest 5m candle with current live constituent volume."""
         return self.merge_volume_into_candles(latest_df)
 
+    def _load_cached_breadth(self) -> None:
+        if BREADTH_CACHE_FILE.exists():
+            try:
+                with open(BREADTH_CACHE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and "advances" in data and not data.get("is_fallback"):
+                    with self._data_lock:
+                        self._market_breadth = data
+            except Exception:
+                pass
+
+    def _save_cached_breadth(self) -> None:
+        try:
+            with self._data_lock:
+                data = dict(self._market_breadth) if self._market_breadth else None
+            if data and not data.get("is_fallback"):
+                BREADTH_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with open(BREADTH_CACHE_FILE, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+        except Exception:
+            pass
+
+    def _load_angel_tokens(self) -> None:
+        if TOKENS_CACHE_FILE.exists():
+            try:
+                with open(TOKENS_CACHE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and len(data) >= 40:
+                    self._angel_tokens = data
+                    return
+            except Exception:
+                pass
+        threading.Thread(target=self._resolve_angel_tokens, daemon=True).start()
+
+    def _resolve_angel_tokens(self) -> None:
+        try:
+            import requests
+            url = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
+            resp = requests.get(url, timeout=15)
+            if resp.status_code != 200:
+                return
+            needed = {f"{s}-EQ": s for s in self._stocks}
+            found: Dict[str, str] = {}
+            for item in resp.json():
+                if item.get("exch_seg") == "NSE":
+                    tsym = item.get("symbol", "")
+                    if tsym in needed:
+                        found[needed[tsym]] = str(item.get("token"))
+                        if len(found) == len(needed):
+                            break
+            if len(found) >= 40:
+                self._angel_tokens = found
+                TOKENS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with open(TOKENS_CACHE_FILE, "w", encoding="utf-8") as f:
+                    json.dump(found, f)
+                logger.info("Cached %d Angel One NSE equity tokens for 50-stock breadth", len(found))
+        except Exception as ex_tok:
+            logger.debug("Angel One token resolution note: %s", ex_tok)
+
+    def _fetch_angel_breadth(self) -> bool:
+        """Fetches real-time 50-stock Advances/Declines in 1 Angel One batch call (ltp vs prev_close)."""
+        import time as _time
+        if self._is_fetching_breadth:
+            return False
+        now_m = _time.monotonic()
+        if (now_m - self._last_breadth_fetch_mono) < 12.0:
+            return False
+        if not self._angel_tokens:
+            return False
+        self._is_fetching_breadth = True
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            eng = BackgroundTradingEngine.get_instance()
+            client = getattr(eng, "client", None)
+            if not client or not getattr(client, "is_connected", False) or not getattr(client, "smart_connect", None):
+                return False
+            tokens = [self._angel_tokens[s] for s in self._stocks if s in self._angel_tokens][:50]
+            if len(tokens) < 40:
+                return False
+            res = client._call_smart_api(
+                client.smart_connect.getMarketData, "FULL", {"NSE": tokens}, min_interval=0.5
+            )
+            if not res or not res.get("status"):
+                return False
+            fetched = (res.get("data") or {}).get("fetched") or []
+            if len(fetched) < 20:
+                return False
+            raw_adv = 0
+            raw_dec = 0
+            raw_flat = 0
+            for q in fetched:
+                ltp = float(q.get("ltp") or 0.0)
+                prev_c = float(q.get("close") or 0.0)
+                if ltp <= 0 or prev_c <= 0:
+                    continue
+                if ltp > prev_c:
+                    raw_adv += 1
+                elif ltp < prev_c:
+                    raw_dec += 1
+                else:
+                    raw_flat += 1
+            valid_total = raw_adv + raw_dec + raw_flat
+            if valid_total >= 20 and (raw_adv > 0 or raw_dec > 0):
+                adv = max(0, min(50, int(round((raw_adv + (raw_flat / 2.0)) / valid_total * 50.0))))
+                dec = 50 - adv
+                adv_pct = round((adv / 50.0) * 100.0, 1)
+                with self._data_lock:
+                    self._market_breadth = {
+                        "advances": adv,
+                        "declines": dec,
+                        "advances_pct": adv_pct,
+                        "declines_pct": round(100.0 - adv_pct, 1),
+                        "total": 50,
+                    }
+                self._last_breadth_fetch_mono = _time.monotonic()
+                self._save_cached_breadth()
+                return True
+        except Exception as ex_ab:
+            logger.debug("Angel breadth fetch note: %s", ex_ab)
+        finally:
+            self._is_fetching_breadth = False
+        return False
+
     def get_market_breadth(self) -> Dict[str, Any]:
         """Returns authentic constituent advances vs declines breadth strictly summing to 50 stocks (100%)."""
+        import time as _time
+        if (_time.monotonic() - self._last_breadth_fetch_mono) >= 15.0 and not self._is_fetching_breadth:
+            threading.Thread(target=self._fetch_angel_breadth, daemon=True).start()
+
         with self._data_lock:
             if getattr(self, "_market_breadth", None) is not None:
                 return dict(self._market_breadth)
