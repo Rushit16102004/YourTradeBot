@@ -15986,7 +15986,7 @@ function showIndicatorLineActionPill(ind, point) {
                 const d = await res.json();
                 if (d.status === 'ok' && Array.isArray(d.markers)) {
                     _userPf9Markers = d.markers;
-                    if (typeof renderSignals === 'function') renderSignals();
+                    if (typeof renderSignalMarkers === 'function') renderSignalMarkers();
                 }
             } catch (err) { console.warn('User PF9_4 load note:', err); }
         }
@@ -16011,7 +16011,7 @@ function showIndicatorLineActionPill(ind, point) {
                 await refreshUserPf9Signals(true);
             } else {
                 _userPf9Markers = [];
-                if (typeof renderSignals === 'function') renderSignals();
+                if (typeof renderSignalMarkers === 'function') renderSignalMarkers();
             }
             if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
         }

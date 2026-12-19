@@ -1281,6 +1281,24 @@ def _build_pf9_markers() -> list:
     with engine.state_lock:
         hmm_cache = dict(getattr(engine, "_chart_hmm_reg_cache", {}))
 
+    if df_ind is not None and len(df_ind) >= 340 and not hmm_cache:
+        try:
+            from live_execution.hmm_regime_engine import (
+                HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES
+            )
+            hmm_eng = HMMRegimeEngine.get_instance()
+            if hmm_eng.is_loaded:
+                feat_h = compute_hmm_features(df_ind).dropna(subset=FEATURE_COLS)
+                if len(feat_h) >= 100:
+                    P_h = hmm_eng.rf_model.predict_proba(hmm_eng.scaler.transform(feat_h[FEATURE_COLS].values))
+                    for k in range(99, len(feat_h)):
+                        st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
+                        hmm_cache[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
+                    with engine.state_lock:
+                        engine._chart_hmm_reg_cache = dict(hmm_cache)
+        except Exception:
+            pass
+
     if df_ind is not None and len(df_ind) >= 30:
         hi = df_ind["high"].values.astype(float)
         lo = df_ind["low"].values.astype(float)
