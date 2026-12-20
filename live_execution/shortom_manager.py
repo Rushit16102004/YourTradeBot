@@ -512,8 +512,19 @@ class ShortomManager:
         recent_trades = self.db.get_shortom_trades(limit=50)
         recent_signals = self.db.get_shortom_signals(limit=30)
         pnl_sum = self.db.get_shortom_closed_pnl_summary(today_str)
+        selected_expiry = None
+        lot_size = int(settings.get("default_lot_size", 65))
+        try:
+            con = self.mapper.resolve_nearest_expiry_contract(24500.0, "CE", as_of_date=datetime.now(IST).date())
+            selected_expiry = con.expiry_date
+            lot_size = int(con.lot_size)
+        except Exception:
+            pass
         return {
             "shortom_live_on": is_live,
+            "angel_configured": bool(self.executor.cfg.is_configured),
+            "selected_expiry": selected_expiry,
+            "lot_size": lot_size,
             "settings": settings,
             "today_cpr": cpr,
             "open_trades": open_trades,

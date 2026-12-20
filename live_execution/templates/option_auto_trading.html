@@ -177,31 +177,30 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- PART 1: COMBINED P&L OVERVIEW (PF9_4 + SHORTOM + TOTAL)            -->
+    <!-- PART 1: COMBINED P&L OVERVIEW & ANGEL ONE BROKER STATUS            -->
     <!-- =================================================================== -->
     <div class="card" style="margin-bottom: 22px; border: 1.5px solid rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.04);">
-        <div class="card-title" style="color: #fbbf24; margin-bottom: 12px;">Part 1 • Today's Combined P&amp;L Summary (PF9_4 + Shortom)</div>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+        <div class="card-title" style="color: #fbbf24; margin-bottom: 12px;">Part 1 • Today's Combined P&amp;L &amp; Angel One Broker Status</div>
+        <div class="grid-4">
             <div class="card" style="border-color: rgba(16, 185, 129, 0.4);">
-                <div class="card-title" style="color: #34d399;">PF9_4 Separate P&amp;L</div>
+                <div class="card-title" style="color: #34d399;">PF9_4 P&amp;L</div>
                 <div class="big-val" id="val-sum-pf-total">₹0.00</div>
-                <div class="notice" id="val-sum-pf-meta">LIVE: ₹0.00 • PAPER: ₹0.00</div>
+                <div class="notice" id="val-sum-pf-meta">Trades: 0</div>
             </div>
             <div class="card" style="border-color: rgba(168, 85, 247, 0.4);">
-                <div class="card-title" style="color: #c084fc;">Shortom Separate P&amp;L</div>
+                <div class="card-title" style="color: #c084fc;">Shortom P&amp;L</div>
                 <div class="big-val" id="val-sum-sh-total">₹0.00</div>
-                <div class="notice" id="val-sum-sh-meta">LIVE: ₹0.00 • PAPER: ₹0.00</div>
+                <div class="notice" id="val-sum-sh-meta">Trades: 0</div>
             </div>
             <div class="card" style="border-color: rgba(245, 158, 11, 0.6);">
-                <div class="card-title" style="color: #fbbf24;">Total Combined P&amp;L (PF9_4 + Shortom)</div>
+                <div class="card-title" style="color: #fbbf24;">Total Combined P&amp;L</div>
                 <div class="big-val" id="val-sum-grand-total">₹0.00</div>
-                <div class="notice" id="val-sum-grand-meta">LIVE: ₹0.00 • PAPER: ₹0.00</div>
+                <div class="notice" id="val-sum-grand-meta">PF9_4 + Shortom Combined</div>
             </div>
-            <div class="card">
-                <div class="card-title">Angel One Broker, Contracts &amp; Safety</div>
+            <div class="card" style="border-color: rgba(56, 189, 248, 0.45);">
+                <div class="card-title" style="color: #38bdf8;">Angel One Broker &amp; API</div>
                 <div class="big-val" id="val-groww-status" style="font-size: 16px; color: var(--amber);">Keys Not Configured</div>
-                <div class="notice" id="val-safety-meta">Static IP: 130.210.26.32 • Default Switch: OFF</div>
-                <div class="notice" id="val-contract-meta">Expiry: -- • Lot Size: --</div>
+                <div class="notice" id="val-safety-meta">Broker: Angel One SmartAPI • Checking...</div>
             </div>
         </div>
     </div>
@@ -210,23 +209,23 @@
     <!-- PART 2: PF9_4 DETAILS, LIVE TRADES & LOGS                          -->
     <!-- =================================================================== -->
     <div class="card" style="margin-bottom: 22px; border: 1.5px solid rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.03);">
-        <div class="card-title" style="color: #34d399; margin-bottom: 12px;">Part 2 • PF9_4 Strategy — Details, Live Trades &amp; Logs</div>
+        <div class="card-title" style="color: #34d399; margin-bottom: 12px;">Part 2 • PF9_4 Strategy — Details, Trades &amp; Logs</div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px;">
             <div class="card">
-                <div class="card-title">PF9_4 LIVE Closed P&L</div>
-                <div class="big-val" id="val-live-pnl">₹0.00</div>
-                <div class="notice" id="val-live-meta">Trades: 0 • Status: Active</div>
-            </div>
-            <div class="card">
-                <div class="card-title">PF9_4 PAPER Closed P&L</div>
-                <div class="big-val" id="val-paper-pnl">₹0.00</div>
-                <div class="notice" id="val-paper-meta">Trades: 0 • Status: Active</div>
+                <div class="card-title">PF9_4 P&amp;L</div>
+                <div class="big-val" id="val-pf-pnl">₹0.00</div>
+                <div class="notice" id="val-pf-meta">Trades: 0 • Status: Active</div>
             </div>
             <div class="card">
                 <div class="card-title">HMM Current Regime (7-State Causal)</div>
                 <div class="big-val" id="val-regime" style="font-size: 17px; color: var(--blue);">Not Warmed Up</div>
                 <div class="notice" id="val-regime-meta">Run warm-up or wait for 5m close</div>
+            </div>
+            <div class="card">
+                <div class="card-title">PF9_4 Angel One Execution &amp; Expiry</div>
+                <div class="big-val" id="val-pf-exec" style="font-size: 16px; color: var(--amber);">Live Execution: OFF</div>
+                <div class="notice" id="val-contract-meta">Selected Expiry: -- • Lot Size: --</div>
             </div>
         </div>
 
@@ -279,16 +278,11 @@
             <span id="shortom-mode-badge" class="badge badge-paper">SHORTOM PAPER</span>
         </div>
 
-        <div class="grid-4" style="margin-bottom: 14px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px;">
             <div class="card">
-                <div class="card-title">Shortom LIVE Closed P&amp;L</div>
-                <div class="big-val" id="val-sh-live-pnl">₹0.00</div>
-                <div class="notice" id="val-sh-live-meta">Trades: 0</div>
-            </div>
-            <div class="card">
-                <div class="card-title">Shortom PAPER Closed P&amp;L</div>
-                <div class="big-val" id="val-sh-paper-pnl">₹0.00</div>
-                <div class="notice" id="val-sh-paper-meta">Trades: 0</div>
+                <div class="card-title">Shortom P&amp;L</div>
+                <div class="big-val" id="val-sh-pnl">₹0.00</div>
+                <div class="notice" id="val-sh-meta">Trades: 0</div>
             </div>
             <div class="card">
                 <div class="card-title">Today's CPR Width %</div>
@@ -296,9 +290,9 @@
                 <div class="notice" id="val-sh-cpr-meta">Prev Day H/L/C: --</div>
             </div>
             <div class="card">
-                <div class="card-title">Shortom Rule Status</div>
-                <div class="big-val" id="val-sh-rule" style="font-size: 16px; color: var(--amber);">Waiting</div>
-                <div class="notice" id="val-sh-rule-meta">Threshold &gt; 0.11% • Entry 09:15:05 • EOD 15:25</div>
+                <div class="card-title">Shortom Angel One Execution &amp; Expiry</div>
+                <div class="big-val" id="val-sh-exec" style="font-size: 16px; color: var(--amber);">Live Execution: OFF</div>
+                <div class="notice" id="val-sh-expiry-meta">Selected Expiry: -- • Lot Size: --</div>
             </div>
         </div>
 
@@ -373,15 +367,15 @@
 
             const liveSt = (d.daily_pnl && d.daily_pnl.LIVE) || { closed_pnl: 0, trades_count: 0, is_blocked: false, limit_hit_reason: '' };
             const paperSt = (d.daily_pnl && d.daily_pnl.PAPER) || { closed_pnl: 0, trades_count: 0, is_blocked: false, limit_hit_reason: '' };
-            const lpEl = document.getElementById('val-live-pnl');
-            lpEl.textContent = '₹' + Number(liveSt.closed_pnl || 0).toFixed(2);
-            lpEl.className = 'big-val ' + (liveSt.closed_pnl >= 0 ? 'pos' : 'neg');
-            document.getElementById('val-live-meta').textContent = `Trades: ${liveSt.trades_count} • ${liveSt.is_blocked ? ('BLOCKED: ' + liveSt.limit_hit_reason) : 'Active'}`;
-
-            const ppEl = document.getElementById('val-paper-pnl');
-            ppEl.textContent = '₹' + Number(paperSt.closed_pnl || 0).toFixed(2);
-            ppEl.className = 'big-val ' + (paperSt.closed_pnl >= 0 ? 'pos' : 'neg');
-            document.getElementById('val-paper-meta').textContent = `Trades: ${paperSt.trades_count} • ${paperSt.is_blocked ? ('BLOCKED: ' + paperSt.limit_hit_reason) : 'Active'}`;
+            const pfTotalPnl = Number(liveSt.closed_pnl || 0) + Number(paperSt.closed_pnl || 0);
+            const pfTotalTrades = Number(liveSt.trades_count || 0) + Number(paperSt.trades_count || 0);
+            const pfEl = document.getElementById('val-pf-pnl');
+            if (pfEl) {
+                pfEl.textContent = '₹' + pfTotalPnl.toFixed(2);
+                pfEl.className = 'big-val ' + (pfTotalPnl >= 0 ? 'pos' : 'neg');
+                const blkTxt = (liveSt.is_blocked ? ('BLOCKED: ' + liveSt.limit_hit_reason) : (paperSt.is_blocked ? ('BLOCKED: ' + paperSt.limit_hit_reason) : 'Active'));
+                document.getElementById('val-pf-meta').textContent = `Trades: ${pfTotalTrades} • Status: ${blkTxt}`;
+            }
 
             const hmm = d.hmm_status || {};
             const regEl = document.getElementById('val-regime');
@@ -401,10 +395,15 @@
             gEl.textContent = d.angel_configured ? 'Angel One API Ready' : 'Keys Not Configured';
             gEl.style.color = d.angel_configured ? 'var(--green)' : 'var(--amber)';
             document.getElementById('val-safety-meta').textContent = `Broker: Angel One SmartAPI • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
+            const pfExecEl = document.getElementById('val-pf-exec');
+            if (pfExecEl) {
+                pfExecEl.textContent = d.live_trading_on ? 'Angel One Live Execution: ON' : 'Angel One Live Execution: OFF';
+                pfExecEl.style.color = d.live_trading_on ? 'var(--green)' : 'var(--amber)';
+            }
             const cs = d.contract_status || {};
             const expTxt = cs.next_expiry ? `${cs.next_expiry} (Lot ${cs.verified_lot_size || '--'})` : (cs.loaded ? 'No Expiry' : 'Masters Not Loaded');
             const holTxt = cs.is_holiday ? ` • HOLIDAY (${cs.holiday_name})` : '';
-            document.getElementById('val-contract-meta').textContent = `Next Expiry: ${expTxt}${holTxt}`;
+            document.getElementById('val-contract-meta').textContent = `Selected Expiry: ${expTxt}${holTxt}`;
 
             const s = d.settings || {};
             if (document.activeElement.tagName !== 'INPUT') {
@@ -614,31 +613,32 @@
                 const sum = d.pnl_summary || {};
                 const liveSum = sum.LIVE || { closed_pnl: 0, trades_count: 0 };
                 const papSum = sum.PAPER || { closed_pnl: 0, trades_count: 0 };
+                const shTotalPnl = Number(liveSum.closed_pnl || 0) + Number(papSum.closed_pnl || 0);
+                const shTotalTrades = Number(liveSum.trades_count || 0) + Number(papSum.trades_count || 0);
 
-                const lpEl = document.getElementById('val-sh-live-pnl');
-                lpEl.textContent = '₹' + Number(liveSum.closed_pnl || 0).toFixed(2);
-                lpEl.className = 'big-val ' + (liveSum.closed_pnl >= 0 ? 'pos' : 'neg');
-                document.getElementById('val-sh-live-meta').textContent = `Trades: ${liveSum.trades_count}`;
+                const shEl = document.getElementById('val-sh-pnl');
+                if (shEl) {
+                    shEl.textContent = '₹' + shTotalPnl.toFixed(2);
+                    shEl.className = 'big-val ' + (shTotalPnl >= 0 ? 'pos' : 'neg');
+                    document.getElementById('val-sh-meta').textContent = `Trades: ${shTotalTrades}`;
+                }
 
-                const ppEl = document.getElementById('val-sh-paper-pnl');
-                ppEl.textContent = '₹' + Number(papSum.closed_pnl || 0).toFixed(2);
-                ppEl.className = 'big-val ' + (papSum.closed_pnl >= 0 ? 'pos' : 'neg');
-                document.getElementById('val-sh-paper-meta').textContent = `Trades: ${papSum.trades_count}`;
+                const shExecEl = document.getElementById('val-sh-exec');
+                if (shExecEl) {
+                    shExecEl.textContent = d.shortom_live_on ? 'Angel One Live Execution: ON' : 'Angel One Live Execution: OFF';
+                    shExecEl.style.color = d.shortom_live_on ? 'var(--green)' : 'var(--amber)';
+                }
+                const shExpMeta = document.getElementById('val-sh-expiry-meta');
+                if (shExpMeta) {
+                    const expStr = d.selected_expiry ? `${d.selected_expiry} (Lot ${d.lot_size || 65})` : 'Masters Not Loaded';
+                    shExpMeta.textContent = `Selected Expiry: ${expStr}`;
+                }
 
                 const cpr = d.today_cpr;
-                const thresh = Number(s.cpr_threshold_pct ?? 0.11);
                 if (cpr) {
                     const pct = Number(cpr.cpr_pct || 0);
                     document.getElementById('val-sh-cpr').textContent = pct.toFixed(4) + '%';
                     document.getElementById('val-sh-cpr-meta').textContent = `Prev (${cpr.prev_date || ''}) H:${cpr.prev_high} L:${cpr.prev_low} C:${cpr.prev_close}`;
-                    const ruleEl = document.getElementById('val-sh-rule');
-                    if (pct > thresh) {
-                        ruleEl.textContent = 'ENTER (> ' + thresh + '%)';
-                        ruleEl.style.color = 'var(--green)';
-                    } else {
-                        ruleEl.textContent = 'SKIP (<= ' + thresh + '%)';
-                        ruleEl.style.color = 'var(--amber)';
-                    }
                 }
 
                 const trades = d.recent_trades || [];
@@ -753,33 +753,34 @@
         function updateCombinedTotals() {
             const pfLive = Number(currentState?.daily_pnl?.LIVE?.closed_pnl || 0);
             const pfPaper = Number(currentState?.daily_pnl?.PAPER?.closed_pnl || 0);
+            const pfTrades = Number(currentState?.daily_pnl?.LIVE?.trades_count || 0) + Number(currentState?.daily_pnl?.PAPER?.trades_count || 0);
             const pfTotal = pfLive + pfPaper;
 
             const shLive = Number(shortomState?.pnl_summary?.LIVE?.closed_pnl || 0);
             const shPaper = Number(shortomState?.pnl_summary?.PAPER?.closed_pnl || 0);
+            const shTrades = Number(shortomState?.pnl_summary?.LIVE?.trades_count || 0) + Number(shortomState?.pnl_summary?.PAPER?.trades_count || 0);
             const shTotal = shLive + shPaper;
 
-            const grandLive = pfLive + shLive;
-            const grandPaper = pfPaper + shPaper;
             const grandTotal = pfTotal + shTotal;
+            const grandTrades = pfTrades + shTrades;
 
             const pfEl = document.getElementById('val-sum-pf-total');
             if (pfEl) {
                 pfEl.textContent = '₹' + pfTotal.toFixed(2);
                 pfEl.className = 'big-val ' + (pfTotal >= 0 ? 'pos' : 'neg');
-                document.getElementById('val-sum-pf-meta').textContent = `LIVE: ₹${pfLive.toFixed(2)} • PAPER: ₹${pfPaper.toFixed(2)}`;
+                document.getElementById('val-sum-pf-meta').textContent = `Trades: ${pfTrades}`;
             }
             const shEl = document.getElementById('val-sum-sh-total');
             if (shEl) {
                 shEl.textContent = '₹' + shTotal.toFixed(2);
                 shEl.className = 'big-val ' + (shTotal >= 0 ? 'pos' : 'neg');
-                document.getElementById('val-sum-sh-meta').textContent = `LIVE: ₹${shLive.toFixed(2)} • PAPER: ₹${shPaper.toFixed(2)}`;
+                document.getElementById('val-sum-sh-meta').textContent = `Trades: ${shTrades}`;
             }
             const grEl = document.getElementById('val-sum-grand-total');
             if (grEl) {
                 grEl.textContent = '₹' + grandTotal.toFixed(2);
                 grEl.className = 'big-val ' + (grandTotal >= 0 ? 'pos' : 'neg');
-                document.getElementById('val-sum-grand-meta').textContent = `LIVE: ₹${grandLive.toFixed(2)} • PAPER: ₹${grandPaper.toFixed(2)}`;
+                document.getElementById('val-sum-grand-meta').textContent = `Total Trades: ${grandTrades}`;
             }
         }
 
