@@ -315,11 +315,20 @@ class ShortomManager:
                 })
                 return
 
-            # Enter SELL ATM CE + SELL ATM PE
+            # Enter SELL ATM CE + SELL ATM PE (nearest expiry >= today, inclusive of expiry day)
             self.mapper.prepare_daily_chain(now_ist.date())
             atm_strike = compute_atm_strike(spot_price, step=50)
-            ce_con = self.mapper.resolve_contract(spot_price, "CE", as_of_date=now_ist.date(), strike_override=atm_strike)
-            pe_con = self.mapper.resolve_contract(spot_price, "PE", as_of_date=now_ist.date(), strike_override=atm_strike)
+            try:
+                ce_con = self.mapper.resolve_nearest_expiry_contract(
+                    spot_price, "CE", as_of_date=now_ist.date(), strike_override=atm_strike
+                )
+                pe_con = self.mapper.resolve_nearest_expiry_contract(
+                    spot_price, "PE", as_of_date=now_ist.date(), strike_override=atm_strike
+                )
+            except Exception as ex_con:
+                ce_con = None
+                pe_con = None
+                logger.warning("Shortom contract resolution error: %s", ex_con)
             if not ce_con or not pe_con:
                 self.db.log_shortom_signal({
                     "date": today_str, "time": time_str,

@@ -535,6 +535,50 @@ class ContractMapper:
                 source=self.source,
             )
 
+    def resolve_nearest_expiry_contract(
+        self,
+        spot_price: float,
+        direction: str,
+        as_of_date: Optional[date] = None,
+        strike_override: Optional[int] = None,
+    ) -> MatchedOptionContract:
+        """
+        Resolves the ATM option contract for the NEAREST expiry >= today (INCLUSIVE of today
+        if today is expiry day). Used exclusively by Shortom.
+        """
+        with self._lock:
+            today = as_of_date or datetime.now(IST).date()
+            if self.angel_df is None or self.angel_df.empty:
+                if not self.refresh_instruments(force=False):
+                    raise RuntimeError(f"Angel One instrument master unavailable: {self.last_error}")
+
+            avail = sorted(e for e in self.get_available_expiries() if e >= today)
+            if not avail:
+                raise RuntimeError(f"No NIFTY expiry found >= {today.isoformat()}")
+            nearest_exp_str = avail[0].isoformat()
+            strike = int(strike_override) if strike_override is not None else compute_atm_strike(spot_price)
+            opt_type = normalize_option_type(direction)
+
+            a_sub = self.angel_df[
+                (self.angel_df["expiry_date"] == nearest_exp_str)
+                & (self.angel_df["strike"] == strike)
+                & (self.angel_df["option_type"] == opt_type)
+            ]
+            if a_sub.empty:
+                raise RuntimeError(f"Contract unavailable for {nearest_exp_str} {strike} {opt_type}")
+            a_row = a_sub.iloc[0]
+            tick = float(a_row.get("tick_size", 0.05) or 0.05)
+            return MatchedOptionContract(
+                expiry_date=nearest_exp_str,
+                strike=strike,
+                option_type=opt_type,
+                lot_size=int(a_row["lot_size"]),
+                tick_size=tick if tick > 0 else 0.05,
+                angel_symbol=str(a_row["angel_symbol"]),
+                angel_token=str(a_row["angel_token"]),
+                source=self.source,
+            )
+
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
             today = datetime.now(IST).date()

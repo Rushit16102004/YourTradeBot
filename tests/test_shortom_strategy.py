@@ -10,7 +10,7 @@ import pandas as pd
 import pytz
 
 from live_execution.angel_executor import OrderResult
-from live_execution.contract_mapper import MatchedOptionContract
+from live_execution.contract_mapper import ContractMapper, MatchedOptionContract
 from live_execution.db import LiveExecDB
 from live_execution.shortom_manager import (
     ShortomManager,
@@ -76,7 +76,7 @@ def test_shortom_enter_paper_and_hit_combined_sl_and_independent_switches(tmp_pa
 
     mapper = MagicMock()
     mapper.is_market_holiday.return_value = (False, "")
-    mapper.resolve_contract.side_effect = [
+    mapper.resolve_nearest_expiry_contract.side_effect = [
         MatchedOptionContract("2026-12-24", 24500, "CE", 65, 0.05, "NIFTY24DEC24500CE", "101", "live_master"),
         MatchedOptionContract("2026-12-24", 24500, "PE", 65, 0.05, "NIFTY24DEC24500PE", "102", "live_master"),
     ]
@@ -110,7 +110,7 @@ def test_shortom_live_leg2_fail_rolls_back_leg1(tmp_path: Path):
 
     mapper = MagicMock()
     mapper.is_market_holiday.return_value = (False, "")
-    mapper.resolve_contract.side_effect = [
+    mapper.resolve_nearest_expiry_contract.side_effect = [
         MatchedOptionContract("2026-12-24", 24500, "CE", 65, 0.05, "NIFTY24DEC24500CE", "101", "live_master"),
         MatchedOptionContract("2026-12-24", 24500, "PE", 65, 0.05, "NIFTY24DEC24500PE", "102", "live_master"),
     ]
@@ -133,3 +133,22 @@ def test_shortom_live_leg2_fail_rolls_back_leg1(tmp_path: Path):
     # 3rd call must be BUY back of CE leg
     assert executor.place_market_order.call_args_list[2].args[4] == "BUY"
     assert db.get_shortom_signals()[0]["action"] == "ROLLED_BACK"
+
+
+def test_shortom_nearest_expiry_includes_today_expiry(tmp_path: Path):
+    cm = ContractMapper(cache_dir=tmp_path)
+    df_angel = pd.DataFrame([
+        {"expiry_date": "2026-12-22", "strike": 24500, "option_type": "CE", "lot_size": 65, "tick_size": 0.05, "angel_symbol": "NIFTY22DEC2624500CE", "angel_token": "201"},
+        {"expiry_date": "2026-12-22", "strike": 24500, "option_type": "PE", "lot_size": 65, "tick_size": 0.05, "angel_symbol": "NIFTY22DEC2624500PE", "angel_token": "202"},
+        {"expiry_date": "2026-12-29", "strike": 24500, "option_type": "CE", "lot_size": 65, "tick_size": 0.05, "angel_symbol": "NIFTY29DEC2624500CE", "angel_token": "301"},
+        {"expiry_date": "2026-12-29", "strike": 24500, "option_type": "PE", "lot_size": 65, "tick_size": 0.05, "angel_symbol": "NIFTY29DEC2624500PE", "angel_token": "302"},
+    ])
+    cm.load_from_dataframes(df_angel, df_angel.copy())
+    # On expiry day (Tuesday 2026-12-22): Shortom MUST pick 2026-12-22 (NOT 2026-12-29)
+    ce = cm.resolve_nearest_expiry_contract(24512.0, "CE", as_of_date=date(2026, 12, 22))
+    assert ce.expiry_date == "2026-12-22"
+    assert ce.strike == 24500
+    assert ce.angel_symbol == "NIFTY22DEC2624500CE"
+    # While PF9_4 resolve_contract on Tuesday 2026-12-22 MUST still pick 2026-12-29
+    pf_ce = cm.resolve_contract(24512.0, "CE", as_of_date=date(2026, 12, 22))
+    assert pf_ce.expiry_date == "2026-12-29"
