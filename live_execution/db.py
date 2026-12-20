@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
 
-from live_execution.config import CSV_DIR, DB_PATH, DEFAULT_SETTINGS
+from live_execution.config import CSV_DIR, DB_PATH, DEFAULT_SETTINGS, SHORTOM_DEFAULT_SETTINGS
 
 logger = logging.getLogger("LiveExecDB")
 IST = pytz.timezone("Asia/Kolkata")
@@ -97,6 +97,10 @@ class LiveExecDB:
         # Runtime switch ALWAYS resets to OFF on server startup / restart and every new IST day!
         self._live_trading_on: bool = False
         self._live_switch_date: str = _today_ist_str()
+
+        # Independent Shortom runtime switch (resets to OFF on startup and every new IST day)
+        self._shortom_live_on: bool = False
+        self._shortom_switch_date: str = _today_ist_str()
 
         self._init_schema()
         self._seed_default_settings()
@@ -200,6 +204,72 @@ class LiveExecDB:
                         status TEXT NOT NULL,
                         created_at TEXT NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS shortom_settings (
+                        key TEXT PRIMARY KEY,
+                        value_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS shortom_trades (
+                        trade_id TEXT PRIMARY KEY,
+                        date TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        strike REAL NOT NULL,
+                        expiry TEXT NOT NULL,
+                        lots INTEGER NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        ce_symbol TEXT NOT NULL,
+                        ce_token TEXT DEFAULT '',
+                        pe_symbol TEXT NOT NULL,
+                        pe_token TEXT DEFAULT '',
+                        ce_entry_premium REAL NOT NULL,
+                        pe_entry_premium REAL NOT NULL,
+                        ce_exit_premium REAL DEFAULT 0.0,
+                        pe_exit_premium REAL DEFAULT 0.0,
+                        ce_order_ids TEXT DEFAULT '',
+                        pe_order_ids TEXT DEFAULT '',
+                        cpr_pct REAL DEFAULT 0.0,
+                        cpr_width REAL DEFAULT 0.0,
+                        prev_high REAL DEFAULT 0.0,
+                        prev_low REAL DEFAULT 0.0,
+                        prev_close REAL DEFAULT 0.0,
+                        combined_sl_rupees REAL NOT NULL,
+                        gross_pnl REAL DEFAULT 0.0,
+                        charges REAL DEFAULT 0.0,
+                        net_pnl REAL DEFAULT 0.0,
+                        signal_time TEXT NOT NULL,
+                        entry_time TEXT DEFAULT '',
+                        exit_time TEXT DEFAULT '',
+                        exit_reason TEXT DEFAULT '',
+                        meta_json TEXT DEFAULT '{}',
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_shortom_trades_date ON shortom_trades(date, mode);
+                    CREATE INDEX IF NOT EXISTS idx_shortom_trades_status ON shortom_trades(status);
+
+                    CREATE TABLE IF NOT EXISTS shortom_signals (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        date TEXT NOT NULL,
+                        time TEXT NOT NULL,
+                        prev_high REAL NOT NULL,
+                        prev_low REAL NOT NULL,
+                        prev_close REAL NOT NULL,
+                        pp REAL NOT NULL,
+                        bc REAL NOT NULL,
+                        tc REAL NOT NULL,
+                        cpr_width REAL NOT NULL,
+                        cpr_pct REAL NOT NULL,
+                        threshold_pct REAL NOT NULL,
+                        nifty_price REAL NOT NULL,
+                        switch_status TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        reason TEXT DEFAULT '',
+                        linked_trade_id TEXT DEFAULT '',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_shortom_signals_date ON shortom_signals(date);
                     """
                 )
 
@@ -210,6 +280,11 @@ class LiveExecDB:
                 for k, v in DEFAULT_SETTINGS.items():
                     conn.execute(
                         "INSERT OR IGNORE INTO auto_trade_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+                        (k, json.dumps(v), now_str),
+                    )
+                for k, v in SHORTOM_DEFAULT_SETTINGS.items():
+                    conn.execute(
+                        "INSERT OR IGNORE INTO shortom_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
                         (k, json.dumps(v), now_str),
                     )
                 # One-time migration from legacy option-rupee defaults (9000/6000/3000/2500) to PF9_4 spot points
@@ -667,4 +742,250 @@ class LiveExecDB:
         writer.writeheader()
         for r in reversed(rows):
             writer.writerow({col: r.get(col, "") for col in SIGNAL_CSV_COLUMNS})
+        return buf.getvalue()
+
+    # =========================================================================
+    # SHORTOM ISOLATED DB METHODS (Separate Settings, Switch, Trades & Signals)
+    # =========================================================================
+
+    def is_shortom_live_enabled(self) -> bool:
+        with self._lock:
+            today = _today_ist_str()
+            if today != self._shortom_switch_date:
+                self._shortom_live_on = False
+                self._shortom_switch_date = today
+            return bool(self._shortom_live_on)
+
+    def set_shortom_live_enabled(self, enabled: bool) -> bool:
+        with self._lock:
+            self._shortom_switch_date = _today_ist_str()
+            self._shortom_live_on = bool(enabled)
+            return self._shortom_live_on
+
+    def get_shortom_settings(self) -> Dict[str, Any]:
+        res = dict(SHORTOM_DEFAULT_SETTINGS)
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute("SELECT key, value_json FROM shortom_settings").fetchall()
+                for r in rows:
+                    try:
+                        res[r["key"]] = json.loads(r["value_json"])
+                    except Exception:
+                        pass
+        return res
+
+    def update_shortom_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        now_str = _now_ist().isoformat()
+        allowed = set(SHORTOM_DEFAULT_SETTINGS.keys())
+        with self._lock:
+            with self._connect() as conn:
+                for k, v in updates.items():
+                    if k in allowed:
+                        conn.execute(
+                            "INSERT INTO shortom_settings (key, value_json, updated_at) VALUES (?, ?, ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+                            (k, json.dumps(v), now_str),
+                        )
+        return self.get_shortom_settings()
+
+    def reset_shortom_settings(self) -> Dict[str, Any]:
+        now_str = _now_ist().isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                for k, v in SHORTOM_DEFAULT_SETTINGS.items():
+                    conn.execute(
+                        "INSERT INTO shortom_settings (key, value_json, updated_at) VALUES (?, ?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+                        (k, json.dumps(v), now_str),
+                    )
+        return self.get_shortom_settings()
+
+    def insert_shortom_trade(self, t: Dict[str, Any]) -> None:
+        now_str = _now_ist().isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO shortom_trades (
+                        trade_id, date, mode, status, strike, expiry, lots, quantity,
+                        ce_symbol, ce_token, pe_symbol, pe_token,
+                        ce_entry_premium, pe_entry_premium, ce_exit_premium, pe_exit_premium,
+                        ce_order_ids, pe_order_ids,
+                        cpr_pct, cpr_width, prev_high, prev_low, prev_close,
+                        combined_sl_rupees, gross_pnl, charges, net_pnl,
+                        signal_time, entry_time, exit_time, exit_reason, meta_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        t["trade_id"], t["date"], t["mode"], t["status"],
+                        float(t["strike"]), t["expiry"], int(t["lots"]), int(t["quantity"]),
+                        t["ce_symbol"], t.get("ce_token", ""), t["pe_symbol"], t.get("pe_token", ""),
+                        float(t["ce_entry_premium"]), float(t["pe_entry_premium"]),
+                        float(t.get("ce_exit_premium", 0.0)), float(t.get("pe_exit_premium", 0.0)),
+                        t.get("ce_order_ids", ""), t.get("pe_order_ids", ""),
+                        float(t.get("cpr_pct", 0.0)), float(t.get("cpr_width", 0.0)),
+                        float(t.get("prev_high", 0.0)), float(t.get("prev_low", 0.0)), float(t.get("prev_close", 0.0)),
+                        float(t["combined_sl_rupees"]),
+                        float(t.get("gross_pnl", 0.0)), float(t.get("charges", 0.0)), float(t.get("net_pnl", 0.0)),
+                        t["signal_time"], t.get("entry_time", ""), t.get("exit_time", ""),
+                        t.get("exit_reason", ""), json.dumps(t.get("meta", {})), now_str,
+                    ),
+                )
+
+    def update_shortom_trade(self, trade_id: str, updates: Dict[str, Any]) -> None:
+        if not updates:
+            return
+        now_str = _now_ist().isoformat()
+        allowed = {
+            "status", "ce_exit_premium", "pe_exit_premium", "ce_order_ids", "pe_order_ids",
+            "gross_pnl", "charges", "net_pnl", "exit_time", "exit_reason", "meta_json",
+        }
+        cols, vals = [], []
+        for k, v in updates.items():
+            if k in allowed:
+                cols.append(f"{k}=?")
+                vals.append(v)
+        if not cols:
+            return
+        cols.append("updated_at=?")
+        vals.append(now_str)
+        vals.append(trade_id)
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(f"UPDATE shortom_trades SET {', '.join(cols)} WHERE trade_id=?", vals)
+
+    def get_shortom_open_trades(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM shortom_trades WHERE status='OPEN' ORDER BY entry_time DESC"
+                ).fetchall()
+                return [dict(r) for r in rows]
+
+    def get_shortom_trades(
+        self,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                q = "SELECT * FROM shortom_trades WHERE 1=1"
+                params: List[Any] = []
+                if date_from:
+                    q += " AND date >= ?"
+                    params.append(date_from)
+                if date_to:
+                    q += " AND date <= ?"
+                    params.append(date_to)
+                q += " ORDER BY entry_time DESC, rowid DESC LIMIT ?"
+                params.append(int(limit))
+                rows = conn.execute(q, params).fetchall()
+                return [dict(r) for r in rows]
+
+    def get_shortom_closed_pnl_summary(self, date_str: str) -> Dict[str, Dict[str, Any]]:
+        out = {
+            "LIVE": {"closed_pnl": 0.0, "trades_count": 0},
+            "PAPER": {"closed_pnl": 0.0, "trades_count": 0},
+        }
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT mode, COUNT(*) AS cnt, COALESCE(SUM(net_pnl), 0.0) AS pnl "
+                    "FROM shortom_trades WHERE date=? AND status='CLOSED' GROUP BY mode",
+                    (date_str,),
+                ).fetchall()
+                for r in rows:
+                    m = str(r["mode"]).upper()
+                    if m in out:
+                        out[m] = {"closed_pnl": round(float(r["pnl"]), 2), "trades_count": int(r["cnt"])}
+        return out
+
+    def has_shortom_signal_today(self, date_str: str) -> bool:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT 1 FROM shortom_signals WHERE date=? LIMIT 1",
+                    (date_str,),
+                ).fetchone()
+                if row:
+                    return True
+                row2 = conn.execute(
+                    "SELECT 1 FROM shortom_trades WHERE date=? LIMIT 1",
+                    (date_str,),
+                ).fetchone()
+                return bool(row2)
+
+    def log_shortom_signal(self, s: Dict[str, Any]) -> None:
+        now_str = _now_ist().isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO shortom_signals (
+                        date, time, prev_high, prev_low, prev_close,
+                        pp, bc, tc, cpr_width, cpr_pct, threshold_pct,
+                        nifty_price, switch_status, action, reason, linked_trade_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        s["date"], s["time"],
+                        float(s["prev_high"]), float(s["prev_low"]), float(s["prev_close"]),
+                        float(s["pp"]), float(s["bc"]), float(s["tc"]),
+                        float(s["cpr_width"]), float(s["cpr_pct"]), float(s["threshold_pct"]),
+                        float(s["nifty_price"]), s["switch_status"], s["action"],
+                        s.get("reason", ""), s.get("linked_trade_id", ""), now_str,
+                    ),
+                )
+
+    def get_shortom_signals(
+        self,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                q = "SELECT * FROM shortom_signals WHERE 1=1"
+                params: List[Any] = []
+                if date_from:
+                    q += " AND date >= ?"
+                    params.append(date_from)
+                if date_to:
+                    q += " AND date <= ?"
+                    params.append(date_to)
+                q += " ORDER BY id DESC LIMIT ?"
+                params.append(int(limit))
+                rows = conn.execute(q, params).fetchall()
+                return [dict(r) for r in rows]
+
+    def export_shortom_trades_csv_text(self, date_from: str, date_to: str) -> str:
+        cols = [
+            "date", "mode", "trade_id", "status", "strike", "expiry", "lots", "quantity",
+            "ce_symbol", "pe_symbol", "ce_entry_premium", "pe_entry_premium",
+            "ce_exit_premium", "pe_exit_premium", "cpr_pct", "cpr_width",
+            "combined_sl_rupees", "gross_pnl", "charges", "net_pnl",
+            "signal_time", "entry_time", "exit_time", "exit_reason",
+            "ce_order_ids", "pe_order_ids",
+        ]
+        rows = self.get_shortom_trades(date_from=date_from, date_to=date_to, limit=20000)
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=cols)
+        writer.writeheader()
+        for r in reversed(rows):
+            writer.writerow({c: r.get(c, "") for c in cols})
+        return buf.getvalue()
+
+    def export_shortom_signals_csv_text(self, date_from: str, date_to: str) -> str:
+        cols = [
+            "date", "time", "prev_high", "prev_low", "prev_close",
+            "pp", "bc", "tc", "cpr_width", "cpr_pct", "threshold_pct",
+            "nifty_price", "switch_status", "action", "reason", "linked_trade_id",
+        ]
+        rows = self.get_shortom_signals(date_from=date_from, date_to=date_to, limit=50000)
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=cols)
+        writer.writeheader()
+        for r in reversed(rows):
+            writer.writerow({c: r.get(c, "") for c in cols})
         return buf.getvalue()

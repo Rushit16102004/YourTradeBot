@@ -16,6 +16,7 @@ from live_execution.config import DEFAULT_SETTINGS, TEMPLATES_DIR, AngelExecConf
 from live_execution.contract_mapper import ContractMapper
 from live_execution.db import LiveExecDB
 from live_execution.hmm_regime_engine import HMMRegimeEngine
+from live_execution.shortom_manager import ShortomManager
 from live_execution.trade_manager import AutoTradeManager
 
 logger = logging.getLogger("LiveExecRouter")
@@ -430,6 +431,151 @@ async def download_signals_csv(
 
     csv_text = db.export_signals_csv_text(d1, d2)
     fname = f"option_signals_{d1}.csv" if d1 == d2 else f"option_signals_{d1}_to_{d2}.csv"
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+# =============================================================================
+# SHORTOM ISOLATED API ENDPOINTS (Admin-Only)
+# =============================================================================
+
+@router.get("/api/auto-trade/shortom/state")
+async def get_shortom_state(request: Request):
+    """Returns isolated Shortom strategy state, settings, CPR preview, and trades."""
+    _extract_admin_user(request)
+    return JSONResponse(ShortomManager.get_instance().get_dashboard_state())
+
+
+@router.post("/api/auto-trade/shortom/live-switch")
+async def toggle_shortom_live_switch(request: Request):
+    """Toggles Shortom Live Trading: ON / OFF independently of PF9_4."""
+    _extract_admin_user(request)
+    body = await request.json()
+    enabled = bool(body.get("enabled", False))
+    confirmed = bool(body.get("confirmed", False))
+    if enabled and not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation is required before turning Shortom Live Trading ON.",
+        )
+    db = LiveExecDB.get_instance()
+    new_state = db.set_shortom_live_enabled(enabled)
+    return JSONResponse({"shortom_live_on": new_state})
+
+
+@router.post("/api/auto-trade/shortom/settings")
+async def save_shortom_settings(request: Request):
+    """Updates Shortom strategy settings (no daily limits)."""
+    _extract_admin_user(request)
+    body = await request.json()
+    updates: Dict[str, Any] = {}
+    if "lots" in body:
+        updates["lots"] = max(1, min(50, int(body["lots"])))
+    if "cpr_threshold_pct" in body:
+        updates["cpr_threshold_pct"] = max(0.0, float(body["cpr_threshold_pct"]))
+    if "combined_sl_rupees" in body:
+        updates["combined_sl_rupees"] = max(100.0, float(body["combined_sl_rupees"]))
+    for tk in ("entry_start_time", "entry_end_time", "force_exit_time"):
+        if tk in body and isinstance(body[tk], str) and ":" in body[tk]:
+            updates[tk] = body[tk].strip()
+    if "paused" in body:
+        updates["paused"] = bool(body["paused"])
+    if "emergency_stopped" in body:
+        updates["emergency_stopped"] = bool(body["emergency_stopped"])
+
+    saved = LiveExecDB.get_instance().update_shortom_settings(updates)
+    return JSONResponse({"status": "saved", "settings": saved})
+
+
+@router.post("/api/auto-trade/shortom/settings/reset")
+async def reset_shortom_settings(request: Request):
+    """Resets Shortom settings to defaults."""
+    _extract_admin_user(request)
+    saved = LiveExecDB.get_instance().reset_shortom_settings()
+    return JSONResponse({"status": "reset", "settings": saved})
+
+
+@router.post("/api/auto-trade/shortom/pause")
+async def toggle_shortom_pause(request: Request):
+    """Pauses or resumes Shortom daily entries."""
+    _extract_admin_user(request)
+    body = await request.json()
+    paused = bool(body.get("paused", False))
+    updates: Dict[str, Any] = {"paused": paused}
+    if not paused:
+        updates["emergency_stopped"] = False
+    saved = LiveExecDB.get_instance().update_shortom_settings(updates)
+    return JSONResponse({"status": "ok", "settings": saved})
+
+
+@router.post("/api/auto-trade/shortom/emergency-stop")
+async def trigger_shortom_emergency_stop(request: Request):
+    """Turns Shortom Live OFF, pauses Shortom, and closes any open Shortom straddle."""
+    _extract_admin_user(request)
+    closed = ShortomManager.get_instance().emergency_stop_all()
+    return JSONResponse({"status": "stopped", "closed_count": closed})
+
+
+@router.post("/api/auto-trade/shortom/close-trade/{trade_id}")
+async def close_shortom_trade(trade_id: str, request: Request):
+    """Manually closes an open Shortom straddle."""
+    _extract_admin_user(request)
+    closed = ShortomManager.get_instance().manual_close_trade(trade_id, reason="MANUAL_CLOSE")
+    if not closed:
+        raise HTTPException(status_code=404, detail="Open Shortom trade not found")
+    return JSONResponse({"status": "closed", "trade": closed})
+
+
+@router.get("/api/auto-trade/shortom/download/transactions")
+async def download_shortom_transactions_csv(
+    request: Request,
+    date: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+):
+    """Downloads Shortom Transactions CSV for today, single date, or date range (Admin-Only)."""
+    _extract_admin_user(request)
+    today = _today_ist()
+    if date:
+        d1 = _validate_date_str(date, today)
+        d2 = d1
+    else:
+        d1 = _validate_date_str(date_from, today)
+        d2 = _validate_date_str(date_to, d1)
+    if d2 < d1:
+        d1, d2 = d2, d1
+    csv_text = LiveExecDB.get_instance().export_shortom_trades_csv_text(d1, d2)
+    fname = f"shortom_transactions_{d1}.csv" if d1 == d2 else f"shortom_transactions_{d1}_to_{d2}.csv"
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/api/auto-trade/shortom/download/signals")
+async def download_shortom_signals_csv(
+    request: Request,
+    date: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+):
+    """Downloads Shortom Signals CSV (including SKIPPED CPR days) (Admin-Only)."""
+    _extract_admin_user(request)
+    today = _today_ist()
+    if date:
+        d1 = _validate_date_str(date, today)
+        d2 = d1
+    else:
+        d1 = _validate_date_str(date_from, today)
+        d2 = _validate_date_str(date_to, d1)
+    if d2 < d1:
+        d1, d2 = d2, d1
+    csv_text = LiveExecDB.get_instance().export_shortom_signals_csv_text(d1, d2)
+    fname = f"shortom_signals_{d1}.csv" if d1 == d2 else f"shortom_signals_{d1}_to_{d2}.csv"
     return Response(
         content=csv_text,
         media_type="text/csv",

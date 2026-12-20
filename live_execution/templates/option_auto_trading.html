@@ -87,9 +87,9 @@
     </div>
 
     <div id="settings-drawer" class="card settings-drawer">
-        <div class="card-title">Execution Controls (Admin Only)</div>
+        <div class="card-title">PF9_4 Control (Admin Only)</div>
         <div class="controls-bar" style="margin-bottom: 14px;">
-            <button id="btn-live-switch" class="btn btn-switch-off" onclick="toggleLiveSwitch()">Today's Live Trading: OFF</button>
+            <button id="btn-live-switch" class="btn btn-switch-off" onclick="toggleLiveSwitch()">PF9_4 Live Trading: OFF</button>
             <button id="btn-pause-resume" class="btn btn-pause" onclick="togglePauseResume()">⏸ Pause New Entries</button>
             <button class="btn btn-estop" onclick="triggerEmergencyStop()">🛑 EMERGENCY STOP</button>
         </div>
@@ -168,7 +168,7 @@
     </div>
 
     <div class="card" style="margin-bottom: 16px;">
-        <div class="card-title">Open Positions &amp; Recent Trades</div>
+        <div class="card-title">PF9_4 Open Positions &amp; Recent Trades</div>
             <div class="table-wrap">
                 <table>
                     <thead>
@@ -205,6 +205,97 @@
             </div>
     </div>
 
+    <!-- =================================================================== -->
+    <!-- SHORTOM CONTROL & LIVE TRADE BLOCK (COMPLETELY SEPARATE FROM PF9_4) -->
+    <!-- =================================================================== -->
+    <div class="card" style="margin-bottom: 16px; border-color: rgba(56, 189, 248, 0.35);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+                <div class="card-title" style="margin-bottom:2px; color:#38bdf8;">Shortom Control (CPR ATM Short Straddle — No Daily Limits)</div>
+                <div class="notice" style="margin:0;">Independent Live/Paper switch • Sells ATM CE + ATM PE at 09:15:05 if CPR &gt; 0.11% • Combined SL -₹5,000 • EOD 15:25</div>
+            </div>
+            <span id="shortom-mode-badge" class="badge badge-paper">SHORTOM PAPER</span>
+        </div>
+
+        <div class="controls-bar" style="margin-bottom: 14px;">
+            <button id="btn-shortom-live-switch" class="btn btn-switch-off" onclick="toggleShortomLiveSwitch()">Shortom Live Trading: OFF</button>
+            <button id="btn-shortom-pause" class="btn btn-pause" onclick="toggleShortomPause()">⏸ Pause Shortom</button>
+            <button class="btn btn-estop" onclick="triggerShortomEmergencyStop()">🛑 SHORTOM EMERGENCY STOP</button>
+        </div>
+
+        <div class="grid-4" style="margin-bottom: 14px;">
+            <div class="card">
+                <div class="card-title">Shortom LIVE Closed P&amp;L</div>
+                <div class="big-val" id="val-sh-live-pnl">₹0.00</div>
+                <div class="notice" id="val-sh-live-meta">Trades: 0</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Shortom PAPER Closed P&amp;L</div>
+                <div class="big-val" id="val-sh-paper-pnl">₹0.00</div>
+                <div class="notice" id="val-sh-paper-meta">Trades: 0</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Today's CPR Width %</div>
+                <div class="big-val" id="val-sh-cpr" style="font-size: 18px; color: var(--blue);">--%</div>
+                <div class="notice" id="val-sh-cpr-meta">Prev Day H/L/C: --</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Shortom Rule Status</div>
+                <div class="big-val" id="val-sh-rule" style="font-size: 16px; color: var(--amber);">Waiting</div>
+                <div class="notice" id="val-sh-rule-meta">Threshold &gt; 0.11% • Entry 09:15:05 • EOD 15:25</div>
+            </div>
+        </div>
+
+        <div class="group-box" style="margin-bottom: 14px;">
+            <div class="card-title" style="color: #38bdf8;">Shortom Settings</div>
+            <div class="form-grid">
+                <div class="field"><label>Lots (1 lot = 65 qty)</label><input id="sh-set-lots" type="number" min="1" max="50" /></div>
+                <div class="field"><label>CPR Threshold (%)</label><input id="sh-set-cpr" type="number" step="0.01" /></div>
+                <div class="field"><label>Combined SL (₹)</label><input id="sh-set-sl" type="number" step="100" /></div>
+                <div class="field"><label>Entry Start (HH:MM:SS)</label><input id="sh-set-entry-start" type="text" /></div>
+                <div class="field"><label>Entry End (HH:MM:SS)</label><input id="sh-set-entry-end" type="text" /></div>
+                <div class="field"><label>EOD Exit (HH:MM)</label><input id="sh-set-eod" type="text" /></div>
+            </div>
+            <div style="margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                <button class="btn btn-primary" onclick="saveShortomSettings()">💾 Save Shortom Settings</button>
+                <button class="btn btn-back" onclick="resetShortomSettings()">↺ Reset Shortom Defaults</button>
+                <span id="sh-save-msg" class="notice" style="margin:0;"></span>
+            </div>
+            <hr style="border: none; border-top: 1px solid var(--border); margin: 14px 0;" />
+            <div class="card-title">Shortom CSV Exports</div>
+            <div class="dl-row">
+                <input type="date" id="sh-dl-from" title="From Date" />
+                <input type="date" id="sh-dl-to" title="To Date" />
+                <button class="btn btn-primary" onclick="downloadShortomCSV('transactions')">📥 Download Shortom Transactions</button>
+                <button class="btn btn-back" onclick="downloadShortomCSV('signals')">📥 Download Shortom Signals</button>
+            </div>
+        </div>
+
+        <div class="card-title">Shortom Open Positions &amp; Recent Trades</div>
+        <div class="table-wrap" style="margin-bottom: 14px;">
+            <table>
+                <thead>
+                    <tr><th>Mode</th><th>Strike</th><th>CE (Entry→Exit)</th><th>PE (Entry→Exit)</th><th>Qty</th><th>CPR %</th><th>Combined Net P&amp;L</th><th>Status</th><th>Reason</th><th>Action</th></tr>
+                </thead>
+                <tbody id="tbl-sh-trades">
+                    <tr><td colspan="10" style="color: var(--muted);">No Shortom trades recorded yet.</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card-title">Shortom Signal Log (Entered / Skipped CPR Days)</div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Date &amp; Time</th><th>Prev H/L/C</th><th>CPR Width</th><th>CPR %</th><th>Switch</th><th>Action</th><th>Reason</th></tr>
+                </thead>
+                <tbody id="tbl-sh-signals">
+                    <tr><td colspan="7" style="color: var(--muted);">No Shortom signals logged yet.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <script>
         const urlParams = new URLSearchParams(window.location.search);
         const token = urlParams.get('token') || localStorage.getItem('auth_token') || '';
@@ -226,12 +317,12 @@
             const swBtn = document.getElementById('btn-live-switch');
             const hdrBadge = document.getElementById('hdr-mode-badge');
             if (d.live_trading_on) {
-                swBtn.textContent = "Today's Live Trading: ON";
+                swBtn.textContent = "PF9_4 Live Trading: ON";
                 swBtn.className = "btn btn-switch-on";
                 hdrBadge.textContent = "LIVE MODE";
                 hdrBadge.className = "badge badge-live";
             } else {
-                swBtn.textContent = "Today's Live Trading: OFF";
+                swBtn.textContent = "PF9_4 Live Trading: OFF";
                 swBtn.className = "btn btn-switch-off";
                 hdrBadge.textContent = "PAPER MODE";
                 hdrBadge.className = "badge badge-paper";
@@ -444,8 +535,194 @@
             window.location.href = `/api/auto-trade/download/${kind}?date_from=${encodeURIComponent(dFrom)}&date_to=${encodeURIComponent(dTo)}&token=${encodeURIComponent(token)}`;
         }
 
+        // =====================================================================
+        // SHORTOM ISOLATED JS CONTROLLER
+        // =====================================================================
+        let shortomState = null;
+
+        async function loadShortomStatus() {
+            try {
+                const resp = await fetch('/api/auto-trade/shortom/state?token=' + encodeURIComponent(token), { headers: authHeaders() });
+                if (!resp.ok) return;
+                const d = await resp.json();
+                shortomState = d;
+
+                const swBtn = document.getElementById('btn-shortom-live-switch');
+                const badge = document.getElementById('shortom-mode-badge');
+                if (d.shortom_live_on) {
+                    swBtn.textContent = 'Shortom Live Trading: ON';
+                    swBtn.className = 'btn btn-switch-on';
+                    badge.textContent = 'SHORTOM LIVE';
+                    badge.className = 'badge badge-live';
+                } else {
+                    swBtn.textContent = 'Shortom Live Trading: OFF';
+                    swBtn.className = 'btn btn-switch-off';
+                    badge.textContent = 'SHORTOM PAPER';
+                    badge.className = 'badge badge-paper';
+                }
+
+                const s = d.settings || {};
+                const pBtn = document.getElementById('btn-shortom-pause');
+                if (s.paused || s.emergency_stopped) {
+                    pBtn.textContent = '▶ Resume Shortom';
+                    pBtn.className = 'btn btn-resume';
+                } else {
+                    pBtn.textContent = '⏸ Pause Shortom';
+                    pBtn.className = 'btn btn-pause';
+                }
+
+                if (document.activeElement && !document.activeElement.id.startsWith('sh-set-')) {
+                    document.getElementById('sh-set-lots').value = s.lots ?? 1;
+                    document.getElementById('sh-set-cpr').value = s.cpr_threshold_pct ?? 0.11;
+                    document.getElementById('sh-set-sl').value = s.combined_sl_rupees ?? 5000;
+                    document.getElementById('sh-set-entry-start').value = s.entry_start_time ?? '09:15:05';
+                    document.getElementById('sh-set-entry-end').value = s.entry_end_time ?? '09:16:00';
+                    document.getElementById('sh-set-eod').value = s.force_exit_time ?? '15:25';
+                }
+
+                const sum = d.pnl_summary || {};
+                const liveSum = sum.LIVE || { closed_pnl: 0, trades_count: 0 };
+                const papSum = sum.PAPER || { closed_pnl: 0, trades_count: 0 };
+
+                const lpEl = document.getElementById('val-sh-live-pnl');
+                lpEl.textContent = '₹' + Number(liveSum.closed_pnl || 0).toFixed(2);
+                lpEl.className = 'big-val ' + (liveSum.closed_pnl >= 0 ? 'pos' : 'neg');
+                document.getElementById('val-sh-live-meta').textContent = `Trades: ${liveSum.trades_count}`;
+
+                const ppEl = document.getElementById('val-sh-paper-pnl');
+                ppEl.textContent = '₹' + Number(papSum.closed_pnl || 0).toFixed(2);
+                ppEl.className = 'big-val ' + (papSum.closed_pnl >= 0 ? 'pos' : 'neg');
+                document.getElementById('val-sh-paper-meta').textContent = `Trades: ${papSum.trades_count}`;
+
+                const cpr = d.today_cpr;
+                const thresh = Number(s.cpr_threshold_pct ?? 0.11);
+                if (cpr) {
+                    const pct = Number(cpr.cpr_pct || 0);
+                    document.getElementById('val-sh-cpr').textContent = pct.toFixed(4) + '%';
+                    document.getElementById('val-sh-cpr-meta').textContent = `Prev (${cpr.prev_date || ''}) H:${cpr.prev_high} L:${cpr.prev_low} C:${cpr.prev_close}`;
+                    const ruleEl = document.getElementById('val-sh-rule');
+                    if (pct > thresh) {
+                        ruleEl.textContent = 'ENTER (> ' + thresh + '%)';
+                        ruleEl.style.color = 'var(--green)';
+                    } else {
+                        ruleEl.textContent = 'SKIP (<= ' + thresh + '%)';
+                        ruleEl.style.color = 'var(--amber)';
+                    }
+                }
+
+                const trades = d.recent_trades || [];
+                const tbT = document.getElementById('tbl-sh-trades');
+                tbT.innerHTML = trades.length ? trades.map(t => `
+                    <tr>
+                        <td><span class="badge ${t.mode === 'LIVE' ? 'badge-live' : 'badge-paper'}">${t.mode}</span></td>
+                        <td>${t.strike}</td>
+                        <td>${t.ce_symbol}<br><small>₹${Number(t.ce_entry_premium).toFixed(2)} → ₹${Number(t.ce_exit_premium).toFixed(2)}</small></td>
+                        <td>${t.pe_symbol}<br><small>₹${Number(t.pe_entry_premium).toFixed(2)} → ₹${Number(t.pe_exit_premium).toFixed(2)}</small></td>
+                        <td>${t.quantity}</td>
+                        <td>${Number(t.cpr_pct || 0).toFixed(3)}%</td>
+                        <td class="${t.net_pnl >= 0 ? 'pos' : 'neg'}">₹${Number(t.net_pnl || 0).toFixed(2)}</td>
+                        <td>${t.status}</td>
+                        <td>${t.exit_reason || '--'}</td>
+                        <td>${t.status === 'OPEN' ? `<button class="btn btn-estop" style="padding:4px 8px;font-size:11px;" onclick="closeShortomTrade('${t.trade_id}')">Close</button>` : '--'}</td>
+                    </tr>
+                `).join('') : '<tr><td colspan="10" style="color: var(--muted);">No Shortom trades recorded yet.</td></tr>';
+
+                const sigs = d.recent_signals || [];
+                const tbS = document.getElementById('tbl-sh-signals');
+                tbS.innerHTML = sigs.length ? sigs.map(sg => `
+                    <tr>
+                        <td>${sg.date} ${sg.time}</td>
+                        <td>${sg.prev_high} / ${sg.prev_low} / ${sg.prev_close}</td>
+                        <td>${Number(sg.cpr_width || 0).toFixed(2)} pts</td>
+                        <td>${Number(sg.cpr_pct || 0).toFixed(4)}%</td>
+                        <td>${sg.switch_status}</td>
+                        <td><strong>${sg.action}</strong></td>
+                        <td>${sg.reason || ''}</td>
+                    </tr>
+                `).join('') : '<tr><td colspan="7" style="color: var(--muted);">No Shortom signals logged yet.</td></tr>';
+            } catch (err) {
+                console.error('Shortom poll error:', err);
+            }
+        }
+
+        async function toggleShortomLiveSwitch() {
+            const wantOn = !(shortomState && shortomState.shortom_live_on);
+            if (wantOn) {
+                const ok = confirm("⚠️ Confirm turning Shortom Live Trading ON?\n\nShortom will place REAL Angel One SELL ATM CE + SELL ATM PE orders. PF9_4 remains independent.");
+                if (!ok) return;
+            }
+            const resp = await fetch('/api/auto-trade/shortom/live-switch?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(),
+                body: JSON.stringify({ enabled: wantOn, confirmed: wantOn })
+            });
+            if (!resp.ok) { const e = await resp.json(); alert(e.detail || 'Shortom switch failed'); }
+            await loadShortomStatus();
+        }
+
+        async function toggleShortomPause() {
+            const isPaused = shortomState && shortomState.settings && (shortomState.settings.paused || shortomState.settings.emergency_stopped);
+            await fetch('/api/auto-trade/shortom/pause?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(),
+                body: JSON.stringify({ paused: !isPaused })
+            });
+            await loadShortomStatus();
+        }
+
+        async function triggerShortomEmergencyStop() {
+            if (!confirm('🛑 Trigger SHORTOM EMERGENCY STOP?\nShortom Live will turn OFF and any open Shortom straddle will be closed immediately. PF9_4 will NOT be touched.')) return;
+            await fetch('/api/auto-trade/shortom/emergency-stop?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders()
+            });
+            await loadShortomStatus();
+        }
+
+        async function saveShortomSettings() {
+            const payload = {
+                lots: Number(document.getElementById('sh-set-lots').value),
+                cpr_threshold_pct: Number(document.getElementById('sh-set-cpr').value),
+                combined_sl_rupees: Number(document.getElementById('sh-set-sl').value),
+                entry_start_time: document.getElementById('sh-set-entry-start').value,
+                entry_end_time: document.getElementById('sh-set-entry-end').value,
+                force_exit_time: document.getElementById('sh-set-eod').value,
+            };
+            const resp = await fetch('/api/auto-trade/shortom/settings?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(), body: JSON.stringify(payload)
+            });
+            const msgEl = document.getElementById('sh-save-msg');
+            if (resp.ok) { msgEl.textContent = '✅ Saved'; msgEl.style.color = 'var(--green)'; }
+            else { const e = await resp.json(); msgEl.textContent = '❌ ' + (e.detail || 'Error'); msgEl.style.color = 'var(--red)'; }
+            await loadShortomStatus();
+        }
+
+        async function resetShortomSettings() {
+            if (!confirm('Reset Shortom settings to defaults?')) return;
+            const resp = await fetch('/api/auto-trade/shortom/settings/reset?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders()
+            });
+            const msgEl = document.getElementById('sh-save-msg');
+            if (resp.ok) { msgEl.textContent = '↺ Reset'; msgEl.style.color = 'var(--green)'; }
+            await loadShortomStatus();
+        }
+
+        async function closeShortomTrade(tradeId) {
+            if (!confirm(`Close Shortom straddle ${tradeId} now?`)) return;
+            const resp = await fetch(`/api/auto-trade/shortom/close-trade/${encodeURIComponent(tradeId)}?token=${encodeURIComponent(token)}`, {
+                method: 'POST', headers: authHeaders()
+            });
+            if (!resp.ok) { alert('Close failed'); }
+            await loadShortomStatus();
+        }
+
+        function downloadShortomCSV(kind) {
+            const dFrom = document.getElementById('sh-dl-from').value || '';
+            const dTo = document.getElementById('sh-dl-to').value || dFrom;
+            window.location.href = `/api/auto-trade/shortom/download/${kind}?date_from=${encodeURIComponent(dFrom)}&date_to=${encodeURIComponent(dTo)}&token=${encodeURIComponent(token)}`;
+        }
+
         loadStatus();
+        loadShortomStatus();
         setInterval(loadStatus, 3000);
+        setInterval(loadShortomStatus, 3000);
     </script>
 </body>
 </html>

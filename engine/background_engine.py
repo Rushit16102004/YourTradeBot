@@ -433,6 +433,12 @@ class BackgroundTradingEngine:
             except Exception as e_at_tick:
                 logger.debug("Non-fatal note in Option Auto Trading tick hook: %s", e_at_tick)
 
+            try:
+                from live_execution.shortom_manager import ShortomManager
+                ShortomManager.get_instance().on_live_tick(ltp, now_ist, df_5m=self.latest_df_5m)
+            except Exception as e_sh_tick:
+                logger.debug("Non-fatal note in Shortom tick hook: %s", e_sh_tick)
+
     def ensure_forming_candle(self, now_ist: Optional[datetime] = None) -> None:
         """
         ⚡ Immediately opens the new forming 5-minute candle on the clock boundary with 0.00s delay.

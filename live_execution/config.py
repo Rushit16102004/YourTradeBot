@@ -62,3 +62,15 @@ DEFAULT_SETTINGS = {
     "paused": False,
     "emergency_stopped": False,
 }
+
+SHORTOM_DEFAULT_SETTINGS = {
+    "lots": 1,
+    "default_lot_size": 65,
+    "cpr_threshold_pct": 0.11,
+    "combined_sl_rupees": 5000.0,
+    "entry_start_time": "09:15:05",
+    "entry_end_time": "09:16:00",
+    "force_exit_time": "15:25",
+    "paused": False,
+    "emergency_stopped": False,
+}
