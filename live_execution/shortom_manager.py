@@ -522,7 +522,7 @@ class ShortomManager:
             pass
         return {
             "shortom_live_on": is_live,
-            "angel_configured": bool(self.executor.cfg.is_configured),
+            "angel_configured": bool(AngelExecConfig().is_configured),
             "selected_expiry": selected_expiry,
             "lot_size": lot_size,
             "settings": settings,

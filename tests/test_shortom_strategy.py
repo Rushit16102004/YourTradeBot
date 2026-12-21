@@ -152,3 +152,16 @@ def test_shortom_nearest_expiry_includes_today_expiry(tmp_path: Path):
     # While PF9_4 resolve_contract on Tuesday 2026-12-22 MUST still pick 2026-12-29
     pf_ce = cm.resolve_contract(24512.0, "CE", as_of_date=date(2026, 12, 22))
     assert pf_ce.expiry_date == "2026-12-29"
+
+
+def test_shortom_get_dashboard_state_serializable(tmp_path: Path):
+    import json
+    db = LiveExecDB(db_path=tmp_path / "test_dash.db")
+    mgr = ShortomManager(db=db, mapper=MagicMock(), feed=MagicMock(), executor=MagicMock())
+    mgr.mapper.resolve_nearest_expiry_contract.return_value = MatchedOptionContract(
+        "2026-12-22", 25700, "CE", 65, 0.05, "NIFTY22DEC2625700CE", "58480", "live_master"
+    )
+    state = mgr.get_dashboard_state()
+    dumped = json.dumps(state)
+    assert "angel_configured" in dumped
+    assert "2026-12-22" in dumped

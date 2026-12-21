@@ -635,10 +635,14 @@
                 }
 
                 const cpr = d.today_cpr;
+                const thresh = Number(s.cpr_threshold_pct ?? 0.11);
                 if (cpr) {
                     const pct = Number(cpr.cpr_pct || 0);
-                    document.getElementById('val-sh-cpr').textContent = pct.toFixed(4) + '%';
-                    document.getElementById('val-sh-cpr-meta').textContent = `Prev (${cpr.prev_date || ''}) H:${cpr.prev_high} L:${cpr.prev_low} C:${cpr.prev_close}`;
+                    const willEnter = pct > thresh;
+                    const cprEl = document.getElementById('val-sh-cpr');
+                    cprEl.textContent = `${pct.toFixed(4)}% (${willEnter ? 'WILL ENTER' : 'WILL SKIP'})`;
+                    cprEl.style.color = willEnter ? 'var(--green)' : 'var(--amber)';
+                    document.getElementById('val-sh-cpr-meta').textContent = `Prev (${cpr.prev_date || ''}) H:${cpr.prev_high} L:${cpr.prev_low} C:${cpr.prev_close} • Width: ${cpr.cpr_width} pts`;
                 }
 
                 const trades = d.recent_trades || [];
