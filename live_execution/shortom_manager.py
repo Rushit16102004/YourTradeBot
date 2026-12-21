@@ -135,6 +135,7 @@ class ShortomManager:
         self._entry_in_progress = False
         self._cached_cpr_date: Optional[date] = None
         self._cached_cpr: Optional[Dict[str, float]] = None
+        self._subscribed_tokens: set = set()
 
     def get_yesterday_cpr(
         self, today_d: Optional[date] = None, df_5m: Optional[pd.DataFrame] = None
@@ -236,8 +237,15 @@ class ShortomManager:
         is_eod = now_ist.time() >= exit_t
 
         for t in open_trades:
-            ce_ltp = self.feed.get_option_ltp(t["ce_symbol"], t.get("ce_token", ""), force=True)
-            pe_ltp = self.feed.get_option_ltp(t["pe_symbol"], t.get("pe_token", ""), force=True)
+            ce_tok = str(t.get("ce_token") or "").strip()
+            pe_tok = str(t.get("pe_token") or "").strip()
+            missing_sub = [tk for tk in (ce_tok, pe_tok) if tk and tk not in self._subscribed_tokens]
+            if missing_sub:
+                self._subscribe_tokens(missing_sub)
+                self._subscribed_tokens.update(missing_sub)
+
+            ce_ltp = self.feed.get_option_ltp(t["ce_symbol"], ce_tok, force=True)
+            pe_ltp = self.feed.get_option_ltp(t["pe_symbol"], pe_tok, force=True)
             if ce_ltp is None or pe_ltp is None:
                 continue
 
