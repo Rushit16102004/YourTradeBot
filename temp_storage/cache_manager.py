@@ -42,10 +42,10 @@ def sanitize_intraday_df(df: Optional[pd.DataFrame], timeframe: str = "5m") -> O
     clean = df.copy()
     if not isinstance(clean.index, pd.DatetimeIndex):
         if "timestamp" in clean.columns:
-            clean["timestamp"] = pd.to_datetime(clean["timestamp"])
+            clean["timestamp"] = pd.to_datetime(clean["timestamp"], format="mixed")
             clean.set_index("timestamp", inplace=True)
         else:
-            clean.index = pd.to_datetime(clean.index)
+            clean.index = pd.to_datetime(clean.index, format="mixed")
 
     if clean.index.tz is None:
         clean.index = clean.index.tz_localize(IST)
@@ -59,7 +59,7 @@ def sanitize_intraday_df(df: Optional[pd.DataFrame], timeframe: str = "5m") -> O
     if tf_clean not in ("1d", "d"):
         valid_mask = (
             ((clean.index.hour > 9) | ((clean.index.hour == 9) & (clean.index.minute >= 15)))
-            & ((clean.index.hour < 15) | ((clean.index.hour == 15) & (clean.index.minute <= 40)))
+            & ((clean.index.hour < 15) | ((clean.index.hour == 15) & (clean.index.minute <= 25)))
         )
         clean = clean.loc[valid_mask]
 

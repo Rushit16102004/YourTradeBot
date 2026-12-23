@@ -311,8 +311,8 @@ class BackgroundTradingEngine:
                 self.pre_market_price = ltp
                 return
 
-            # Strictly stop creating/mutating intraday candles after 15:40 IST (EOD LTP keeps updating until 15:45)
-            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 40):
+            # Strictly stop creating/mutating intraday 5m candles at 15:30 IST market close (last 5m bar is 15:25)
+            if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 30):
                 return
 
             last_idx = None
@@ -449,7 +449,7 @@ class BackgroundTradingEngine:
         sess = get_market_session_info(now_ist)
         if sess["is_pre_market"] or sess["phase"] == "CLOSED":
             return
-        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute > 40):
+        if now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 30):
             return
 
         with self.state_lock:
