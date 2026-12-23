@@ -2556,7 +2556,7 @@
         frameCount = 0;
         lastTime = now;
 
-        if (currentFps < 25 && simCandles && simCandles.length > 40) {
+        if (currentFps < 25 && typeof simCandles !== 'undefined' && Array.isArray(simCandles) && simCandles.length > 40) {
           simCandles = simCandles.slice(-40);
         }
       }

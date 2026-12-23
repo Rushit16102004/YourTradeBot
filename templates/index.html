@@ -1731,6 +1731,7 @@
         let chartData = null;
         let chart = null;
         let candleSeries = null;
+        let isCrosshairHovering = false;
         let smaSeries = null;
         let vwapSeries = null;
         let vwapUpper2Series = null;
@@ -3049,7 +3050,7 @@
 
             // Crosshair inspection for OHLCV legend & haptic phone vibration on candle scrub
             let _lastVibratedCandleTime = null;
-            let isCrosshairHovering = false;
+            isCrosshairHovering = false;
             function updateYTimerCursorPriority(cursorY) {
                 const yTimer = document.getElementById('yaxis-candle-timer');
                 if (!yTimer || yTimer.style.display === 'none') return;
