@@ -48,10 +48,10 @@ DEFAULT_SETTINGS = {
     "group_a_hard_sl": 65.0,        # NIFTY spot pts
     "group_a_tsl_activate": 100.0,  # NIFTY spot pts
     "group_a_tsl_trail": 70.0,      # NIFTY spot pts
-    "group_b_target": 250.0,        # NIFTY spot pts
+    "group_b_target": 275.0,        # NIFTY spot pts
     "group_b_tsl_activate": 100.0,  # NIFTY spot pts
     "group_b_tsl_trail": 70.0,      # NIFTY spot pts
-    "group_b_candle_sl": 75.0,      # NIFTY spot pts
+    "group_b_candle_sl": 65.0,      # NIFTY spot pts
     "group_b_hard_sl": 85.0,        # NIFTY spot pts
     "daily_profit_limit": 600000.0,
     "daily_loss_limit": 350000.0,
