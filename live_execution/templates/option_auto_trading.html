@@ -414,15 +414,15 @@
                 document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
                 document.getElementById('set-ga-target').value = s.group_a_target ?? 230;
                 document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 65;
-                document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 150;
-                document.getElementById('set-ga-tsl-tr').value = s.group_a_tsl_trail ?? 60;
-                document.getElementById('set-gb-target').value = s.group_b_target ?? 340;
-                document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 140;
-                document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 0;
-                document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 0;
-                document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 91;
-                document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 6000;
-                document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 3500;
+                document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 100;
+                document.getElementById('set-ga-tsl-tr').value = s.group_a_tsl_trail ?? 70;
+                document.getElementById('set-gb-target').value = s.group_b_target ?? 300;
+                document.getElementById('set-gb-hsl').value = s.group_b_hard_sl ?? 85;
+                document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 100;
+                document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 70;
+                document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 65;
+                document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 600000;
+                document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 350000;
                 if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;
                 if (!document.getElementById('dl-to').value) document.getElementById('dl-to').value = d.date;
             }
