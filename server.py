@@ -346,11 +346,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Enable CORS for local development
+# Restrict CORS to known production & local origins (override via ALLOWED_ORIGINS env)
+_allowed_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "ALLOWED_ORIGINS",
+        "https://yourtradebot.duckdns.org,http://yourtradebot.duckdns.org,http://127.0.0.1:8000,http://localhost:8000",
+    ).split(",")
+    if o.strip()
+]
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1297,8 +1305,10 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
 
 
 @app.post("/api/telegram-test")
-async def send_telegram_test():
-    """Dispatches a test notification to configured Telegram chat/group."""
+async def send_telegram_test(request: Request):
+    """Dispatches a test notification to configured Telegram chat/group (Admin only)."""
+    from live_execution.router import _extract_admin_user
+    _extract_admin_user(request)
     ok, msg = engine.notifier.send_test_alert()
     return JSONResponse(
         content={
@@ -1309,8 +1319,10 @@ async def send_telegram_test():
 
 
 @app.post("/api/sync")
-async def trigger_manual_sync():
-    """Forces immediate 2-month historical candle sync and strategy re-evaluation."""
+async def trigger_manual_sync(request: Request):
+    """Forces immediate historical candle sync and strategy re-evaluation (Admin only)."""
+    from live_execution.router import _extract_admin_user
+    _extract_admin_user(request)
     await asyncio.to_thread(engine.sync_and_evaluate, force_alert=False)
     return JSONResponse(
         content={
@@ -4129,7 +4141,7 @@ async def health_check():
 def main():
     """Direct execution entry point: python server.py"""
     port = int(os.environ.get("PORT", 8000))
-    host = os.environ.get("HOST", "0.0.0.0")
+    host = os.environ.get("HOST", "127.0.0.1")
     print("\n=======================================================")
     print("NIFTY 50 Pro Terminal -- Pure HTML Local Web Server")
     print(f"URL: http://localhost:{port}")
