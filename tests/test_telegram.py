@@ -119,7 +119,7 @@ def test_telegram_signal_formatting(monkeypatch):
     assert notifier.send_market_close_alert(25800.0)[0]
     assert "MARKET IS CLOSED" in sent_payloads[-1][1]["text"]
     assert notifier.send_capital_balance_alert(34999.0, 1, 8500.0, is_eod=True)[0]
-    assert "04:00 PM" in sent_payloads[-1][1]["text"]
+    assert "END-OF-DAY BALANCE" in sent_payloads[-1][1]["text"]
     assert notifier.send_pf94_entry_alert("ZFTF", "GROUP_A", "LIVE", "UP", 25800, "CE", "2026-12-29", 1, 65, 120.0, 230, 65, 0, 100, 70)[0]
     assert "Group A" in sent_payloads[-1][1]["text"] and "CALL" in sent_payloads[-1][1]["text"]
     assert notifier.send_pf94_exit_alert("GROUP_B", "PAPER", "CANDLE_SL_HIT", -4200.0, -65.0)[0]

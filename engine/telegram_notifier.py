@@ -191,7 +191,7 @@ class TelegramNotifier:
             "╔══════════════════════╗\n"
             "🌅 <b>GOOD MORNING • DAILY BRIEFING</b>\n"
             "╚══════════════════════╝\n"
-            f"📅 <b>Date:</b> {date_str} ({day_name}) - (08:30 AM)\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
             f"{mkt_line}\n"
             "<blockquote>"
             "<b>🔌 System &amp; Angel One Health Check:</b>\n"
@@ -216,17 +216,18 @@ class TelegramNotifier:
         time_str = dt.strftime("%H:%M:%S IST")
         cash_txt = f"₹{available_cash:,.2f}" if available_cash is not None else "Unavailable (Angel One Offline)"
         if is_eod:
-            banner = "🌙 <b>END-OF-DAY BALANCE &amp; POSITIONS (04:00 PM)</b>"
+            banner = "🌙 <b>END-OF-DAY BALANCE &amp; POSITIONS</b>"
             cash_label = "Remaining Cash After Today's Trades"
         else:
-            banner = "💼 <b>PRE-MARKET CAPITAL &amp; POSITIONS (08:45 AM)</b>"
+            banner = "💼 <b>PRE-MARKET CAPITAL &amp; POSITIONS</b>"
             cash_label = "Available Amount for Trade"
 
         msg = (
             "╔══════════════════════╗\n"
             f"{banner}\n"
             "╚══════════════════════╝\n"
-            f"📅 <b>Date:</b> {date_str} ({day_name}) • ⏰ {time_str}\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"⏰ <b>Time:</b> {time_str}\n"
             "<blockquote>"
             f"💰 <b>{cash_label}:</b> <code>{cash_txt}</code>\n"
             f"📌 <b>Open Live Trades:</b> <code>{open_live_count}</code>\n"
@@ -251,8 +252,8 @@ class TelegramNotifier:
             "🔔 <b>MARKET IS CLOSED</b>\n"
             "╚══════════════════════╝\n"
             "<blockquote>"
-            f"📅 <b>Date:</b> {date_str} ({day_name}) - (03:46 PM)\n"
-            f"⏰ <b>Time:</b> {time_str}"
+            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"⏰ <b>Time:</b> {time_str}\n"
             f"{spot_line}\n"
             "🛑 NSE Cash &amp; F&amp;O session has closed for today."
             "</blockquote>"
