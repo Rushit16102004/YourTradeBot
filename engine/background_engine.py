@@ -209,6 +209,13 @@ class BackgroundTradingEngine:
         self._snapshot_version: int = 0
         self._chart_hmm_reg_cache: Dict[Any, str] = {}
         self._last_prewarm_date = None
+        self._daily_anchor_lock = threading.Lock()
+        self._daily_anchor_file = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "temp_storage",
+            "telegram_daily_anchors.json",
+        )
+        self._daily_anchors_sent: Dict[str, List[str]] = self._load_daily_anchors()
 
         # Seed 4 months initial data (1st Priority: RAM Cache / CSV fallback)
         cached_df = self.cache_mgr.get_candles(self.api_cfg.symbol, "5m")
@@ -597,6 +604,167 @@ class BackgroundTradingEngine:
         finally:
             self._is_reconciling = False
 
+    def _load_daily_anchors(self) -> Dict[str, List[str]]:
+        try:
+            if os.path.exists(self._daily_anchor_file):
+                with open(self._daily_anchor_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+        except Exception:
+            pass
+        return {}
+
+    def _mark_daily_anchor_sent(self, date_str: str, tag: str) -> bool:
+        with self._daily_anchor_lock:
+            sent_list = self._daily_anchors_sent.get(date_str, [])
+            if tag in sent_list:
+                return False
+            sent_list = list(sent_list) + [tag]
+            self._daily_anchors_sent = {date_str: sent_list}
+            try:
+                os.makedirs(os.path.dirname(self._daily_anchor_file), exist_ok=True)
+                with open(self._daily_anchor_file, "w", encoding="utf-8") as f:
+                    json.dump(self._daily_anchors_sent, f)
+            except Exception:
+                pass
+            return True
+
+    def _check_daily_telegram_anchors(self, now_ist: datetime, sess: Dict[str, Any]) -> None:
+        if not self.notifier or not self.notifier.is_configured:
+            return
+        date_str = now_ist.strftime("%Y-%m-%d")
+        t_sec = now_ist.hour * 3600 + now_ist.minute * 60 + now_ist.second
+        is_open = bool(sess.get("is_trading_day"))
+
+        # 08:30 AM (Runs every day: open & closed)
+        if 8 * 3600 + 30 * 60 <= t_sec < 8 * 3600 + 45 * 60:
+            if self._mark_daily_anchor_sent(date_str, "08:30"):
+                threading.Thread(target=self._send_0830_morning_briefing, args=(now_ist, sess), daemon=True).start()
+
+        # 08:45 AM (Runs every day: open & closed)
+        elif 8 * 3600 + 45 * 60 <= t_sec < 9 * 3600 + 15 * 60:
+            if self._mark_daily_anchor_sent(date_str, "08:45"):
+                threading.Thread(target=self._send_capital_balance_anchor, args=(now_ist, False), daemon=True).start()
+
+        # 03:46 PM Market Close (Trading days ONLY)
+        elif is_open and (15 * 3600 + 46 * 60 <= t_sec < 16 * 3600):
+            if self._mark_daily_anchor_sent(date_str, "15:46"):
+                threading.Thread(
+                    target=self.notifier.send_market_close_alert,
+                    kwargs={"spot_price": float(self.latest_price or 0.0), "alert_time": now_ist},
+                    daemon=True,
+                ).start()
+
+        # 04:00 PM EOD Balance (Trading days ONLY — last message of the day)
+        elif is_open and (16 * 3600 <= t_sec < 16 * 3600 + 30 * 60):
+            if self._mark_daily_anchor_sent(date_str, "16:00"):
+                threading.Thread(target=self._send_capital_balance_anchor, args=(now_ist, True), daemon=True).start()
+
+    def _send_0830_morning_briefing(self, now_ist: datetime, sess: Dict[str, Any]) -> None:
+        market_open = bool(sess.get("is_trading_day"))
+        if sess.get("is_weekend"):
+            market_reason = "Weekend"
+        elif sess.get("is_holiday"):
+            market_reason = f"NSE Holiday: {sess.get('holiday_name') or 'Holiday'}"
+        else:
+            market_reason = "Open"
+
+        checks: List[str] = []
+        all_ok = True
+        try:
+            from live_execution.angel_executor import AngelOrderExecutor
+            ex = AngelOrderExecutor.get_instance()
+            ao_ok, ao_err = ex.ensure_daily_session()
+            if ao_ok:
+                checks.append("✅ Angel One SmartAPI: Connected")
+            else:
+                checks.append(f"❌ Angel One SmartAPI: {ao_err or 'Not connected'}")
+                all_ok = False
+        except Exception as e:
+            checks.append(f"❌ Angel One SmartAPI: {e}")
+            all_ok = False
+
+        try:
+            from live_execution.contract_mapper import ContractMapper
+            cm = ContractMapper.get_instance()
+            st = cm.get_status()
+            if not st.get("loaded"):
+                cm.refresh_instruments()
+                st = cm.get_status()
+            if st.get("loaded"):
+                checks.append(f"✅ Contract Masters: Ready (Next Expiry: {st.get('next_expiry')}, Lot: {st.get('verified_lot_size')})")
+            else:
+                checks.append(f"❌ Contract Masters: Not loaded ({st.get('last_error', 'error')})")
+                all_ok = False
+        except Exception as e:
+            checks.append(f"❌ Contract Masters: {e}")
+            all_ok = False
+
+        try:
+            df_ok = not self.latest_df_5m.empty
+            checks.append(f"{'✅' if df_ok else '❌'} NIFTY 5m Spot Feed: {'Ready' if df_ok else 'Empty'} ({len(self.latest_df_5m)} bars)")
+            if not df_ok:
+                all_ok = False
+        except Exception as e:
+            checks.append(f"❌ NIFTY 5m Spot Feed: {e}")
+            all_ok = False
+
+        try:
+            from live_execution.db import LiveExecDB
+            db = LiveExecDB.get_instance()
+            pf_sw = "ON" if db.get_live_switch() else "OFF"
+            sh_sw = "ON" if db.is_shortom_live_enabled() else "OFF"
+            checks.append(f"✅ Execution Engine DB: Ready (PF9_4 Live: {pf_sw} | Shortom Live: {sh_sw})")
+        except Exception as e:
+            checks.append(f"❌ Execution Engine DB: {e}")
+            all_ok = False
+
+        self.notifier.send_morning_briefing_alert(
+            market_open=market_open,
+            market_reason=market_reason,
+            checks=checks,
+            all_ok=all_ok,
+            alert_time=now_ist,
+        )
+
+    def _send_capital_balance_anchor(self, now_ist: datetime, is_eod: bool) -> None:
+        available_cash: Optional[float] = None
+        utilised_debits = 0.0
+        try:
+            from live_execution.angel_executor import AngelOrderExecutor
+            ex = AngelOrderExecutor.get_instance()
+            ao_ok, _ = ex.ensure_daily_session()
+            if ao_ok and ex._client is not None:
+                resp = ex._client.rmsLimit()
+                if isinstance(resp, dict) and resp.get("status"):
+                    data = resp.get("data") or {}
+                    available_cash = float(data.get("availablecash") or data.get("net") or 0.0)
+                    utilised_debits = float(data.get("utiliseddebits") or 0.0)
+        except Exception as e:
+            logger.warning("Capital balance anchor rmsLimit check failed: %s", e)
+
+        open_live_count = 0
+        blocked_amount = 0.0
+        try:
+            from live_execution.db import LiveExecDB
+            db = LiveExecDB.get_instance()
+            pf_live = [t for t in db.get_open_trades() if str(t.get("mode", "")).upper() == "LIVE"]
+            sh_live = [t for t in db.get_shortom_open_trades() if str(t.get("mode", "")).upper() == "LIVE"]
+            open_live_count = len(pf_live) + len(sh_live)
+            pf_blocked = sum(float(t.get("entry_premium") or 0.0) * int(t.get("quantity") or 0) for t in pf_live)
+            blocked_amount = round(max(pf_blocked, utilised_debits if open_live_count > 0 else 0.0), 2)
+        except Exception as e:
+            logger.warning("Capital balance anchor DB check failed: %s", e)
+
+        self.notifier.send_capital_balance_alert(
+            available_cash=available_cash,
+            open_live_count=open_live_count,
+            blocked_amount=blocked_amount,
+            is_eod=is_eod,
+            alert_time=now_ist,
+        )
+
     def _run_loop(self):
         """Continuous loop checking live tick & 5-minute clock boundary."""
         logger.info("Background evaluation loop active.")
@@ -615,6 +783,7 @@ class BackgroundTradingEngine:
 
                 # Fetch official historical candles at 5-minute boundaries
                 sess = get_market_session_info(now_ist)
+                self._check_daily_telegram_anchors(now_ist, sess)
 
                 # Problem 4: Weekend, Holiday, and Closed Market Pause
                 # When market is closed (Saturdays, Sundays, official NSE holidays, and post-market),

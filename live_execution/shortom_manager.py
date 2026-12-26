@@ -438,10 +438,26 @@ class ShortomManager:
                 "reason": f"SELL {atm_strike} CE@{ce_fill} + PE@{pe_fill} (CPR {cpr['cpr_pct']:.4f}% > {thresh:.2f}%)",
                 "linked_trade_id": trade_id,
             })
-            notify_admin_alert(
-                f"Shortom {mode} Straddle Entered",
-                f"ATM {atm_strike} | SELL CE@{ce_fill} + PE@{pe_fill} | Qty={qty} | CPR={cpr['cpr_pct']:.3f}% | SL=-Rs{sl_rupees:.0f}",
-            )
+            try:
+                from engine.background_engine import BackgroundTradingEngine
+                notifier = getattr(BackgroundTradingEngine.get_instance(), "notifier", None)
+                if notifier and notifier.is_configured:
+                    threading.Thread(
+                        target=notifier.send_shortom_entry_alert,
+                        kwargs={
+                            "mode": mode,
+                            "strike": int(atm_strike),
+                            "ce_price": float(ce_fill),
+                            "pe_price": float(pe_fill),
+                            "lots": int(lots),
+                            "quantity": int(qty),
+                            "cpr_pct": float(cpr["cpr_pct"]),
+                            "entry_time": now_ist,
+                        },
+                        daemon=True,
+                    ).start()
+            except Exception:
+                pass
         finally:
             with self._lock:
                 self._entry_in_progress = False
@@ -487,10 +503,22 @@ class ShortomManager:
             "exit_reason": reason,
         }
         self.db.update_shortom_trade(t["trade_id"], updates)
-        notify_admin_alert(
-            f"Shortom {t['mode']} Straddle Closed ({reason})",
-            f"{t['ce_symbol']}@{ce_exit} + {t['pe_symbol']}@{pe_exit} | Net PnL: Rs {net_pnl:,.2f}",
-        )
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            notifier = getattr(BackgroundTradingEngine.get_instance(), "notifier", None)
+            if notifier and notifier.is_configured:
+                threading.Thread(
+                    target=notifier.send_shortom_exit_alert,
+                    kwargs={
+                        "mode": str(t.get("mode", "PAPER")),
+                        "exit_reason": reason,
+                        "net_pnl": float(net_pnl),
+                        "exit_time": now_ist,
+                    },
+                    daemon=True,
+                ).start()
+        except Exception:
+            pass
         return {**t, **updates}
 
     def manual_close_trade(self, trade_id: str, reason: str = "MANUAL_CLOSE") -> Optional[Dict[str, Any]]:

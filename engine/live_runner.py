@@ -89,15 +89,6 @@ def main():
             if wait_secs == 300:
                 wait_secs = 0
 
-            # 3:10 PM EOD reminder alert
-            today_str = now_ist.strftime("%Y-%m-%d")
-            if (now_ist.hour == 15 and now_ist.minute >= 10) or now_ist.hour > 15:
-                if last_eod_alert_date != today_str:
-                    last_eod_alert_date = today_str
-                    cur_p = 23150.0
-                    notifier.send_eod_alert(price=cur_p, in_position=strategy.in_position, alert_time=now_ist)
-                    logger.info("⏰ 3:10 PM EOD Alert sent to Telegram!")
-
             # Check if 5-minute candle boundary reached (within 3 seconds of new candle) or on startup
             curr_bucket = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
 

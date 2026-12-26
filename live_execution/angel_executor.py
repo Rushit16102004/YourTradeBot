@@ -62,16 +62,19 @@ def calculate_option_charges(
 
 
 def notify_admin_alert(subject: str, message: str) -> None:
-    """Sends a non-blocking admin alert via Telegram if configured, plus server log."""
+    """Sends a non-blocking admin alert via Telegram (HTML) if configured, plus server log."""
     logger.warning("[ADMIN ALERT] %s: %s", subject, message)
     try:
+        import html
         from engine.background_engine import BackgroundTradingEngine
         eng = BackgroundTradingEngine.get_instance()
         notifier = getattr(eng, "notifier", None)
         if notifier and hasattr(notifier, "send_message"):
+            safe_sub = html.escape(str(subject))
+            safe_msg = html.escape(str(message))
             threading.Thread(
                 target=notifier.send_message,
-                args=(f"🚨 *Option Auto-Trade Alert*\n*{subject}*\n{message}",),
+                args=(f"🚨 <b>Option Auto-Trade Alert</b>\n<b>{safe_sub}</b>\n{safe_msg}", "HTML"),
                 daemon=True,
             ).start()
     except Exception:

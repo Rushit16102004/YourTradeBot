@@ -37,7 +37,7 @@ def test_telegram_signal_formatting(monkeypatch):
     assert ok
     assert len(sent_payloads) == 0  # No startup alert dispatched
 
-    # 2. BUY Signal
+    # 2. MAIN SIGNAL CALL (from BUY)
     sent_payloads.clear()
     ok, res = notifier.send_signal_alert(
         signal_name="BUY",
@@ -50,10 +50,10 @@ def test_telegram_signal_formatting(monkeypatch):
     assert ok
     assert len(sent_payloads) == 1
     text = sent_payloads[0][1]["text"]
-    assert "BUY / LONG ENTRY" in text
+    assert "MAIN SIGNAL: CALL" in text
     assert "22,750.00" in text
 
-    # 3. SELL Signal
+    # 3. MAIN SIGNAL PUT (from SELL)
     sent_payloads.clear()
     ok, res = notifier.send_signal_alert(
         signal_name="SELL",
@@ -65,9 +65,9 @@ def test_telegram_signal_formatting(monkeypatch):
     assert ok
     assert len(sent_payloads) == 1
     text_sell = sent_payloads[0][1]["text"]
-    assert "SELL / EXIT POSITION" in text_sell
+    assert "MAIN SIGNAL: PUT" in text_sell
 
-    # 4. EOD Alert (All positions exit today with date & time)
+    # 4. Legacy 3:30 PM EOD Alert disabled
     sent_payloads.clear()
     ok, res = notifier.send_eod_alert(
         price=22730.0,
@@ -77,13 +77,9 @@ def test_telegram_signal_formatting(monkeypatch):
         alert_time=datetime(2026, 10, 15, 15, 10, tzinfo=IST)
     )
     assert ok
-    assert len(sent_payloads) == 1
-    text_eod = sent_payloads[0][1]["text"]
-    assert "ALL POSITIONS EXIT TODAY" in text_eod
-    assert "Date:" in text_eod
-    assert "Time:" in text_eod
+    assert len(sent_payloads) == 0
 
-    # 5. S&R Breakout Alert (CALL-CALL-CALL and PUT-PUT-PUT)
+    # 5. S&R Breakout Alert (CALL & PUT)
     sent_payloads.clear()
     ok_call, _ = notifier.send_sr_breakout_alert(
         signal_type="CALL",
@@ -96,9 +92,8 @@ def test_telegram_signal_formatting(monkeypatch):
     assert ok_call
     assert len(sent_payloads) == 1
     call_text = sent_payloads[0][1]["text"]
-    assert "CALL-CALL-CALL-CALL-CALL" in call_text
+    assert "S&amp;R SIGNAL: CALL (BREAKOUT)" in call_text
     assert "22,510.00" in call_text
-    assert ">= 50 pts" in call_text
 
     sent_payloads.clear()
     ok_put, _ = notifier.send_sr_breakout_alert(
@@ -112,6 +107,24 @@ def test_telegram_signal_formatting(monkeypatch):
     assert ok_put
     assert len(sent_payloads) == 1
     put_text = sent_payloads[0][1]["text"]
-    assert "PUT-PUT-PUT-PUT-PUT" in put_text
+    assert "S&amp;R SIGNAL: PUT (BREAKOUT)" in put_text
     assert "22,380.00" in put_text
-    assert ">= 50 pts" in put_text
+
+    # 6. Daily Anchor Alerts (08:30, 08:45, 15:46, 16:00) + PF9_4 + Shortom
+    sent_payloads.clear()
+    assert notifier.send_morning_briefing_alert(True, "Open", ["✅ Angel One: Connected"], True)[0]
+    assert "GOOD MORNING" in sent_payloads[-1][1]["text"]
+    assert notifier.send_capital_balance_alert(34999.0, 0, 0.0, is_eod=False)[0]
+    assert "34,999.00" in sent_payloads[-1][1]["text"]
+    assert notifier.send_market_close_alert(25800.0)[0]
+    assert "MARKET IS CLOSED" in sent_payloads[-1][1]["text"]
+    assert notifier.send_capital_balance_alert(34999.0, 1, 8500.0, is_eod=True)[0]
+    assert "04:00 PM" in sent_payloads[-1][1]["text"]
+    assert notifier.send_pf94_entry_alert("ZFTF", "GROUP_A", "LIVE", "UP", 25800, "CE", "2026-12-29", 1, 65, 120.0, 230, 65, 0, 100, 70)[0]
+    assert "Group A" in sent_payloads[-1][1]["text"] and "CALL" in sent_payloads[-1][1]["text"]
+    assert notifier.send_pf94_exit_alert("GROUP_B", "PAPER", "CANDLE_SL_HIT", -4200.0, -65.0)[0]
+    assert "Group B" in sent_payloads[-1][1]["text"]
+    assert notifier.send_shortom_entry_alert("PAPER", 25800, 110.5, 105.0, 1, 65, 0.145)[0]
+    assert "SHORTOM PAPER ENTRY" in sent_payloads[-1][1]["text"]
+    assert notifier.send_shortom_exit_alert("LIVE", "EOD_15_25", 1850.0)[0]
+    assert "SHORTOM LIVE EXIT" in sent_payloads[-1][1]["text"]

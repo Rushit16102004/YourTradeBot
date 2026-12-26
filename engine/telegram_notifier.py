@@ -91,51 +91,31 @@ class TelegramNotifier:
 
         time_str = candle_time.strftime("%d-%b-%Y %H:%M:%S IST")
 
-        # Color & Icon based on signal
-        if signal_name == "BUY":
+        # Map any internal direction/signal into strict CALL or PUT
+        sig_u = str(signal_name or "").strip().upper()
+        if sig_u in ("BUY", "UP", "CE", "CALL"):
             icon = "🟢"
-            action_title = "<b>BUY / LONG ENTRY</b>"
-            header = "🚀 <b>NIFTY 50 NEW BUY SIGNAL</b> 🚀"
-        elif signal_name == "SELL":
+            dir_label = "CALL"
+            header = "🚀 <b>MAIN SIGNAL: CALL</b> 🚀"
+        elif sig_u in ("SELL", "DOWN", "PE", "PUT"):
             icon = "🔴"
-            action_title = "<b>SELL / EXIT POSITION</b>"
-            header = "⚠️ <b>NIFTY 50 EXIT / SELL SIGNAL</b> ⚠️"
+            dir_label = "PUT"
+            header = "🔻 <b>MAIN SIGNAL: PUT</b> 🔻"
         else:
             icon = "ℹ️"
-            action_title = f"<b>{signal_name}</b>"
-            header = f"📊 <b>NIFTY 50 SIGNAL UPDATE: {signal_name}</b>"
+            dir_label = sig_u or "SIGNAL"
+            header = f"📊 <b>MAIN SIGNAL: {dir_label}</b>"
 
-        # Format details
         lines = [
             header,
             "━━━━━━━━━━━━━━━━━━━━━━",
+            f"🏷️ <b>Signal Name:</b> MAIN SIGNAL (ZFTF)",
             f"📊 <b>Instrument:</b> {symbol} (NSE)",
-            f"⚡ <b>Action / Direction:</b> {icon} {action_title}",
+            f"⚡ <b>Direction:</b> {icon} <b>{dir_label}</b>",
             f"💰 <b>Execution Price:</b> ₹{price:,.2f}",
-        ]
-
-        if target is not None:
-            lines.append(f"🎯 <b>Target (+6%):</b> ₹{target:,.2f}")
-        if stop is not None:
-            lines.append(f"🛑 <b>Stop Loss (-3%):</b> ₹{stop:,.2f}")
-
-        if pnl_pct is not None:
-            pnl_icon = "📈" if pnl_pct >= 0 else "📉"
-            lines.append(f"{pnl_icon} <b>Unrealized P&L:</b> {pnl_pct:+.2f}%")
-
-        if z_score is not None:
-            lines.append(f"📐 <b>Z-Score:</b> {z_score:.2f} (Entry Thresh: 2.00)")
-        if slope is not None:
-            lines.append(f"📈 <b>Linreg Slope:</b> {slope:+.4f}")
-
-        if reason:
-            lines.append(f"📝 <b>Trigger Reason:</b> {reason}")
-
-        lines.extend([
-            f"🕒 <b>Candle Close Time:</b> {time_str}",
+            f"🕒 <b>Signal Time:</b> {time_str}",
             "━━━━━━━━━━━━━━━━━━━━━━",
-            "<i>ZFTF 5-Minute Algorithmic System</i>"
-        ])
+        ]
 
         msg = "\n".join(lines)
         return self.send_message(msg, parse_mode="HTML")
@@ -167,26 +147,229 @@ class TelegramNotifier:
         alert_time: Optional[datetime] = None,
         symbol: str = "NIFTY 50"
     ) -> Tuple[bool, str]:
-        """Sends daily EOD square-off reminder that all positions are exited with today's date and time."""
-        if alert_time is None:
-            alert_time = datetime.now(IST)
-        elif getattr(alert_time, "tzinfo", None) is None:
-            alert_time = IST.localize(alert_time)
-        else:
-            alert_time = alert_time.astimezone(IST)
+        """Deprecated 3:30 PM force-exit alert (disabled for Positional PF9_4)."""
+        logger.info("Legacy send_eod_alert skipped (replaced by 3:46 PM Market Close & 4:00 PM Balance alerts)")
+        return True, "Legacy EOD alert disabled"
 
-        date_str = alert_time.strftime("%d-%m-%Y")
-        time_str = alert_time.strftime("%H:%M:%S IST")
+    @staticmethod
+    def _to_ist(dt: Optional[datetime] = None) -> datetime:
+        if dt is None:
+            return datetime.now(IST)
+        if getattr(dt, "tzinfo", None) is None:
+            return IST.localize(dt)
+        return dt.astimezone(IST)
+
+    @staticmethod
+    def _dir_call_put(val: str) -> str:
+        u = str(val or "").strip().upper()
+        if u in ("CALL", "CE", "UP", "BUY"):
+            return "CALL"
+        if u in ("PUT", "PE", "DOWN", "SELL"):
+            return "PUT"
+        return u or "CALL"
+
+    def send_morning_briefing_alert(
+        self,
+        market_open: bool,
+        market_reason: str,
+        checks: list,
+        all_ok: bool,
+        alert_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        """08:30 AM IST daily anchor message (highlighted)."""
+        dt = self._to_ist(alert_time)
+        date_str = dt.strftime("%d-%b-%Y")
+        day_name = dt.strftime("%A")
+        mkt_line = "🟢 <b>Market Status:</b> OPEN Today" if market_open else f"🔴 <b>Market Status:</b> CLOSED ({market_reason})"
+        check_lines = "\n".join(checks)
+        footer = (
+            "✅ <b>All connections are ready for trading. Thank you!</b>"
+            if all_ok
+            else "❌ <b>Connection is NOT proper — please check the issue above!</b>"
+        )
+        msg = (
+            "╔══════════════════════════╗\n"
+            "🌅 <b>GOOD MORNING • DAILY BRIEFING (08:30 AM)</b>\n"
+            "╚══════════════════════════╝\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"{mkt_line}\n"
+            "<blockquote>"
+            "<b>🔌 System &amp; Angel One Health Check:</b>\n"
+            f"{check_lines}"
+            "</blockquote>\n"
+            f"{footer}"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_capital_balance_alert(
+        self,
+        available_cash: Optional[float],
+        open_live_count: int,
+        blocked_amount: float,
+        is_eod: bool = False,
+        alert_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        """08:45 AM IST & 04:00 PM IST highlighted capital & open live trades alert."""
+        dt = self._to_ist(alert_time)
+        date_str = dt.strftime("%d-%b-%Y")
+        day_name = dt.strftime("%A")
+        time_str = dt.strftime("%H:%M:%S IST")
+        cash_txt = f"₹{available_cash:,.2f}" if available_cash is not None else "Unavailable (Angel One Offline)"
+        if is_eod:
+            banner = "🌙 <b>END-OF-DAY BALANCE &amp; POSITIONS (04:00 PM)</b>"
+            cash_label = "Remaining Cash After Today's Trades"
+        else:
+            banner = "💼 <b>PRE-MARKET CAPITAL &amp; POSITIONS (08:45 AM)</b>"
+            cash_label = "Available Amount for Trade"
 
         msg = (
-            "🛑 <b>3:30 PM FORCE EXIT: ALL POSITIONS SQUARED OFF</b>\n"
+            "╔══════════════════════════╗\n"
+            f"{banner}\n"
+            "╚══════════════════════════╝\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name}) • ⏰ {time_str}\n"
+            "<blockquote>"
+            f"💰 <b>{cash_label}:</b> <code>{cash_txt}</code>\n"
+            f"📌 <b>Open Live Trades:</b> <code>{open_live_count}</code>\n"
+            f"🔒 <b>Blocked Amount in Open Trades:</b> <code>₹{blocked_amount:,.2f}</code>"
+            "</blockquote>"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_market_close_alert(
+        self,
+        spot_price: Optional[float] = None,
+        alert_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        """03:46 PM IST highlighted Market Closed anchor message."""
+        dt = self._to_ist(alert_time)
+        date_str = dt.strftime("%d-%b-%Y")
+        day_name = dt.strftime("%A")
+        time_str = dt.strftime("%H:%M:%S IST")
+        spot_line = f"\n📊 <b>NIFTY 50 Close:</b> <code>₹{spot_price:,.2f}</code>" if spot_price and spot_price > 0 else ""
+        msg = (
+            "╔══════════════════════════╗\n"
+            "🔔 <b>MARKET IS CLOSED (03:46 PM)</b>\n"
+            "╚══════════════════════════╝\n"
+            "<blockquote>"
+            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"⏰ <b>Time:</b> {time_str}"
+            f"{spot_line}\n"
+            "🛑 NSE Cash &amp; F&amp;O session has closed for today."
+            "</blockquote>"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_pf94_entry_alert(
+        self,
+        signal_name: str,
+        group_name: str,
+        mode: str,
+        direction: str,
+        strike: int,
+        option_type: str,
+        expiry_date: str,
+        lots: int,
+        quantity: int,
+        entry_premium: float,
+        target_pts: float,
+        hard_sl_pts: float,
+        candle_sl_pts: float = 0.0,
+        tsl_activate_pts: float = 0.0,
+        tsl_trail_pts: float = 0.0,
+        entry_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        dt = self._to_ist(entry_time)
+        time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
+        grp_label = "Group A" if str(group_name).upper() in ("GROUP_A", "GROUP A", "A") else "Group B"
+        dir_label = self._dir_call_put(direction if direction else option_type)
+        icon = "🟢" if dir_label == "CALL" else "🔴"
+        amount = round(float(entry_premium) * int(quantity), 2)
+        csl_line = f"\n🕯️ <b>Candle SL:</b> {candle_sl_pts:.0f} pts" if candle_sl_pts and candle_sl_pts > 0 else ""
+        tsl_txt = f"{tsl_activate_pts:.0f} / {tsl_trail_pts:.0f} pts" if (tsl_activate_pts > 0 and tsl_trail_pts > 0) else "OFF"
+        msg = (
+            f"{icon} <b>PF9_4 {mode.upper()} ENTRY • {grp_label}</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "⚠️ <b>ALL POSITIONS EXIT TODAY (3:30 PM MANDATORY EXIT)</b>\n"
-            f"📅 <b>Date:</b> {date_str}\n"
-            f"⏰ <b>Time:</b> {time_str}\n"
-            f"📊 <b>Instrument:</b> {symbol}\n"
+            f"🏷️ <b>Signal Name:</b> {signal_name}\n"
+            f"🧩 <b>Group:</b> {grp_label}\n"
+            f"⚡ <b>Direction:</b> <b>{dir_label}</b>\n"
+            f"🎯 <b>Strike Price:</b> {strike} {option_type.upper()} (Expiry: {expiry_date})\n"
+            f"📦 <b>Lots:</b> {lots} lot(s) ({quantity} qty)\n"
+            f"💰 <b>Deployed Amount:</b> ₹{amount:,.2f} (@ ₹{entry_premium:.2f})\n"
+            f"🎯 <b>Target:</b> +{target_pts:.0f} pts | 🛑 <b>Hard SL:</b> -{hard_sl_pts:.0f} pts{csl_line}\n"
+            f"🔄 <b>TSL:</b> {tsl_txt}\n"
+            f"🕒 <b>Entry Time:</b> {time_str}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_pf94_exit_alert(
+        self,
+        group_name: str,
+        mode: str,
+        exit_reason: str,
+        net_pnl: float,
+        spot_pnl_pts: Optional[float] = None,
+        exit_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        dt = self._to_ist(exit_time)
+        time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
+        grp_label = "Group A" if str(group_name).upper() in ("GROUP_A", "GROUP A", "A") else "Group B"
+        icon = "✅" if net_pnl >= 0 else "❌"
+        pts_txt = f" ({spot_pnl_pts:+.1f} pts)" if spot_pnl_pts is not None else ""
+        msg = (
+            f"{icon} <b>PF9_4 {mode.upper()} EXIT • {grp_label}</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "🛑 <i>3:30 PM Market close square-off completed. All intraday positions force-exited.</i>"
+            f"🧩 <b>Group:</b> {grp_label}\n"
+            f"📝 <b>Exit Reason:</b> {exit_reason}\n"
+            f"💵 <b>Net P&amp;L:</b> <b>₹{net_pnl:+,.2f}</b>{pts_txt}\n"
+            f"🕒 <b>Exit Time:</b> {time_str}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_shortom_entry_alert(
+        self,
+        mode: str,
+        strike: int,
+        ce_price: float,
+        pe_price: float,
+        lots: int,
+        quantity: int,
+        cpr_pct: float,
+        entry_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        dt = self._to_ist(entry_time)
+        time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
+        msg = (
+            f"⚡ <b>SHORTOM {mode.upper()} ENTRY</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🎯 <b>Strike Price:</b> {strike} ATM (CE + PE)\n"
+            f"📞 <b>CALL (CE) Price:</b> ₹{ce_price:.2f}\n"
+            f"📉 <b>PUT (PE) Price:</b> ₹{pe_price:.2f}\n"
+            f"📦 <b>Lots:</b> {lots} lot(s) ({quantity} qty/leg)\n"
+            f"📐 <b>CPR %:</b> {cpr_pct:.4f}%\n"
+            f"🕒 <b>Entry Time:</b> {time_str}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━"
+        )
+        return self.send_message(msg, parse_mode="HTML")
+
+    def send_shortom_exit_alert(
+        self,
+        mode: str,
+        exit_reason: str,
+        net_pnl: float,
+        exit_time: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        dt = self._to_ist(exit_time)
+        time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
+        icon = "✅" if net_pnl >= 0 else "❌"
+        msg = (
+            f"{icon} <b>SHORTOM {mode.upper()} EXIT</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📝 <b>Exit Reason:</b> {exit_reason}\n"
+            f"💵 <b>Net P&amp;L:</b> <b>₹{net_pnl:+,.2f}</b>\n"
+            f"🕒 <b>Exit Time:</b> {time_str}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━"
         )
         return self.send_message(msg, parse_mode="HTML")
 
@@ -217,35 +400,18 @@ class TelegramNotifier:
         date_str = alert_time.strftime("%d-%m-%Y")
         time_str = alert_time.strftime("%H:%M:%S IST")
 
-        is_call = signal_type.upper() == "CALL"
-        if is_call:
-            repeating_text = "CALL-CALL-CALL-CALL-CALL-CALL-CALL"
-            header = "🚀 <b>S&R SIGNAL: CALL-CALL-CALL-CALL-CALL</b> 🚀"
-            action_text = "BUY CALL (Bullish Strong Resistance Breakout)"
-            level_label = "Broken Strong Resistance"
-            target_label = "Next Resistance Target"
-        else:
-            repeating_text = "PUT-PUT-PUT-PUT-PUT-PUT-PUT"
-            header = "🔻 <b>S&R SIGNAL: PUT-PUT-PUT-PUT-PUT</b> 🔻"
-            action_text = "BUY PUT (Bearish Strong Support Breakdown)"
-            level_label = "Broken Strong Support"
-            target_label = "Next Support Target"
-
-        tf_info = f" • {timeframe_tag}" if timeframe_tag else ""
-
+        dir_label = self._dir_call_put(signal_type)
+        is_call = dir_label == "CALL"
+        icon = "🟢" if is_call else "🔴"
+        header = f"{icon} <b>S&amp;R SIGNAL: {dir_label} (BREAKOUT)</b>"
         lines = [
             header,
             "━━━━━━━━━━━━━━━━━━━━━━",
-            f"⚡ <b>Action:</b> {action_text}",
-            f"📊 <b>Instrument:</b> {symbol}",
+            f"🏷️ <b>Signal Name:</b> S&amp;R Breakout",
+            f"⚡ <b>Entry Direction:</b> <b>{dir_label}</b>",
             f"💰 <b>Trigger Price:</b> ₹{current_price:,.2f}",
-            f"🛡️ <b>{level_label}:</b> ₹{broken_level_price:,.2f} ({broken_level_bounces}x touches{tf_info})",
-            f"🎯 <b>{target_label}:</b> ₹{target_price:,.2f} (Gap: {target_gap:.1f} pts >= 50 pts)",
-            "✅ <b>Confirmation:</b> 2-Candle breakout confirmed without reversal",
-            f"📅 <b>Date:</b> {date_str}",
-            f"⏰ <b>Time:</b> {time_str}",
+            f"⏰ <b>Time:</b> {date_str} {time_str}",
             "━━━━━━━━━━━━━━━━━━━━━━",
-            f"🔔 <b>S&R Signal:</b> {repeating_text}...",
         ]
         msg = "\n".join(lines)
         return self.send_message(msg, parse_mode="HTML")
@@ -278,37 +444,18 @@ class TelegramNotifier:
         date_str = alert_time.strftime("%d-%m-%Y")
         time_str = alert_time.strftime("%H:%M:%S IST")
 
-        is_call = signal_type.upper() == "CALL"
-        if is_call:
-            repeating_text = "TRAP-CALL-TRAP-CALL-TRAP-CALL-TRAP-CALL"
-            header = "🪤 <b>S&R REVERSAL: TRAP-CALL-TRAP-CALL</b> 🪤"
-            action_text = "BUY CALL (Bear Trap / Liquidity Sweep Reversal)"
-            level_label = "Swept Strong Support"
-            target_label = "Next Resistance Target"
-            trap_desc = f"Institutional sell-stops swept with {wick_pct:.1f}% lower rejection wick"
-        else:
-            repeating_text = "TRAP-PUT-TRAP-PUT-TRAP-PUT-TRAP-PUT"
-            header = "🪤 <b>S&R REVERSAL: TRAP-PUT-TRAP-PUT</b> 🪤"
-            action_text = "BUY PUT (Bull Trap / Liquidity Sweep Reversal)"
-            level_label = "Swept Strong Resistance"
-            target_label = "Next Support Target"
-            trap_desc = f"Institutional buy-stops swept with {wick_pct:.1f}% upper rejection wick"
-
-        tf_info = f" • {timeframe_tag}" if timeframe_tag else ""
-
+        dir_label = self._dir_call_put(signal_type)
+        is_call = dir_label == "CALL"
+        icon = "🟢" if is_call else "🔴"
+        header = f"{icon} <b>S&amp;R SIGNAL: {dir_label} (REVERSAL)</b>"
         lines = [
             header,
             "━━━━━━━━━━━━━━━━━━━━━━",
-            f"⚡ <b>Action:</b> {action_text}",
-            f"📊 <b>Instrument:</b> {symbol}",
+            f"🏷️ <b>Signal Name:</b> S&amp;R Reversal",
+            f"⚡ <b>Entry Direction:</b> <b>{dir_label}</b>",
             f"💰 <b>Trigger Price:</b> ₹{current_price:,.2f}",
-            f"🛡️ <b>{level_label}:</b> ₹{swept_level_price:,.2f} ({swept_level_bounces}x touches{tf_info})",
-            f"🎯 <b>{target_label}:</b> ₹{target_price:,.2f} (Gap: {target_gap:.1f} pts >= 50 pts)",
-            f"🕯️ <b>Setup:</b> {trap_desc}",
-            f"📅 <b>Date:</b> {date_str}",
-            f"⏰ <b>Time:</b> {time_str}",
+            f"⏰ <b>Time:</b> {date_str} {time_str}",
             "━━━━━━━━━━━━━━━━━━━━━━",
-            f"🔔 <b>S&R Reversal:</b> {repeating_text}...",
         ]
         msg = "\n".join(lines)
         return self.send_message(msg, parse_mode="HTML")

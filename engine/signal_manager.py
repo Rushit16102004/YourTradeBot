@@ -101,37 +101,7 @@ class LiveSignalManager:
             self.check_eod_alert(float(last_closed['close']), ts)
 
     def check_eod_alert(self, price: float, current_dt: Optional[datetime] = None) -> bool:
-        """Dispatches daily 3:10 PM EOD reminder to exit all trades (once per day)."""
-        import pytz
-        ist = pytz.timezone("Asia/Kolkata")
-        if current_dt is None:
-            current_dt = datetime.now(ist)
-        elif getattr(current_dt, "tzinfo", None) is not None:
-            current_dt = current_dt.astimezone(ist)
-        else:
-            current_dt = ist.localize(current_dt)
-
-        today_str = current_dt.strftime("%Y-%m-%d")
-        # Check if 15:30 (3:30 PM) or later
-        if (current_dt.hour == 15 and current_dt.minute >= 30) or current_dt.hour > 15:
-            if self.last_eod_alert_date != today_str:
-                self.last_eod_alert_date = today_str
-                if self.telegram_notifier and self.telegram_notifier.is_configured:
-                    state = self.current_state
-                    threading.Thread(
-                        target=self.telegram_notifier.send_eod_alert,
-                        kwargs={
-                            "price": price,
-                            "in_position": state.in_position,
-                            "entry_price": state.entry_price,
-                            "pnl_pct": state.live_pnl_pct,
-                            "alert_time": current_dt,
-                            "symbol": "NIFTY 50"
-                        },
-                        daemon=True
-                    ).start()
-                    logger.info("Dispatched 3:30 PM EOD Force Exit alert for %s", today_str)
-                    return True
+        """Deprecated 3:10/3:30 PM force-exit alert disabled (replaced by 3:46 PM Market Close & 4:00 PM Balance alerts)."""
         return False
 
 

@@ -430,6 +430,37 @@ class AutoTradeManager:
             now_ist=now_dt,
         )
         logger.info("[%s] %s %s %s @ %.2f (qty=%d)", mode, group_name, strategy, contract.angel_symbol, entry_premium, filled_qty)
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            notifier = getattr(BackgroundTradingEngine.get_instance(), "notifier", None)
+            if notifier and notifier.is_configured:
+                tsl_act = float(settings.get("group_a_tsl_activate" if group_name == "GROUP_A" else "group_b_tsl_activate", 100.0))
+                tsl_trl = float(settings.get("group_a_tsl_trail" if group_name == "GROUP_A" else "group_b_tsl_trail", 70.0))
+                csl_v = float(settings.get("group_b_candle_sl", 65.0)) if group_name == "GROUP_B" else 0.0
+                threading.Thread(
+                    target=notifier.send_pf94_entry_alert,
+                    kwargs={
+                        "signal_name": strategy,
+                        "group_name": group_name,
+                        "mode": mode,
+                        "direction": direction,
+                        "strike": int(contract.strike),
+                        "option_type": str(contract.option_type),
+                        "expiry_date": str(contract.expiry_date),
+                        "lots": lots,
+                        "quantity": filled_qty,
+                        "entry_premium": entry_premium,
+                        "target_pts": spot_tp,
+                        "hard_sl_pts": spot_sl,
+                        "candle_sl_pts": csl_v,
+                        "tsl_activate_pts": tsl_act,
+                        "tsl_trail_pts": tsl_trl,
+                        "entry_time": now_dt,
+                    },
+                    daemon=True,
+                ).start()
+        except Exception:
+            pass
         return trade_rec
 
     def exit_trade(
@@ -517,6 +548,30 @@ class AutoTradeManager:
                 net_pnl,
                 float(day_state.get("closed_pnl", 0.0)),
             )
+            try:
+                from engine.background_engine import BackgroundTradingEngine
+                eng = BackgroundTradingEngine.get_instance()
+                notifier = getattr(eng, "notifier", None)
+                if notifier and notifier.is_configured:
+                    e_spot = float(trade.get("entry_spot") or 0.0)
+                    cur_spot = float(getattr(eng, "latest_price", 0.0) or 0.0)
+                    spot_pts = None
+                    if e_spot > 0 and cur_spot > 0:
+                        spot_pts = (cur_spot - e_spot) if str(trade.get("option_type", "CE")).upper() == "CE" else (e_spot - cur_spot)
+                    threading.Thread(
+                        target=notifier.send_pf94_exit_alert,
+                        kwargs={
+                            "group_name": str(trade.get("group_name", "GROUP_A")),
+                            "mode": mode,
+                            "exit_reason": exit_reason,
+                            "net_pnl": net_pnl,
+                            "spot_pnl_pts": spot_pts,
+                            "exit_time": now_dt,
+                        },
+                        daemon=True,
+                    ).start()
+            except Exception:
+                pass
             return True
 
     def force_exit_all(self, reason: str = "FORCE_EXIT_310PM", now_ist: Optional[datetime] = None) -> Dict[str, Any]:
