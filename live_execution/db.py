@@ -97,6 +97,7 @@ class LiveExecDB:
         # Runtime switch ALWAYS resets to OFF on server startup / restart and every new IST day!
         self._live_trading_on: bool = False
         self._live_switch_date: str = _today_ist_str()
+        self._group_live_switches: Dict[str, bool] = {"GROUP_A": False, "GROUP_B": False, "GROUP_C": False}
 
         # Independent Shortom runtime switch (resets to OFF on startup and every new IST day)
         self._shortom_live_on: bool = False
@@ -307,14 +308,37 @@ class LiveExecDB:
             today = _today_ist_str()
             if self._live_switch_date != today:
                 self._live_trading_on = False
+                self._group_live_switches = {"GROUP_A": False, "GROUP_B": False, "GROUP_C": False}
                 self._live_switch_date = today
             return self._live_trading_on
 
     def set_live_switch(self, enabled: bool) -> bool:
         with self._lock:
             self._live_switch_date = _today_ist_str()
-            self._live_trading_on = bool(enabled)
+            val = bool(enabled)
+            self._live_trading_on = val
+            self._group_live_switches = {"GROUP_A": val, "GROUP_B": val, "GROUP_C": val}
             return self._live_trading_on
+
+    def get_group_live_switches(self) -> Dict[str, bool]:
+        with self._lock:
+            self.get_live_switch()
+            return dict(self._group_live_switches)
+
+    def get_group_live_switch(self, group_name: str) -> bool:
+        with self._lock:
+            self.get_live_switch()
+            return bool(self._group_live_switches.get(str(group_name).upper(), False))
+
+    def set_group_live_switch(self, group_name: str, enabled: bool) -> Dict[str, bool]:
+        with self._lock:
+            self.get_live_switch()
+            self._live_switch_date = _today_ist_str()
+            g = str(group_name).upper()
+            if g in self._group_live_switches:
+                self._group_live_switches[g] = bool(enabled)
+            self._live_trading_on = any(self._group_live_switches.values())
+            return dict(self._group_live_switches)
 
     # ------------------------------------------------------------------
     # Settings CRUD

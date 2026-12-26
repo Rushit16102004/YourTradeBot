@@ -234,7 +234,7 @@ class AutoTradeManager:
         daily P&L limits, max trades, and group occupancy.
         Returns (allowed, mode, block_reason).
         """
-        mode = "LIVE" if self.db.get_live_switch() else "PAPER"
+        mode = "LIVE" if self.db.get_group_live_switch(group_name) else "PAPER"
         settings = self.db.get_settings()
 
         if settings.get("emergency_stopped"):
@@ -465,6 +465,34 @@ class AutoTradeManager:
             now_ist=now_dt,
         )
         logger.info("[%s] %s %s %s @ %.2f (qty=%d)", mode, group_name, strategy, contract.angel_symbol, entry_premium, filled_qty)
+        try:
+            from database.chart_signals_db import ChartSignalsDB
+            sig_dt = pd.to_datetime(signal_time)
+            if sig_dt.tzinfo is None:
+                sig_dt = IST.localize(sig_dt)
+            sig_ts = int(sig_dt.timestamp())
+            sig_type = "PF9_A" if group_name == "GROUP_A" else ("PF9_C" if group_name == "GROUP_C" else "PF9_B")
+            is_up = str(direction).upper() in ("UP", "BUY", "CALL", "CE")
+            if group_name == "GROUP_A":
+                color, shape, txt = ("#22c55e" if is_up else "#ef4444"), ("arrowUp" if is_up else "arrowDown"), f"GRP A {'CALL' if is_up else 'PUT'} ({mode})"
+            elif group_name == "GROUP_C":
+                color, shape, txt = ("#a855f7" if is_up else "#ec4899"), "square", f"GRP C {'CALL' if is_up else 'PUT'} ({mode})"
+            else:
+                color, shape, txt = ("#38bdf8" if is_up else "#f59e0b"), "circle", f"GRP B {'CALL' if is_up else 'PUT'} ({mode})"
+            ChartSignalsDB.get_instance().bulk_insert_signals([{
+                "signal_type": sig_type,
+                "time_ts": sig_ts,
+                "timestamp": str(signal_time),
+                "signal": "BUY" if is_up else "SELL",
+                "price": float(spot_price),
+                "reason": f"{strategy} {mode}",
+                "position": "belowBar" if is_up else "aboveBar",
+                "color": color,
+                "shape": shape,
+                "text": txt,
+            }])
+        except Exception as ex_cs:
+            logger.debug("ChartSignalsDB PF9 entry sync note: %s", ex_cs)
         try:
             from engine.background_engine import BackgroundTradingEngine
             notifier = getattr(BackgroundTradingEngine.get_instance(), "notifier", None)

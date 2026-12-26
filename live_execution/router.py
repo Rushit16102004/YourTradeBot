@@ -114,6 +114,7 @@ async def get_auto_trade_status(request: Request):
             "date": today,
             "ist_time": datetime.now(IST).strftime("%H:%M:%S"),
             "live_trading_on": db.get_live_switch(),
+            "group_live_switches": db.get_group_live_switches(),
             "paused": bool(settings.get("paused", False)),
             "emergency_stopped": bool(settings.get("emergency_stopped", False)),
             "angel_configured": angel_cfg.is_configured,
@@ -224,7 +225,42 @@ async def toggle_live_switch(request: Request, body: Dict[str, Any]):
             "reason": f"Admin turned Today's Live Trading {'ON' if new_state else 'OFF'}",
         }
     )
-    return JSONResponse(content={"status": "ok", "live_trading_on": new_state})
+    return JSONResponse(content={
+        "status": "ok",
+        "live_trading_on": new_state,
+        "group_live_switches": db.get_group_live_switches(),
+    })
+
+
+@router.post("/api/auto-trade/group-switch")
+async def toggle_group_live_switch(request: Request, body: Dict[str, Any]):
+    """Toggles Live Trading ON/OFF for an individual group (GROUP_A, GROUP_B, or GROUP_C)."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    grp = str(body.get("group") or "").strip().upper()
+    if grp not in ("GROUP_A", "GROUP_B", "GROUP_C"):
+        raise HTTPException(status_code=400, detail="group must be GROUP_A, GROUP_B, or GROUP_C")
+    enabled = bool(body.get("enabled", False))
+    confirmed = bool(body.get("confirm", False))
+    if enabled and not confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required before turning group Live Trading ON.")
+    settings = db.get_settings()
+    if enabled and settings.get("emergency_stopped"):
+        raise HTTPException(status_code=400, detail="Emergency Stop is active. Clear Emergency Stop first.")
+    switches = db.set_group_live_switch(grp, enabled)
+    db.log_signal({
+        "source": "ADMIN_CONTROL",
+        "direction_or_regime": f"{grp}_SWITCH_{'ON' if enabled else 'OFF'}",
+        "nifty_price": 0.0,
+        "switch_status": "ON" if db.get_live_switch() else "OFF",
+        "action": "recorded",
+        "reason": f"Admin turned {grp} Live Trading {'ON' if enabled else 'OFF'}",
+    })
+    return JSONResponse(content={
+        "status": "ok",
+        "live_trading_on": db.get_live_switch(),
+        "group_live_switches": switches,
+    })
 
 
 @router.post("/api/auto-trade/pause")

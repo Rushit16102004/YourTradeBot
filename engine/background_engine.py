@@ -2129,6 +2129,8 @@ class BackgroundTradingEngine:
         start_i = 1
         last_z_dir = None
         last_c_dir = None
+        pos_a = None
+        pos_b = None
         pos_c = None
         cd_c = 0
         op = df_ind["open"].values.astype(float) if "open" in df_ind.columns else cl
@@ -2155,6 +2157,26 @@ class BackgroundTradingEngine:
 
             if cd_c > 0:
                 cd_c -= 1
+            if pos_a is not None:
+                ep_a, d_a = pos_a["ep"], pos_a["dir"]
+                gf = (op[i] - ep_a) if d_a == "UP" else (ep_a - op[i])
+                ga = (ep_a - op[i]) if d_a == "UP" else (op[i] - ep_a)
+                fav = (hi[i] - ep_a) if d_a == "UP" else (ep_a - lo[i])
+                adv = (ep_a - lo[i]) if d_a == "UP" else (hi[i] - ep_a)
+                pos_a["m"] = max(pos_a["m"], fav)
+                cp = (cl[i] - ep_a) if d_a == "UP" else (ep_a - cl[i])
+                if ga >= 65.0 or adv >= 65.0 or gf >= 230.0 or fav >= 230.0 or (pos_a["m"] >= 100.0 and ((pos_a["m"] - gf) >= 70.0 or (pos_a["m"] - cp) >= 70.0)):
+                    pos_a = None
+            if pos_b is not None:
+                ep_b, d_b = pos_b["ep"], pos_b["dir"]
+                gf = (op[i] - ep_b) if d_b == "UP" else (ep_b - op[i])
+                ga = (ep_b - op[i]) if d_b == "UP" else (op[i] - ep_b)
+                fav = (hi[i] - ep_b) if d_b == "UP" else (ep_b - lo[i])
+                adv = (ep_b - lo[i]) if d_b == "UP" else (hi[i] - ep_b)
+                pos_b["m"] = max(pos_b["m"], fav)
+                cp = (cl[i] - ep_b) if d_b == "UP" else (ep_b - cl[i])
+                if ga >= 85.0 or adv >= 85.0 or gf >= 275.0 or fav >= 275.0 or (pos_b["m"] >= 100.0 and ((pos_b["m"] - gf) >= 70.0 or (pos_b["m"] - cp) >= 70.0)) or cp <= -65.0:
+                    pos_b = None
             if pos_c is not None:
                 ep_c, d_c = pos_c["ep"], pos_c["dir"]
                 gf = (op[i] - ep_c) if d_c == "UP" else (ep_c - op[i])
@@ -2180,7 +2202,8 @@ class BackgroundTradingEngine:
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
             if z_dir is not None and z_dir != last_z_dir:
-                if (z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN):
+                if pos_a is None and ((z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN)) and (i + 1) < len(df_ind):
+                    pos_a = {"dir": z_dir, "ep": float(op[i + 1]), "m": 0.0}
                     new_pf9_rows.append({
                         "signal_type": "PF9_A",
                         "time_ts": ts_sec,
@@ -2191,13 +2214,14 @@ class BackgroundTradingEngine:
                         "position": "belowBar" if z_dir == "UP" else "aboveBar",
                         "color": "#22c55e" if z_dir == "UP" else "#ef4444",
                         "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                        "text": f"GRP A {'BUY' if z_dir == 'UP' else 'SELL'}",
+                        "text": f"GRP A {'CALL' if z_dir == 'UP' else 'PUT'}",
                     })
             last_z_dir = z_dir
 
             if st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
-                if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
+                if pos_b is None and ((b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES)) and (i + 1) < len(df_ind):
+                    pos_b = {"dir": b_dir, "ep": float(op[i + 1]), "m": 0.0}
                     new_pf9_rows.append({
                         "signal_type": "PF9_B",
                         "time_ts": ts_sec,
@@ -2208,7 +2232,7 @@ class BackgroundTradingEngine:
                         "position": "belowBar" if b_dir == "UP" else "aboveBar",
                         "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
                         "shape": "circle",
-                        "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
+                        "text": f"GRP B {'CALL' if b_dir == 'UP' else 'PUT'}",
                     })
 
             if lgb_probs is not None and is_smart_time is not None:

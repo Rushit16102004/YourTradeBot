@@ -96,7 +96,10 @@
 
         <div class="settings-split">
             <div class="group-box">
-                <div class="card-title" style="color: var(--blue);">Group A Settings (ZFTF PF9_4 — Spot Points)</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+                    <div class="card-title" style="color: var(--blue); margin:0;">Group A Settings (ZFTF PF9_4 — Spot Points)</div>
+                    <button id="btn-live-ga" class="btn btn-switch-off" style="padding:4px 10px; font-size:11px; min-height:auto; width:auto;" onclick="toggleGroupLiveSwitch('GROUP_A')">Group A Live: OFF</button>
+                </div>
                 <div class="form-grid">
                     <div class="field"><label>Group A Lots (1 lot = 65 qty)</label><input id="set-ga-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group A Max Open Positions</label><input id="set-ga-max-open" type="number" min="1" max="50" /></div>
@@ -114,7 +117,10 @@
             </div>
 
             <div class="group-box">
-                <div class="card-title" style="color: var(--green);">Group B Settings (Supertrend 14, 2.5 + HMM — Spot Points)</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+                    <div class="card-title" style="color: var(--green); margin:0;">Group B Settings (Supertrend 14, 2.5 + HMM — Spot Points)</div>
+                    <button id="btn-live-gb" class="btn btn-switch-off" style="padding:4px 10px; font-size:11px; min-height:auto; width:auto;" onclick="toggleGroupLiveSwitch('GROUP_B')">Group B Live: OFF</button>
+                </div>
                 <div class="form-grid">
                     <div class="field"><label>Group B Lots (1 lot = 65 qty)</label><input id="set-gb-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group B Max Open Positions</label><input id="set-gb-max-open" type="number" min="1" max="50" /></div>
@@ -127,7 +133,10 @@
             </div>
 
             <div class="group-box">
-                <div class="card-title" style="color: #a855f7;">Group C Settings (LGBM 0.65 + HMM + SmartTime + CD=6 — Spot Points)</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+                    <div class="card-title" style="color: #a855f7; margin:0;">Group C Settings (LGBM 0.65 + HMM + SmartTime + CD=6 — Spot Points)</div>
+                    <button id="btn-live-gc" class="btn btn-switch-off" style="padding:4px 10px; font-size:11px; min-height:auto; width:auto;" onclick="toggleGroupLiveSwitch('GROUP_C')">Group C Live: OFF</button>
+                </div>
                 <div class="form-grid">
                     <div class="field"><label>Group C Lots (1 lot = 65 qty)</label><input id="set-gc-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group C Max Open Positions</label><input id="set-gc-max-open" type="number" min="1" max="50" /></div>
@@ -408,6 +417,15 @@
             gEl.textContent = d.angel_configured ? 'Angel One API Ready' : 'Keys Not Configured';
             gEl.style.color = d.angel_configured ? 'var(--green)' : 'var(--amber)';
             document.getElementById('val-safety-meta').textContent = `Broker: Angel One SmartAPI • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
+            const gsw = d.group_live_switches || {};
+            [['GROUP_A', 'btn-live-ga', 'Group A'], ['GROUP_B', 'btn-live-gb', 'Group B'], ['GROUP_C', 'btn-live-gc', 'Group C']].forEach(([gk, bid, lbl]) => {
+                const el = document.getElementById(bid);
+                if (!el) return;
+                const on = !!gsw[gk];
+                el.textContent = lbl + (on ? ' Live: ON' : ' Live: OFF');
+                el.className = on ? 'btn btn-switch-on' : 'btn btn-switch-off';
+            });
+
             const pfExecEl = document.getElementById('val-pf-exec');
             if (pfExecEl) {
                 pfExecEl.textContent = d.live_trading_on ? 'Angel One Live Execution: ON' : 'Angel One Live Execution: OFF';
@@ -507,6 +525,21 @@
                 body: JSON.stringify({ enabled: wantOn, confirm: wantOn })
             });
             if (!resp.ok) { const e = await resp.json(); alert(e.detail || 'Switch failed'); }
+            await loadStatus();
+        }
+
+        async function toggleGroupLiveSwitch(groupName) {
+            const gsw = (currentState && currentState.group_live_switches) || {};
+            const wantOn = !gsw[groupName];
+            if (wantOn) {
+                const ok = confirm(`⚠️ Turn ${groupName} Live Trading ON?\n\nNew ${groupName} signals will place REAL Angel One orders.`);
+                if (!ok) return;
+            }
+            const resp = await fetch('/api/auto-trade/group-switch?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(),
+                body: JSON.stringify({ group: groupName, enabled: wantOn, confirm: wantOn })
+            });
+            if (!resp.ok) { const e = await resp.json(); alert(e.detail || 'Group switch failed'); }
             await loadStatus();
         }
 
