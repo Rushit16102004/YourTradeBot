@@ -143,17 +143,22 @@ class AngelOrderExecutor:
                 return False, "smartapi-python or pyotp package is not installed"
 
             today = datetime.now(IST).date()
-            try:
-                sc = SmartConnect(api_key=cfg.api_key)
-                totp = pyotp.TOTP(cfg.totp_secret).now()
-                data = sc.generateSession(cfg.client_id, cfg.password, totp)
-                if not data or not data.get("status"):
-                    return False, f"Angel One authentication failed: {data}"
-                self._client = sc
-                self._last_auth_date = today
-                return True, ""
-            except Exception as ex:
-                return False, f"Angel One authentication failed: {ex}"
+            last_err = ""
+            for attempt in range(1, 4):
+                try:
+                    sc = SmartConnect(api_key=cfg.api_key)
+                    totp = pyotp.TOTP(cfg.totp_secret).now()
+                    data = sc.generateSession(cfg.client_id, cfg.password, totp)
+                    if data and data.get("status"):
+                        self._client = sc
+                        self._last_auth_date = today
+                        return True, ""
+                    last_err = f"Angel One authentication failed: {data}"
+                except Exception as ex:
+                    last_err = f"Angel One authentication failed: {ex}"
+                if attempt < 3:
+                    time.sleep(1.5)
+            return False, last_err
 
     def ensure_daily_session(self) -> Tuple[bool, str]:
         with self._lock:

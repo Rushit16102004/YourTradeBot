@@ -180,6 +180,7 @@ class TelegramNotifier:
         dt = self._to_ist(alert_time)
         date_str = dt.strftime("%d-%b-%Y")
         day_name = dt.strftime("%A")
+        time_str = dt.strftime("%H:%M:%S IST")
         mkt_line = "🟢 <b>Market Status:</b> OPEN Today" if market_open else f"🔴 <b>Market Status:</b> CLOSED ({market_reason})"
         check_lines = "\n".join(checks)
         footer = (
@@ -192,6 +193,7 @@ class TelegramNotifier:
             "🌅 <b>GOOD MORNING • DAILY BRIEFING</b>\n"
             "╚══════════════════════╝\n"
             f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"⏰ <b>Time:</b> {time_str}\n"
             f"{mkt_line}\n"
             "<blockquote>"
             "<b>🔌 System &amp; Angel One Health Check:</b>\n"
