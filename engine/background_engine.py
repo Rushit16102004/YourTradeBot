@@ -2129,6 +2129,9 @@ class BackgroundTradingEngine:
         start_i = 1
         last_z_dir = None
         last_c_dir = None
+        pos_c = None
+        cd_c = 0
+        op = df_ind["open"].values.astype(float) if "open" in df_ind.columns else cl
         if last_pf9_ts > 0:
             ts_all = [int(pd.Timestamp(t).timestamp()) for t in df_ind.index]
             import bisect
@@ -2149,6 +2152,25 @@ class BackgroundTradingEngine:
             ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
             if ts_sec > max_seen_pf9_ts:
                 max_seen_pf9_ts = ts_sec
+
+            if cd_c > 0:
+                cd_c -= 1
+            if pos_c is not None:
+                ep_c, d_c = pos_c["ep"], pos_c["dir"]
+                gf = (op[i] - ep_c) if d_c == "UP" else (ep_c - op[i])
+                ga = (ep_c - op[i]) if d_c == "UP" else (op[i] - ep_c)
+                fav = (hi[i] - ep_c) if d_c == "UP" else (ep_c - lo[i])
+                adv = (ep_c - lo[i]) if d_c == "UP" else (hi[i] - ep_c)
+                pos_c["m"] = max(pos_c["m"], fav)
+                cp = (cl[i] - ep_c) if d_c == "UP" else (ep_c - cl[i])
+                if ga >= 85.0 or adv >= 85.0:
+                    pos_c = None
+                    cd_c = 6
+                elif gf >= 225.0 or fav >= 225.0:
+                    pos_c = None
+                elif pos_c["m"] >= 100.0 and ((pos_c["m"] - gf) >= 70.0 or (pos_c["m"] - cp) >= 70.0):
+                    pos_c = None
+
             if not (dtime(9, 20) <= t_only < dtime(14, 25)):
                 continue
             reg = hmm_cache.get(ts, "")
@@ -2196,7 +2218,8 @@ class BackgroundTradingEngine:
                         c_dir = "UP"
                     elif lgb_probs[i, 0] >= 0.65 and reg in DOWN_REGIMES:
                         c_dir = "DOWN"
-                if c_dir is not None and c_dir != last_c_dir:
+                if c_dir is not None and c_dir != last_c_dir and pos_c is None and cd_c == 0 and (i + 1) < len(df_ind):
+                    pos_c = {"dir": c_dir, "ep": float(op[i + 1]), "m": 0.0}
                     new_pf9_rows.append({
                         "signal_type": "PF9_C",
                         "time_ts": ts_sec,
