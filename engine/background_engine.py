@@ -2079,6 +2079,87 @@ class BackgroundTradingEngine:
         if last_pf9_ts >= latest_bar_ts and last_pf9_ts > 0:
             return
 
+        # Load real PAPER / LIVE trades from auto_trading.db so chart PF9 signals
+        # match actual executed trades 1-to-1 from the first recorded trade onward.
+        import json as _json
+        import pytz as _pytz
+        _ist = _pytz.timezone("Asia/Kolkata")
+        real_pf9_rows = []
+        ab_cutoff_ts = None
+        c_trade_min_ts = None
+        try:
+            from live_execution.db import LiveExecDB
+            exec_db = LiveExecDB.get_instance()
+            with exec_db._connect() as _conn:
+                t_rows = _conn.execute(
+                    "SELECT group_name, signal_time, option_type, mode, regime_entry, meta_json "
+                    "FROM trades WHERE group_name IN ('GROUP_A', 'GROUP_B', 'GROUP_C') ORDER BY signal_time ASC"
+                ).fetchall()
+            for tr in t_rows:
+                grp = str(tr["group_name"] or "")
+                sig_str = str(tr["signal_time"] or "").strip()
+                if not sig_str:
+                    continue
+                try:
+                    sig_dt = pd.to_datetime(sig_str)
+                    if sig_dt.tzinfo is None:
+                        sig_dt = _ist.localize(sig_dt)
+                    sig_ts = int(sig_dt.timestamp())
+                except Exception:
+                    continue
+
+                if grp in ("GROUP_A", "GROUP_B"):
+                    if ab_cutoff_ts is None or sig_ts < ab_cutoff_ts:
+                        ab_cutoff_ts = sig_ts
+                elif grp == "GROUP_C":
+                    if c_trade_min_ts is None or sig_ts < c_trade_min_ts:
+                        c_trade_min_ts = sig_ts
+
+                spot_px = 0.0
+                try:
+                    meta = _json.loads(tr["meta_json"] or "{}")
+                    spot_px = float(meta.get("entry_spot") or 0.0)
+                except Exception:
+                    spot_px = 0.0
+                if spot_px <= 0.0 and len(df_ind) > 0:
+                    try:
+                        idx_pos = df_ind.index.get_indexer([sig_dt], method="pad")[0]
+                        if idx_pos >= 0:
+                            spot_px = float(df_ind["close"].iloc[idx_pos])
+                    except Exception:
+                        pass
+
+                is_up = str(tr["option_type"] or "").upper() in ("CE", "CALL", "UP", "BUY")
+                mode_lbl = str(tr["mode"] or "PAPER").upper()
+                reg_lbl = str(tr["regime_entry"] or "")
+                if grp == "GROUP_A":
+                    sig_type = "PF9_A"
+                    color, shape, txt = ("#22c55e" if is_up else "#ef4444"), ("arrowUp" if is_up else "arrowDown"), f"GRP A {'CALL' if is_up else 'PUT'} ({mode_lbl})"
+                elif grp == "GROUP_C":
+                    sig_type = "PF9_C"
+                    color, shape, txt = ("#a855f7" if is_up else "#ec4899"), "square", f"GRP C {'CALL' if is_up else 'PUT'} ({mode_lbl})"
+                else:
+                    sig_type = "PF9_B"
+                    color, shape, txt = ("#38bdf8" if is_up else "#f59e0b"), "circle", f"GRP B {'CALL' if is_up else 'PUT'} ({mode_lbl})"
+
+                real_pf9_rows.append({
+                    "signal_type": sig_type,
+                    "time_ts": sig_ts,
+                    "timestamp": sig_str,
+                    "signal": "BUY" if is_up else "SELL",
+                    "price": spot_px,
+                    "reason": f"{mode_lbl}:{reg_lbl}" if reg_lbl else mode_lbl,
+                    "position": "belowBar" if is_up else "aboveBar",
+                    "color": color,
+                    "shape": shape,
+                    "text": txt,
+                })
+        except Exception as ex_tr:
+            logger.debug("PF9 real trades sync note: %s", ex_tr)
+
+        default_c_cutoff = int(_ist.localize(pd.Timestamp("2026-12-26 15:30:00").to_pydatetime()).timestamp())
+        c_cutoff_ts = min(c_trade_min_ts, default_c_cutoff) if c_trade_min_ts is not None else default_c_cutoff
+
         hmm_cache = dict(hmm_reg_map or getattr(self, "_chart_hmm_reg_cache", {}) or {})
         if len(df_ind) >= 340 and not hmm_cache:
             hmm_eng = HMMRegimeEngine.get_instance()
@@ -2146,7 +2227,7 @@ class BackgroundTradingEngine:
                 pz_dn = stds[p_idx] > 0 and zs[p_idx] < -2.0 and slps[p_idx] < -0.15 and (vws[p_idx] <= 0 or (cl[p_idx] < vws[p_idx] and p_vw_z >= -2.4))
                 last_z_dir = "UP" if pz_up else ("DOWN" if pz_dn else None)
 
-        new_pf9_rows = []
+        new_pf9_rows = list(real_pf9_rows)
         max_seen_pf9_ts = last_pf9_ts
         for i in range(start_i, len(df_ind)):
             ts = df_ind.index[i]
@@ -2204,36 +2285,38 @@ class BackgroundTradingEngine:
             if z_dir is not None and z_dir != last_z_dir:
                 if pos_a is None and ((z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN)) and (i + 1) < len(df_ind):
                     pos_a = {"dir": z_dir, "ep": float(op[i + 1]), "m": 0.0}
-                    new_pf9_rows.append({
-                        "signal_type": "PF9_A",
-                        "time_ts": ts_sec,
-                        "timestamp": str(ts),
-                        "signal": "BUY" if z_dir == "UP" else "SELL",
-                        "price": float(cl[i]),
-                        "reason": f"HMM:{reg}",
-                        "position": "belowBar" if z_dir == "UP" else "aboveBar",
-                        "color": "#22c55e" if z_dir == "UP" else "#ef4444",
-                        "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                        "text": f"GRP A {'CALL' if z_dir == 'UP' else 'PUT'}",
-                    })
+                    if ab_cutoff_ts is None or ts_sec < ab_cutoff_ts:
+                        new_pf9_rows.append({
+                            "signal_type": "PF9_A",
+                            "time_ts": ts_sec,
+                            "timestamp": str(ts),
+                            "signal": "BUY" if z_dir == "UP" else "SELL",
+                            "price": float(cl[i]),
+                            "reason": f"HMM:{reg}",
+                            "position": "belowBar" if z_dir == "UP" else "aboveBar",
+                            "color": "#22c55e" if z_dir == "UP" else "#ef4444",
+                            "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
+                            "text": f"GRP A {'CALL' if z_dir == 'UP' else 'PUT'}",
+                        })
             last_z_dir = z_dir
 
             if st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
                 if pos_b is None and ((b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES)) and (i + 1) < len(df_ind):
                     pos_b = {"dir": b_dir, "ep": float(op[i + 1]), "m": 0.0}
-                    new_pf9_rows.append({
-                        "signal_type": "PF9_B",
-                        "time_ts": ts_sec,
-                        "timestamp": str(ts),
-                        "signal": "BUY" if b_dir == "UP" else "SELL",
-                        "price": float(cl[i]),
-                        "reason": f"HMM:{reg}",
-                        "position": "belowBar" if b_dir == "UP" else "aboveBar",
-                        "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
-                        "shape": "circle",
-                        "text": f"GRP B {'CALL' if b_dir == 'UP' else 'PUT'}",
-                    })
+                    if ab_cutoff_ts is None or ts_sec < ab_cutoff_ts:
+                        new_pf9_rows.append({
+                            "signal_type": "PF9_B",
+                            "time_ts": ts_sec,
+                            "timestamp": str(ts),
+                            "signal": "BUY" if b_dir == "UP" else "SELL",
+                            "price": float(cl[i]),
+                            "reason": f"HMM:{reg}",
+                            "position": "belowBar" if b_dir == "UP" else "aboveBar",
+                            "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
+                            "shape": "circle",
+                            "text": f"GRP B {'CALL' if b_dir == 'UP' else 'PUT'}",
+                        })
 
             if lgb_probs is not None and is_smart_time is not None:
                 c_dir = None
@@ -2244,18 +2327,19 @@ class BackgroundTradingEngine:
                         c_dir = "DOWN"
                 if c_dir is not None and c_dir != last_c_dir and pos_c is None and cd_c == 0 and (i + 1) < len(df_ind):
                     pos_c = {"dir": c_dir, "ep": float(op[i + 1]), "m": 0.0}
-                    new_pf9_rows.append({
-                        "signal_type": "PF9_C",
-                        "time_ts": ts_sec,
-                        "timestamp": str(ts),
-                        "signal": "BUY" if c_dir == "UP" else "SELL",
-                        "price": float(cl[i]),
-                        "reason": f"LGBM+HMM:{reg}",
-                        "position": "belowBar" if c_dir == "UP" else "aboveBar",
-                        "color": "#a855f7" if c_dir == "UP" else "#ec4899",
-                        "shape": "square",
-                        "text": f"GRP C {'CALL' if c_dir == 'UP' else 'PUT'}",
-                    })
+                    if ts_sec < c_cutoff_ts:
+                        new_pf9_rows.append({
+                            "signal_type": "PF9_C",
+                            "time_ts": ts_sec,
+                            "timestamp": str(ts),
+                            "signal": "BUY" if c_dir == "UP" else "SELL",
+                            "price": float(cl[i]),
+                            "reason": f"LGBM+HMM:{reg}",
+                            "position": "belowBar" if c_dir == "UP" else "aboveBar",
+                            "color": "#a855f7" if c_dir == "UP" else "#ec4899",
+                            "shape": "square",
+                            "text": f"GRP C {'CALL' if c_dir == 'UP' else 'PUT'}",
+                        })
                 last_c_dir = c_dir
 
         if new_pf9_rows:
