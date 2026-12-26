@@ -188,10 +188,10 @@ class TelegramNotifier:
             else "❌ <b>Connection is NOT proper — please check the issue above!</b>"
         )
         msg = (
-            "╔══════════════════════════╗\n"
-            "🌅 <b>GOOD MORNING • DAILY BRIEFING (08:30 AM)</b>\n"
-            "╚══════════════════════════╝\n"
-            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            "╔══════════════════════╗\n"
+            "🌅 <b>GOOD MORNING • DAILY BRIEFING</b>\n"
+            "╚══════════════════════╝\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name}) - (08:30 AM)\n"
             f"{mkt_line}\n"
             "<blockquote>"
             "<b>🔌 System &amp; Angel One Health Check:</b>\n"
@@ -223,9 +223,9 @@ class TelegramNotifier:
             cash_label = "Available Amount for Trade"
 
         msg = (
-            "╔══════════════════════════╗\n"
+            "╔══════════════════════╗\n"
             f"{banner}\n"
-            "╚══════════════════════════╝\n"
+            "╚══════════════════════╝\n"
             f"📅 <b>Date:</b> {date_str} ({day_name}) • ⏰ {time_str}\n"
             "<blockquote>"
             f"💰 <b>{cash_label}:</b> <code>{cash_txt}</code>\n"
@@ -247,11 +247,11 @@ class TelegramNotifier:
         time_str = dt.strftime("%H:%M:%S IST")
         spot_line = f"\n📊 <b>NIFTY 50 Close:</b> <code>₹{spot_price:,.2f}</code>" if spot_price and spot_price > 0 else ""
         msg = (
-            "╔══════════════════════════╗\n"
-            "🔔 <b>MARKET IS CLOSED (03:46 PM)</b>\n"
-            "╚══════════════════════════╝\n"
+            "╔══════════════════════╗\n"
+            "🔔 <b>MARKET IS CLOSED</b>\n"
+            "╚══════════════════════╝\n"
             "<blockquote>"
-            f"📅 <b>Date:</b> {date_str} ({day_name})\n"
+            f"📅 <b>Date:</b> {date_str} ({day_name}) - (03:46 PM)\n"
             f"⏰ <b>Time:</b> {time_str}"
             f"{spot_line}\n"
             "🛑 NSE Cash &amp; F&amp;O session has closed for today."
