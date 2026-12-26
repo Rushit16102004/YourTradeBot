@@ -209,6 +209,14 @@ def compute_lgbm_features(df_in: pd.DataFrame) -> pd.DataFrame:
 class LGBMRegimeEngine:
     """Thread-safe LightGBM predictor for Group C (isolated scaler + model)."""
 
+    _instance: Optional[LGBMRegimeEngine] = None
+
+    @classmethod
+    def get_instance(cls, models_dir: Optional[Path] = None) -> LGBMRegimeEngine:
+        if cls._instance is None:
+            cls._instance = cls(models_dir=models_dir)
+        return cls._instance
+
     def __init__(self, models_dir: Optional[Path] = None):
         self.models_dir = Path(models_dir) if models_dir else LGBM_MODELS_DIR
         self.model = None

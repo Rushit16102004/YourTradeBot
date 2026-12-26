@@ -335,7 +335,7 @@
                             <span class="ind-color-dot" style="background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);"></span>
                             <div>
                                 <div class="ind-name" style="color: #fbbf24;">🔥 PF9_4 Strong Signals <span id="pf9-lock-badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); padding: 1px 6px; border-radius: 999px; margin-left: 4px;">🔒 Register</span></div>
-                                <div class="ind-sub">HMM Regime Filtered Group A &amp; B Signals</div>
+                                <div class="ind-sub">Group A, B &amp; C Signals</div>
                             </div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 4px;" onclick="event.stopPropagation()">
@@ -1992,6 +1992,23 @@
         // Signal Markers (BUY / SELL) Toggle
         let isSignalsEnabled = false; // Signals OFF by default in Guest Mode (user0)
 
+        function findClosestCandle(tVal) {
+            if (!activeCandles || activeCandles.length === 0) return null;
+            let lo = 0, hi = activeCandles.length - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const mt = activeCandles[mid].time;
+                if (mt === tVal) return activeCandles[mid];
+                if (mt < tVal) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            const c1 = lo < activeCandles.length ? activeCandles[lo] : null;
+            const c2 = hi >= 0 ? activeCandles[hi] : null;
+            if (!c1) return c2;
+            if (!c2) return c1;
+            return Math.abs(c1.time - tVal) <= Math.abs(c2.time - tVal) ? c1 : c2;
+        }
+
         // Comprehensive Signal Markers Renderer (BUY @ ₹... & SELL @ ₹...)
         function renderSignalMarkers(signalsList) {
             if (!candleSeries) return;
@@ -2000,6 +2017,7 @@
                 return;
             }
             const markers = [];
+            const tfSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
             
             if (isSignalsEnabled) {
                 let sigSource = Array.isArray(signalsList) && signalsList.length > 0 ? signalsList : (chartData && Array.isArray(chartData.signals) ? chartData.signals : []);
@@ -2011,29 +2029,19 @@
 
                 if (Array.isArray(sigSource)) {
                     const seenTimes = new Set();
-                    const tfSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
                     sigSource.forEach(s => {
                         if (!s || !s.time) return;
                         let timeVal = Number(s.time);
                         let matchedCandle = (activeCandlesMap && activeCandlesMap.has(timeVal)) ? activeCandlesMap.get(timeVal) : null;
                         
-                        // Timeframe boundary alignment: Snap ONLY within the same candle bar window (never across sessions!)
+                        // Timeframe boundary alignment via O(log N) binary search
                         if (activeCandles && activeCandles.length > 0 && !matchedCandle) {
-                            let closestCandle = null;
-                            let minDiff = Infinity;
-                            for (let c of activeCandles) {
-                                let diff = Math.abs(c.time - timeVal);
-                                if (diff < minDiff) {
-                                    minDiff = diff;
-                                    closestCandle = c;
-                                }
-                                if (diff === 0) break;
-                            }
-                            if (closestCandle && minDiff < tfSec) {
+                            const closestCandle = findClosestCandle(timeVal);
+                            if (closestCandle && Math.abs(closestCandle.time - timeVal) < tfSec) {
                                 timeVal = closestCandle.time;
                                 matchedCandle = closestCandle;
                             } else {
-                                return; // Skip off-session/orphan signal not anchored to any displayed candle
+                                return;
                             }
                         }
 
@@ -2074,19 +2082,12 @@
             }
             if (typeof isUserPf9Enabled !== 'undefined' && isUserPf9Enabled && !_pf9ModeActive && Array.isArray(_userPf9Markers) && _userPf9Markers.length > 0) {
                 const seenSigKeys = new Set(markers.map(m => `${m.time}_${m.text}`));
-                const tfSec = (typeof getTimeframeSeconds === 'function') ? getTimeframeSeconds() : 300;
                 _userPf9Markers.forEach(pm => {
                     if (!pm || !pm.time) return;
                     let tVal = Number(pm.time);
                     if (activeCandles && activeCandles.length > 0 && !(activeCandlesMap && activeCandlesMap.has(tVal))) {
-                        let closest = null;
-                        let minD = Infinity;
-                        for (let c of activeCandles) {
-                            const d = Math.abs(c.time - tVal);
-                            if (d < minD) { minD = d; closest = c; }
-                            if (d === 0) break;
-                        }
-                        if (closest && minD < tfSec) {
+                        const closest = findClosestCandle(tVal);
+                        if (closest && Math.abs(closest.time - tVal) < tfSec) {
                             tVal = closest.time;
                         } else {
                             return;
@@ -2103,8 +2104,10 @@
             
             try {
                 if (_pf9ModeActive) return;
+                const nextKey = JSON.stringify(markers);
+                if (nextKey === lastRenderedMarkersKey) return;
                 candleSeries.setMarkers(markers);
-                lastRenderedMarkersKey = JSON.stringify(markers);
+                lastRenderedMarkersKey = nextKey;
             } catch (err) {
                 console.warn("candleSeries.setMarkers warning:", err);
             }
@@ -16003,15 +16006,23 @@ function showIndicatorLineActionPill(ind, point) {
         let _pf9LastFetchMs = 0;
 
         // Registered-User PF9_4 HMM Signals Overlay (Signals ONLY: never hides indicators/drawings, never shows SL/Target lines)
-        let isUserPf9Enabled = false;
+        let isUserPf9Enabled = localStorage.getItem('user_pf9_enabled') === '1';
         let _userPf9Markers = [];
         let _userPf9LastFetchMs = 0;
+
+        function _isRegisteredUser() {
+            const token = localStorage.getItem('auth_token');
+            if (!token) return false;
+            if (typeof currentUser !== 'undefined' && currentUser) {
+                return String(currentUser.role || '').toLowerCase() !== 'guest';
+            }
+            return true;
+        }
 
         function syncUserPf9LockUI() {
             const badge = document.getElementById('pf9-lock-badge');
             const chk = document.getElementById('chk-user-pf9');
-            const token = localStorage.getItem('auth_token');
-            const isRegistered = !!(token && typeof currentUser !== 'undefined' && currentUser && String(currentUser.role || '').toLowerCase() !== 'guest');
+            const isRegistered = _isRegisteredUser();
             if (badge) badge.style.display = isRegistered ? 'none' : 'inline-block';
             if (chk) chk.checked = isRegistered && isUserPf9Enabled;
         }
@@ -16019,7 +16030,7 @@ function showIndicatorLineActionPill(ind, point) {
         async function refreshUserPf9Signals(force = false) {
             if (!isUserPf9Enabled || _pf9ModeActive) return;
             const token = localStorage.getItem('auth_token');
-            if (!token || !currentUser || String(currentUser.role || '').toLowerCase() === 'guest') return;
+            if (!token || !_isRegisteredUser()) return;
             const now = Date.now();
             if (!force && (now - _userPf9LastFetchMs) < 15000) return;
             _userPf9LastFetchMs = now;
@@ -16031,6 +16042,7 @@ function showIndicatorLineActionPill(ind, point) {
                 const d = await res.json();
                 if (d.status === 'ok' && Array.isArray(d.markers)) {
                     _userPf9Markers = d.markers;
+                    lastRenderedMarkersKey = '';
                     if (typeof renderSignalMarkers === 'function') renderSignalMarkers();
                 }
             } catch (err) { console.warn('User PF9_4 load note:', err); }
@@ -16038,19 +16050,20 @@ function showIndicatorLineActionPill(ind, point) {
 
         async function toggleUserPf9Signals() {
             const chk = document.getElementById('chk-user-pf9');
-            const token = localStorage.getItem('auth_token');
-            const isRegistered = !!(token && typeof currentUser !== 'undefined' && currentUser && String(currentUser.role || '').toLowerCase() !== 'guest');
+            const isRegistered = _isRegisteredUser();
             if (!isRegistered) {
                 if (chk) chk.checked = false;
                 isUserPf9Enabled = false;
+                localStorage.setItem('user_pf9_enabled', '0');
                 if (typeof requireAuth === 'function') {
-                    requireAuth('unlock PF9_4 Strong Signals (HMM Regime Filtered)', 'register');
+                    requireAuth('unlock PF9_4 Strong Signals', 'register');
                 } else if (typeof openAuthModal === 'function') {
                     openAuthModal('register');
                 }
                 return;
             }
             isUserPf9Enabled = !isUserPf9Enabled;
+            localStorage.setItem('user_pf9_enabled', isUserPf9Enabled ? '1' : '0');
             if (chk) chk.checked = isUserPf9Enabled;
             if (isUserPf9Enabled) {
                 if (isSignalsEnabled) {
@@ -16060,13 +16073,19 @@ function showIndicatorLineActionPill(ind, point) {
                 await refreshUserPf9Signals(true);
             } else {
                 _userPf9Markers = [];
+                lastRenderedMarkersKey = '';
                 if (typeof renderSignalMarkers === 'function') renderSignalMarkers();
             }
             if (typeof updateIndicatorButtonsUI === 'function') updateIndicatorButtonsUI();
         }
 
         document.addEventListener('DOMContentLoaded', () => {
-            setTimeout(syncUserPf9LockUI, 400);
+            setTimeout(() => {
+                syncUserPf9LockUI();
+                if (isUserPf9Enabled && !_pf9ModeActive && _isRegisteredUser()) {
+                    refreshUserPf9Signals(true);
+                }
+            }, 400);
             setInterval(() => {
                 syncUserPf9LockUI();
                 if (isUserPf9Enabled && !_pf9ModeActive) refreshUserPf9Signals(false);

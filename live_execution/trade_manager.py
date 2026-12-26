@@ -474,11 +474,11 @@ class AutoTradeManager:
             sig_type = "PF9_A" if group_name == "GROUP_A" else ("PF9_C" if group_name == "GROUP_C" else "PF9_B")
             is_up = str(direction).upper() in ("UP", "BUY", "CALL", "CE")
             if group_name == "GROUP_A":
-                color, shape, txt = ("#22c55e" if is_up else "#ef4444"), ("arrowUp" if is_up else "arrowDown"), f"GRP A {'CALL' if is_up else 'PUT'} ({mode})"
+                color, shape, txt = ("#22c55e" if is_up else "#ef4444"), ("arrowUp" if is_up else "arrowDown"), f"GRP A {'CALL' if is_up else 'PUT'}"
             elif group_name == "GROUP_C":
-                color, shape, txt = ("#a855f7" if is_up else "#ec4899"), "square", f"GRP C {'CALL' if is_up else 'PUT'} ({mode})"
+                color, shape, txt = ("#a855f7" if is_up else "#ec4899"), "square", f"GRP C {'CALL' if is_up else 'PUT'}"
             else:
-                color, shape, txt = ("#38bdf8" if is_up else "#f59e0b"), "circle", f"GRP B {'CALL' if is_up else 'PUT'} ({mode})"
+                color, shape, txt = ("#38bdf8" if is_up else "#f59e0b"), "circle", f"GRP B {'CALL' if is_up else 'PUT'}"
             ChartSignalsDB.get_instance().bulk_insert_signals([{
                 "signal_type": sig_type,
                 "time_ts": sig_ts,
