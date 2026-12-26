@@ -44,6 +44,7 @@ from live_execution.hmm_regime_engine import (
     RESET_REGIMES,
     UP_REGIMES,
 )
+from live_execution.lgbm_engine import LGBMRegimeEngine, is_smart_time
 from live_execution.option_feed import OptionPremiumFeed, round_to_tick
 
 logger = logging.getLogger("AutoTradeManager")
@@ -83,6 +84,7 @@ class AutoTradeManager:
     ):
         self.db = db or LiveExecDB.get_instance()
         self.hmm = hmm_engine or HMMRegimeEngine.get_instance()
+        self.lgbm = LGBMRegimeEngine()
         self.mapper = contract_mapper or ContractMapper.get_instance()
         self.feed = option_feed or OptionPremiumFeed.get_instance()
         self.executor = executor or AngelOrderExecutor.get_instance()
@@ -90,9 +92,12 @@ class AutoTradeManager:
         self._lock = threading.RLock()
         self._last_processed_candle_ts: Optional[str] = None
         self._last_zftf_dir: Optional[str] = None  # "UP" | "DOWN" | None
+        self._last_lgbm_dir: Optional[str] = None
+        self._group_c_cooldown: int = 0
         # Pending entries to execute at next candle open
         self._pending_group_a: Optional[Dict[str, Any]] = None
         self._pending_group_b: Optional[Dict[str, Any]] = None
+        self._pending_group_c: Optional[Dict[str, Any]] = None
         # Group B 3rd-candle confirmation holder
         self._wait_3rd_group_b: Optional[Dict[str, Any]] = None
         self._last_force_exit_date: Optional[str] = None
@@ -191,6 +196,18 @@ class AutoTradeManager:
             self._execute_entry(
                 "GROUP_B",
                 p["strategy"],
+                p["direction"],
+                spot_price,
+                p["signal_time"],
+                now_ist=now_dt,
+            )
+
+        if self._pending_group_c is not None:
+            p = self._pending_group_c
+            self._pending_group_c = None
+            self._execute_entry(
+                "GROUP_C",
+                p.get("strategy", "LGBM_HMM"),
                 p["direction"],
                 spot_price,
                 p["signal_time"],
@@ -303,7 +320,7 @@ class AutoTradeManager:
             return None
 
         settings = self.db.get_settings()
-        lots_key = "group_a_lots" if group_name == "GROUP_A" else "group_b_lots"
+        lots_key = "group_a_lots" if group_name == "GROUP_A" else ("group_c_lots" if group_name == "GROUP_C" else "group_b_lots")
         lots = max(1, int(settings.get(lots_key, settings.get("lots", 1)) or 1))
 
         try:
@@ -336,6 +353,15 @@ class AutoTradeManager:
         broker_sl_oid = ""
         filled_qty = qty
         entry_premium = round_to_tick(est_ltp, contract.tick_size)
+        low_cap_note = ""
+
+        if mode == "LIVE":
+            req_margin = float(entry_premium) * int(qty) * 1.05
+            m_ok, avail_cash, m_err = self.executor.check_available_margin(req_margin)
+            if not m_ok:
+                mode = "PAPER"
+                low_cap_note = f"Low Capital Fallback (avail ₹{avail_cash:,.0f} < req ₹{req_margin:,.0f})"
+                logger.warning("[%s] %s low capital (%s) -> auto-switching to PAPER", group_name, strategy, m_err)
 
         if mode == "LIVE":
             res = self.executor.place_market_order(
@@ -347,26 +373,35 @@ class AutoTradeManager:
                 estimated_price=entry_premium,
             )
             if not res.success:
-                self._log_signal(
-                    strategy,
-                    direction,
-                    spot_price,
-                    "failed",
-                    f"Angel One BUY {res.status}: {res.message}",
-                    now_ist=now_dt,
-                )
-                return None
-            groww_order_ids = res.broker_order_id
-            filled_qty = res.filled_qty
-            entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
+                if "Insufficient" in str(res.message) or "margin" in str(res.message).lower():
+                    mode = "PAPER"
+                    low_cap_note = f"Low Capital Fallback ({res.message})"
+                    logger.warning("[%s] Order margin rejected -> auto-switching to PAPER", group_name)
+                else:
+                    self._log_signal(
+                        strategy,
+                        direction,
+                        spot_price,
+                        "failed",
+                        f"Angel One BUY {res.status}: {res.message}",
+                        now_ist=now_dt,
+                    )
+                    return None
+            else:
+                groww_order_ids = res.broker_order_id
+                filled_qty = res.filled_qty
+                entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
         # Compute option emergency SL / target levels from PF9_4 spot-point parameters (~0.55 ATM delta buffer)
         if group_name == "GROUP_A":
             spot_tp = float(settings.get("group_a_target", 230.0))
             spot_sl = float(settings.get("group_a_hard_sl", 65.0))
+        elif group_name == "GROUP_C":
+            spot_tp = float(settings.get("group_c_target", 225.0))
+            spot_sl = float(settings.get("group_c_hard_sl", 85.0))
         else:
-            spot_tp = float(settings.get("group_b_target", 340.0))
-            spot_sl = float(settings.get("group_b_hard_sl", 140.0))
+            spot_tp = float(settings.get("group_b_target", 275.0))
+            spot_sl = float(settings.get("group_b_hard_sl", 85.0))
         target_px = round_to_tick(entry_premium + spot_tp * 0.55, contract.tick_size)
         sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), contract.tick_size)
         tsl_px = 0.0
@@ -419,13 +454,13 @@ class AutoTradeManager:
             },
         }
         self.db.insert_trade(trade_rec)
-        action_str = "entered LIVE" if mode == "LIVE" else "entered PAPER"
+        action_str = "entered LIVE" if mode == "LIVE" else ("entered PAPER (Low Capital)" if low_cap_note else "entered PAPER")
         self._log_signal(
             strategy,
             direction,
             spot_price,
             action_str,
-            f"Entered {contract.angel_symbol} @ ₹{entry_premium:.2f} (qty={filled_qty})",
+            f"Entered {contract.angel_symbol} @ ₹{entry_premium:.2f} (qty={filled_qty})" + (f" [{low_cap_note}]" if low_cap_note else ""),
             linked_trade_id=trade_id,
             now_ist=now_dt,
         )
@@ -434,8 +469,15 @@ class AutoTradeManager:
             from engine.background_engine import BackgroundTradingEngine
             notifier = getattr(BackgroundTradingEngine.get_instance(), "notifier", None)
             if notifier and notifier.is_configured:
-                tsl_act = float(settings.get("group_a_tsl_activate" if group_name == "GROUP_A" else "group_b_tsl_activate", 100.0))
-                tsl_trl = float(settings.get("group_a_tsl_trail" if group_name == "GROUP_A" else "group_b_tsl_trail", 70.0))
+                if group_name == "GROUP_A":
+                    tsl_act = float(settings.get("group_a_tsl_activate", 100.0))
+                    tsl_trl = float(settings.get("group_a_tsl_trail", 70.0))
+                elif group_name == "GROUP_C":
+                    tsl_act = float(settings.get("group_c_tsl_activate", 100.0))
+                    tsl_trl = float(settings.get("group_c_tsl_trail", 70.0))
+                else:
+                    tsl_act = float(settings.get("group_b_tsl_activate", 100.0))
+                    tsl_trl = float(settings.get("group_b_tsl_trail", 70.0))
                 csl_v = float(settings.get("group_b_candle_sl", 65.0)) if group_name == "GROUP_B" else 0.0
                 threading.Thread(
                     target=notifier.send_pf94_entry_alert,
@@ -456,6 +498,7 @@ class AutoTradeManager:
                         "tsl_activate_pts": tsl_act,
                         "tsl_trail_pts": tsl_trl,
                         "entry_time": now_dt,
+                        "fallback_note": low_cap_note,
                     },
                     daemon=True,
                 ).start()
@@ -539,6 +582,8 @@ class AutoTradeManager:
                     "groww_order_ids": order_ids,
                 },
             )
+            if str(trade.get("group_name", "")) == "GROUP_C" and "SL" in str(exit_reason).upper():
+                self._group_c_cooldown = max(self._group_c_cooldown, int(settings.get("group_c_cooldown_bars", 6) or 6))
             logger.info(
                 "[%s] EXIT %s (%s) @ %.2f | Net P&L: ₹%.2f | Day Total: ₹%.2f",
                 mode,
@@ -627,7 +672,7 @@ class AutoTradeManager:
                 notify_admin_alert("Expiry Rollover Entry Failed", f"{next_contract.angel_symbol}: LTP unavailable")
                 continue
 
-            lots_key = "group_a_lots" if group_name == "GROUP_A" else "group_b_lots"
+            lots_key = "group_a_lots" if group_name == "GROUP_A" else ("group_c_lots" if group_name == "GROUP_C" else "group_b_lots")
             lots = max(1, int(trade.get("lots") or settings.get(lots_key, settings.get("lots", 1))))
             qty = lots * int(next_contract.lot_size)
             new_tid = f"{group_name[:2]}_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6].upper()}"
@@ -652,8 +697,15 @@ class AutoTradeManager:
                 filled_qty = res.filled_qty
                 entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
-            spot_tp = float(settings.get("group_a_target", 230.0)) if group_name == "GROUP_A" else float(settings.get("group_b_target", 340.0))
-            spot_sl = float(settings.get("group_a_hard_sl", 65.0)) if group_name == "GROUP_A" else float(settings.get("group_b_hard_sl", 140.0))
+            if group_name == "GROUP_A":
+                spot_tp = float(settings.get("group_a_target", 230.0))
+                spot_sl = float(settings.get("group_a_hard_sl", 65.0))
+            elif group_name == "GROUP_C":
+                spot_tp = float(settings.get("group_c_target", 225.0))
+                spot_sl = float(settings.get("group_c_hard_sl", 85.0))
+            else:
+                spot_tp = float(settings.get("group_b_target", 275.0))
+                spot_sl = float(settings.get("group_b_hard_sl", 85.0))
             target_px = round_to_tick(entry_premium + spot_tp * 0.55, next_contract.tick_size)
             sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), next_contract.tick_size)
 
@@ -773,13 +825,18 @@ class AutoTradeManager:
         if group_name == "GROUP_A":
             tp_pts = float(settings.get("group_a_target", 230.0))
             sl_pts = float(settings.get("group_a_hard_sl", 65.0))
-            tsl_act = float(settings.get("group_a_tsl_activate", 150.0))
-            tsl_trl = float(settings.get("group_a_tsl_trail", 60.0))
+            tsl_act = float(settings.get("group_a_tsl_activate", 100.0))
+            tsl_trl = float(settings.get("group_a_tsl_trail", 70.0))
+        elif group_name == "GROUP_C":
+            tp_pts = float(settings.get("group_c_target", 225.0))
+            sl_pts = float(settings.get("group_c_hard_sl", 85.0))
+            tsl_act = float(settings.get("group_c_tsl_activate", 100.0))
+            tsl_trl = float(settings.get("group_c_tsl_trail", 70.0))
         else:
-            tp_pts = float(settings.get("group_b_target", 340.0))
-            sl_pts = float(settings.get("group_b_hard_sl", 140.0))
-            tsl_act = float(settings.get("group_b_tsl_activate", 0.0))
-            tsl_trl = float(settings.get("group_b_tsl_trail", 0.0))
+            tp_pts = float(settings.get("group_b_target", 275.0))
+            sl_pts = float(settings.get("group_b_hard_sl", 85.0))
+            tsl_act = float(settings.get("group_b_tsl_activate", 100.0))
+            tsl_trl = float(settings.get("group_b_tsl_trail", 70.0))
 
         if tp_pts > 0 and spot_pnl >= tp_pts:
             fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
@@ -953,7 +1010,23 @@ class AutoTradeManager:
                     else:
                         self._log_signal("SUPERTREND_14_25", b_dir, spot_close, "ignored", f"HMM blocked ({reg_label})", now_ist=now_dt)
 
-            # 5. Execute confirmed Group A / Group B entries immediately on the spot (no waiting for next tick!)
+            # 5. Evaluate Group C (LGBM prob >= 0.65 + HMM UP/DOWN_REGIMES + SmartTime + 6-bar SL cooldown)
+            if self._group_c_cooldown > 0:
+                self._group_c_cooldown -= 1
+            max_open_c = max(1, int(settings.get("group_c_max_open", 1) or 1))
+            prob_th = float(settings.get("group_c_prob_threshold", 0.65) or 0.65)
+            c_dir = None
+            if in_window and self.lgbm.is_ready and is_smart_time(now_dt):
+                sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)
+                if buy_p >= prob_th and reg_label in UP_REGIMES:
+                    c_dir = "UP"
+                elif sell_p >= prob_th and reg_label in DOWN_REGIMES:
+                    c_dir = "DOWN"
+            if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0:
+                self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
+            self._last_lgbm_dir = c_dir
+
+            # 6. Execute confirmed Group A / B / C entries immediately on the spot (no waiting for next tick!)
             exec_spot = float(live_spot_price) if (live_spot_price and live_spot_price > 1000.0) else spot_close
             self._sync_atm_tracker(exec_spot, now_dt)
             self._flush_pending_entries(exec_spot, now_dt)

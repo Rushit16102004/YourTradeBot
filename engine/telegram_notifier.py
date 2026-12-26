@@ -280,15 +280,23 @@ class TelegramNotifier:
         tsl_activate_pts: float = 0.0,
         tsl_trail_pts: float = 0.0,
         entry_time: Optional[datetime] = None,
+        fallback_note: str = "",
     ) -> Tuple[bool, str]:
         dt = self._to_ist(entry_time)
         time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
-        grp_label = "Group A" if str(group_name).upper() in ("GROUP_A", "GROUP A", "A") else "Group B"
+        gu = str(group_name).upper()
+        if gu in ("GROUP_A", "GROUP A", "A"):
+            grp_label = "Group A"
+        elif gu in ("GROUP_C", "GROUP C", "C"):
+            grp_label = "Group C"
+        else:
+            grp_label = "Group B"
         dir_label = self._dir_call_put(direction if direction else option_type)
         icon = "🟢" if dir_label == "CALL" else "🔴"
         amount = round(float(entry_premium) * int(quantity), 2)
         csl_line = f"\n🕯️ <b>Candle SL:</b> {candle_sl_pts:.0f} pts" if candle_sl_pts and candle_sl_pts > 0 else ""
         tsl_txt = f"{tsl_activate_pts:.0f} / {tsl_trail_pts:.0f} pts" if (tsl_activate_pts > 0 and tsl_trail_pts > 0) else "OFF"
+        fb_line = f"\n⚠️ <b>Mode Note:</b> {fallback_note}" if fallback_note else ""
         msg = (
             f"{icon} <b>PF9_4 {mode.upper()} ENTRY • {grp_label}</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -299,7 +307,7 @@ class TelegramNotifier:
             f"📦 <b>Lots:</b> {lots} lot(s) ({quantity} qty)\n"
             f"💰 <b>Deployed Amount:</b> ₹{amount:,.2f} (@ ₹{entry_premium:.2f})\n"
             f"🎯 <b>Target:</b> +{target_pts:.0f} pts | 🛑 <b>Hard SL:</b> -{hard_sl_pts:.0f} pts{csl_line}\n"
-            f"🔄 <b>TSL:</b> {tsl_txt}\n"
+            f"🔄 <b>TSL:</b> {tsl_txt}{fb_line}\n"
             f"🕒 <b>Entry Time:</b> {time_str}\n"
             "━━━━━━━━━━━━━━━━━━━━━━"
         )
@@ -316,7 +324,13 @@ class TelegramNotifier:
     ) -> Tuple[bool, str]:
         dt = self._to_ist(exit_time)
         time_str = dt.strftime("%d-%b-%Y %H:%M:%S IST")
-        grp_label = "Group A" if str(group_name).upper() in ("GROUP_A", "GROUP A", "A") else "Group B"
+        gu = str(group_name).upper()
+        if gu in ("GROUP_A", "GROUP A", "A"):
+            grp_label = "Group A"
+        elif gu in ("GROUP_C", "GROUP C", "C"):
+            grp_label = "Group C"
+        else:
+            grp_label = "Group B"
         icon = "✅" if net_pnl >= 0 else "❌"
         pts_txt = f" ({spot_pnl_pts:+.1f} pts)" if spot_pnl_pts is not None else ""
         msg = (

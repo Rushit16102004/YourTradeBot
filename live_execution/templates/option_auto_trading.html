@@ -125,6 +125,19 @@
                     <div class="field"><label>Group B Candle SL (pts)</label><input id="set-gb-csl" type="number" step="1" /></div>
                 </div>
             </div>
+
+            <div class="group-box">
+                <div class="card-title" style="color: #a855f7;">Group C Settings (LGBM 0.65 + HMM + SmartTime + CD=6 — Spot Points)</div>
+                <div class="form-grid">
+                    <div class="field"><label>Group C Lots (1 lot = 65 qty)</label><input id="set-gc-lots" type="number" min="1" max="50" /></div>
+                    <div class="field"><label>Group C Max Open Positions</label><input id="set-gc-max-open" type="number" min="1" max="50" /></div>
+                    <div class="field"><label>Group C Target (pts)</label><input id="set-gc-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group C Hard SL (pts)</label><input id="set-gc-hsl" type="number" step="1" /></div>
+                    <div class="field"><label>Group C TSL Activate (pts)</label><input id="set-gc-tsl-act" type="number" step="1" /></div>
+                    <div class="field"><label>Group C TSL Trail (pts)</label><input id="set-gc-tsl-tr" type="number" step="1" /></div>
+                    <div class="field"><label>Group C SL Cooldown (bars)</label><input id="set-gc-cd" type="number" min="0" max="50" /></div>
+                </div>
+            </div>
         </div>
 
         <div style="margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
@@ -421,6 +434,13 @@
                 document.getElementById('set-gb-tsl-act').value = s.group_b_tsl_activate ?? 100;
                 document.getElementById('set-gb-tsl-tr').value = s.group_b_tsl_trail ?? 70;
                 document.getElementById('set-gb-csl').value = s.group_b_candle_sl ?? 65;
+                document.getElementById('set-gc-lots').value = s.group_c_lots ?? 1;
+                document.getElementById('set-gc-max-open').value = s.group_c_max_open ?? 1;
+                document.getElementById('set-gc-target').value = s.group_c_target ?? 225;
+                document.getElementById('set-gc-hsl').value = s.group_c_hard_sl ?? 85;
+                document.getElementById('set-gc-tsl-act').value = s.group_c_tsl_activate ?? 100;
+                document.getElementById('set-gc-tsl-tr').value = s.group_c_tsl_trail ?? 70;
+                document.getElementById('set-gc-cd').value = s.group_c_cooldown_bars ?? 6;
                 document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 600000;
                 document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 350000;
                 if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;
@@ -524,6 +544,13 @@
                 group_b_tsl_activate: Number(document.getElementById('set-gb-tsl-act').value),
                 group_b_tsl_trail: Number(document.getElementById('set-gb-tsl-tr').value),
                 group_b_candle_sl: Number(document.getElementById('set-gb-csl').value),
+                group_c_lots: Number(document.getElementById('set-gc-lots').value),
+                group_c_max_open: Number(document.getElementById('set-gc-max-open').value),
+                group_c_target: Number(document.getElementById('set-gc-target').value),
+                group_c_hard_sl: Number(document.getElementById('set-gc-hsl').value),
+                group_c_tsl_activate: Number(document.getElementById('set-gc-tsl-act').value),
+                group_c_tsl_trail: Number(document.getElementById('set-gc-tsl-tr').value),
+                group_c_cooldown_bars: Number(document.getElementById('set-gc-cd').value),
                 daily_profit_limit: Number(document.getElementById('set-dp-limit').value),
                 daily_loss_limit: Number(document.getElementById('set-dl-limit').value),
             };

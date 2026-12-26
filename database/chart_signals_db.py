@@ -176,7 +176,7 @@ class ChartSignalsDB:
                     """
                     SELECT time_ts, position, color, shape, text
                     FROM chart_signals
-                    WHERE signal_type IN ('PF9_A', 'PF9_B') AND time_ts >= ?
+                    WHERE signal_type IN ('PF9_A', 'PF9_B', 'PF9_C') AND time_ts >= ?
                     ORDER BY time_ts ASC
                     """,
                     (int(since_ts),),

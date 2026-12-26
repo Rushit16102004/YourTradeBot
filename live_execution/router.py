@@ -318,14 +318,18 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         "group_a_max_open",
         "group_b_lots",
         "group_b_max_open",
+        "group_c_lots",
+        "group_c_max_open",
     )
-    int_nonneg_fields = ("max_trades_per_day",)
+    int_nonneg_fields = ("max_trades_per_day", "group_c_cooldown_bars")
     float_positive_fields = (
         "group_a_target",
         "group_a_hard_sl",
         "group_b_target",
         "group_b_candle_sl",
         "group_b_hard_sl",
+        "group_c_target",
+        "group_c_hard_sl",
         "daily_profit_limit",
         "daily_loss_limit",
     )
@@ -334,6 +338,8 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         "group_a_tsl_trail",
         "group_b_tsl_activate",
         "group_b_tsl_trail",
+        "group_c_tsl_activate",
+        "group_c_tsl_trail",
     )
 
     for f in int_positive_fields:

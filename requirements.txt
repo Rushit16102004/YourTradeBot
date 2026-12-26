@@ -9,6 +9,8 @@ pandas>=2.2.0
 numpy>=1.26.0
 pytz>=2024.1
 plotly>=5.20.0
+lightgbm>=4.0.0
+scikit-learn>=1.4.0
 
 # Vector Database & Embeddings (RAG)
 chromadb>=0.5.0

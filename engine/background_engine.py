@@ -2114,9 +2114,21 @@ class BackgroundTradingEngine:
         STRONG_UP = {"Expansion Up", "Markup"}
         STRONG_DN = {"Expansion Down", "Markdown"}
 
+        # Precompute LightGBM probabilities for Group C (LGBM 0.65 + HMM + SmartTime + CD=6)
+        lgb_probs = None
+        try:
+            from live_execution.lgbm_engine import LGBMRegimeEngine, is_smart_time
+            lgb_eng = LGBMRegimeEngine()
+            if lgb_eng.is_ready:
+                lgb_probs = lgb_eng.predict_probs_df(df_ind)
+        except Exception as ex_lgb:
+            logger.debug("PF9_C chart LGBM note: %s", ex_lgb)
+            is_smart_time = None
+
         # If already seeded, only evaluate newly closed bars (> last_pf9_ts)
         start_i = 1
         last_z_dir = None
+        last_c_dir = None
         if last_pf9_ts > 0:
             ts_all = [int(pd.Timestamp(t).timestamp()) for t in df_ind.index]
             import bisect
@@ -2176,6 +2188,28 @@ class BackgroundTradingEngine:
                         "shape": "circle",
                         "text": f"GRP B ST {'BUY' if b_dir == 'UP' else 'SELL'}",
                     })
+
+            if lgb_probs is not None and is_smart_time is not None:
+                c_dir = None
+                if is_smart_time(ts):
+                    if lgb_probs[i, 1] >= 0.65 and reg in UP_REGIMES:
+                        c_dir = "UP"
+                    elif lgb_probs[i, 0] >= 0.65 and reg in DOWN_REGIMES:
+                        c_dir = "DOWN"
+                if c_dir is not None and c_dir != last_c_dir:
+                    new_pf9_rows.append({
+                        "signal_type": "PF9_C",
+                        "time_ts": ts_sec,
+                        "timestamp": str(ts),
+                        "signal": "BUY" if c_dir == "UP" else "SELL",
+                        "price": float(cl[i]),
+                        "reason": f"LGBM+HMM:{reg}",
+                        "position": "belowBar" if c_dir == "UP" else "aboveBar",
+                        "color": "#a855f7" if c_dir == "UP" else "#ec4899",
+                        "shape": "square",
+                        "text": f"GRP C {'CALL' if c_dir == 'UP' else 'PUT'}",
+                    })
+                last_c_dir = c_dir
 
         if new_pf9_rows:
             cs_db.bulk_insert_signals(new_pf9_rows)
