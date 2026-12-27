@@ -2156,6 +2156,10 @@ class BackgroundTradingEngine:
             logger.debug("PF9_C chart LGBM note: %s", ex_lgb)
             is_smart_time = None
 
+        import pytz as _pytz
+        _ist = _pytz.timezone("Asia/Kolkata")
+        live_only_cutoff = int(_ist.localize(pd.Timestamp("2026-12-28 00:00:00").to_pydatetime()).timestamp())
+
         new_pf9_rows = []
         max_seen_pf9_ts = last_pf9_ts
         for i in range(start_i, len(df_ind)):
@@ -2164,6 +2168,9 @@ class BackgroundTradingEngine:
             ts_sec = int(ts.timestamp()) if hasattr(ts, "timestamp") else 0
             if ts_sec > max_seen_pf9_ts:
                 max_seen_pf9_ts = ts_sec
+
+            if ts_sec >= live_only_cutoff:
+                continue
 
             if not (dtime(9, 20) <= t_only < dtime(14, 25)):
                 continue

@@ -1013,6 +1013,24 @@ class AutoTradeManager:
                     self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"Group A max open ({max_open_a}) reached", now_ist=now_dt)
 
             # 4. Evaluate Group B (PF9_4: Supertrend(14, 2.5) flip + HMM UP/DOWN_REGIMES, 09:20-14:25)
+            # 4. Evaluate Group C (LGBM prob >= 0.65 + HMM UP/DOWN_REGIMES + SmartTime + 6-bar SL cooldown)
+            if self._group_c_cooldown > 0:
+                self._group_c_cooldown -= 1
+            max_open_c = max(1, int(settings.get("group_c_max_open", 1) or 1))
+            prob_th = float(settings.get("group_c_prob_threshold", 0.65) or 0.65)
+            c_dir = None
+            if in_window and self.lgbm.is_ready and is_smart_time(now_dt):
+                sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)
+                if buy_p >= prob_th and reg_label in UP_REGIMES:
+                    c_dir = "UP"
+                elif sell_p >= prob_th and reg_label in DOWN_REGIMES:
+                    c_dir = "DOWN"
+            if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0:
+                self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
+            self._last_lgbm_dir = c_dir
+
+            # 5. Evaluate Group B (Supertrend 14, 2.5 + HMM UP/DOWN_REGIMES + Rule 1 conflict check vs A/C)
+            max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
             if in_window and open_counts.get("GROUP_B", 0) < max_open_b and len(df_5m_closed) >= 20:
                 hi_arr = df_5m_closed["high"].values.astype(float)
                 lo_arr = df_5m_closed["low"].values.astype(float)
@@ -1035,25 +1053,33 @@ class AutoTradeManager:
                     b_dir = "UP" if st_d[-1] == 1 else "DOWN"
                     hmm_ok_b = (reg_label in UP_REGIMES) if b_dir == "UP" else (reg_label in DOWN_REGIMES)
                     if hmm_ok_b:
-                        self._pending_group_b = {"strategy": "SUPERTREND_14_25", "direction": b_dir, "signal_time": candle_ts_str}
+                        # Rule 1: Skip Group B if Group A or Group C has an OPEN trade (PAPER or LIVE)
+                        # or same-candle pending entry in the opposite direction.
+                        opp_opt = "PE" if b_dir == "UP" else "CE"
+                        opp_dir = "DOWN" if b_dir == "UP" else "UP"
+                        conflict_grp = None
+                        for ot in open_trades:
+                            og = str(ot.get("group_name") or "")
+                            if og in ("GROUP_A", "GROUP_C") and str(ot.get("option_type") or "").upper() == opp_opt:
+                                conflict_grp = f"{og} ({ot.get('mode', 'OPEN')})"
+                                break
+                        if not conflict_grp and self._pending_group_a and self._pending_group_a.get("direction") == opp_dir:
+                            conflict_grp = "GROUP_A (PENDING)"
+                        if not conflict_grp and self._pending_group_c and self._pending_group_c.get("direction") == opp_dir:
+                            conflict_grp = "GROUP_C (PENDING)"
+                        if conflict_grp:
+                            self._log_signal(
+                                "SUPERTREND_14_25",
+                                b_dir,
+                                spot_close,
+                                "ignored",
+                                f"Rule 1: skipped conflicting Group B vs open {conflict_grp}",
+                                now_ist=now_dt,
+                            )
+                        else:
+                            self._pending_group_b = {"strategy": "SUPERTREND_14_25", "direction": b_dir, "signal_time": candle_ts_str}
                     else:
                         self._log_signal("SUPERTREND_14_25", b_dir, spot_close, "ignored", f"HMM blocked ({reg_label})", now_ist=now_dt)
-
-            # 5. Evaluate Group C (LGBM prob >= 0.65 + HMM UP/DOWN_REGIMES + SmartTime + 6-bar SL cooldown)
-            if self._group_c_cooldown > 0:
-                self._group_c_cooldown -= 1
-            max_open_c = max(1, int(settings.get("group_c_max_open", 1) or 1))
-            prob_th = float(settings.get("group_c_prob_threshold", 0.65) or 0.65)
-            c_dir = None
-            if in_window and self.lgbm.is_ready and is_smart_time(now_dt):
-                sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)
-                if buy_p >= prob_th and reg_label in UP_REGIMES:
-                    c_dir = "UP"
-                elif sell_p >= prob_th and reg_label in DOWN_REGIMES:
-                    c_dir = "DOWN"
-            if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0:
-                self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
-            self._last_lgbm_dir = c_dir
 
             # 6. Execute confirmed Group A / B / C entries immediately on the spot (no waiting for next tick!)
             exec_spot = float(live_spot_price) if (live_spot_price and live_spot_price > 1000.0) else spot_close
