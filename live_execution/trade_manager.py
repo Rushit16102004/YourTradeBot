@@ -397,8 +397,8 @@ class AutoTradeManager:
             spot_tp = float(settings.get("group_a_target", 230.0))
             spot_sl = float(settings.get("group_a_hard_sl", 65.0))
         elif group_name == "GROUP_C":
-            spot_tp = float(settings.get("group_c_target", 225.0))
-            spot_sl = float(settings.get("group_c_hard_sl", 85.0))
+            spot_tp = float(settings.get("group_c_target", 200.0))
+            spot_sl = float(settings.get("group_c_hard_sl", 80.0))
         else:
             spot_tp = float(settings.get("group_b_target", 275.0))
             spot_sl = float(settings.get("group_b_hard_sl", 85.0))
@@ -730,8 +730,8 @@ class AutoTradeManager:
                 spot_tp = float(settings.get("group_a_target", 230.0))
                 spot_sl = float(settings.get("group_a_hard_sl", 65.0))
             elif group_name == "GROUP_C":
-                spot_tp = float(settings.get("group_c_target", 225.0))
-                spot_sl = float(settings.get("group_c_hard_sl", 85.0))
+                spot_tp = float(settings.get("group_c_target", 200.0))
+                spot_sl = float(settings.get("group_c_hard_sl", 80.0))
             else:
                 spot_tp = float(settings.get("group_b_target", 275.0))
                 spot_sl = float(settings.get("group_b_hard_sl", 85.0))
@@ -857,8 +857,8 @@ class AutoTradeManager:
             tsl_act = float(settings.get("group_a_tsl_activate", 100.0))
             tsl_trl = float(settings.get("group_a_tsl_trail", 70.0))
         elif group_name == "GROUP_C":
-            tp_pts = float(settings.get("group_c_target", 225.0))
-            sl_pts = float(settings.get("group_c_hard_sl", 85.0))
+            tp_pts = float(settings.get("group_c_target", 200.0))
+            sl_pts = float(settings.get("group_c_hard_sl", 80.0))
             tsl_act = float(settings.get("group_c_tsl_activate", 100.0))
             tsl_trl = float(settings.get("group_c_tsl_trail", 70.0))
         else:

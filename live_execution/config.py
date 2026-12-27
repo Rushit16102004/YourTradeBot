@@ -55,8 +55,8 @@ DEFAULT_SETTINGS = {
     "group_b_hard_sl": 85.0,        # NIFTY spot pts
     "group_c_lots": 1,
     "group_c_max_open": 1,
-    "group_c_target": 225.0,        # NIFTY spot pts
-    "group_c_hard_sl": 85.0,        # NIFTY spot pts
+    "group_c_target": 200.0,        # NIFTY spot pts
+    "group_c_hard_sl": 80.0,        # NIFTY spot pts
     "group_c_tsl_activate": 100.0,  # NIFTY spot pts
     "group_c_tsl_trail": 70.0,      # NIFTY spot pts
     "group_c_cooldown_bars": 6,     # 30-min cooldown after SL
