@@ -347,9 +347,6 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
                 <div class="card-title" style="color:#38bdf8; margin:0;">💰 Capital, Smart Lot Scaling &amp; Withdrawal Manager (₹34,999 Base)</div>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                    <label style="font-size:11px; color:var(--muted);">Start Capital (₹):</label>
-                    <input id="cap-start-input" type="number" value="34999" style="width:105px; padding:4px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:#f8fafc; font-size:12px;" />
-                    <button class="btn" style="background:#1e293b; color:#e2e8f0; border:1px solid #475569; padding:5px 10px; font-size:11px;" onclick="saveStartCapital()">Save Base</button>
                     <button class="btn" style="background:#0284c7; color:#fff; padding:5px 12px; font-size:11px;" onclick="loadCapitalSummary(true)">🔄 Sync Angel One Cash</button>
                 </div>
             </div>
@@ -965,8 +962,6 @@
                 const d = await resp.json();
                 if (d.status !== 'ok') return;
                 const st = d.state || {};
-                const startEl = document.getElementById('cap-start-input');
-                if (startEl && document.activeElement !== startEl) startEl.value = st.start_capital ?? 34999;
 
                 document.getElementById('cap-angel-cash').textContent = '₹' + Number(d.angel_cash || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
                 document.getElementById('cap-sync-meta').textContent = st.last_sync_at ? ('Synced: ' + st.last_sync_at) : 'Click Sync Angel One Cash';

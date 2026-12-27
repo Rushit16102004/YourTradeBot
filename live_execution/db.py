@@ -1111,17 +1111,20 @@ class LiveExecDB:
                         open_by_group[gn] += 1
                     blocked_margin += float(r["entry_premium"] or 0.0) * int(r["quantity"] or 0)
 
-                # 2. Closed LIVE trades -> total P&L, daily ledger, monthly P&L
+                # 2. Closed LIVE trades -> total P&L, daily ledger, monthly P&L, and trade-based Peak/DD (after charges)
                 closed_rows = conn.execute(
                     "SELECT date, net_pnl, exit_time FROM trades WHERE status = 'CLOSED' AND mode = 'LIVE' ORDER BY date ASC, exit_time ASC"
                 ).fetchall()
                 total_live_closed_pnl = 0.0
+                pnl_peak = 0.0
                 daily_map: Dict[str, Dict[str, Any]] = {}
                 monthly_map: Dict[str, float] = {}
                 for r in closed_rows:
                     d_str = str(r["date"] or "")
                     pnl = float(r["net_pnl"] or 0.0)
                     total_live_closed_pnl += pnl
+                    if total_live_closed_pnl > pnl_peak:
+                        pnl_peak = total_live_closed_pnl
                     if d_str:
                         if d_str not in daily_map:
                             daily_map[d_str] = {"date": d_str, "trades": 0, "net_pnl": 0.0}
@@ -1131,8 +1134,10 @@ class LiveExecDB:
                         monthly_map[ym] = round(monthly_map.get(ym, 0.0) + pnl, 2)
 
                 # Build running daily ledger
+                start_cap = 34999.0
+                st["start_capital"] = start_cap
                 daily_ledger = []
-                running = float(st["start_capital"])
+                running = start_cap
                 for d_str in sorted(daily_map.keys()):
                     item = daily_map[d_str]
                     running = round(running + item["net_pnl"], 2)
@@ -1144,15 +1149,16 @@ class LiveExecDB:
                     })
                 daily_ledger.reverse()
 
-                # Current live equity
+                # Current live equity from Angel One (cash + blocked margin), fallback to ledger
                 cash_val = float(st["last_angel_cash"] or 0.0)
                 if cash_val > 0 or blocked_margin > 0:
                     live_equity = round(cash_val + blocked_margin, 2)
                 else:
-                    live_equity = round(float(st["start_capital"]) + total_live_closed_pnl - float(st["total_withdrawn"]), 2)
+                    live_equity = round(start_cap + total_live_closed_pnl - float(st["total_withdrawn"]), 2)
 
-                if live_equity > float(st["peak_capital"]):
-                    st["peak_capital"] = live_equity
+                # Peak & DD strictly based on closed LIVE trade net_pnl (after charges)
+                st["peak_capital"] = round(start_cap + pnl_peak, 2)
+                dd_amt = round(max(0.0, pnl_peak - total_live_closed_pnl), 2)
 
                 a_lots = int(settings.get("group_a_lots", 1) or 1)
                 b_lots = int(settings.get("group_b_lots", 1) or 1)
@@ -1191,7 +1197,6 @@ class LiveExecDB:
 
                 extra_lots = max(0, a_lots - 1) + max(0, b_lots - 1) + (max(0, c_lots - 1) if c_unlocked else 0)
                 dd_trigger = extra_lots * 10000.0
-                dd_amt = round(float(st["peak_capital"]) - live_equity, 2)
                 if extra_lots > 0 and dd_amt >= dd_trigger and scale_step > (1 if c_unlocked else 0):
                     prev_step = scale_step - 1
                     grp = order[prev_step % 3]
