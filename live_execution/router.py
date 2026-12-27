@@ -623,3 +623,56 @@ async def download_shortom_signals_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+def _fetch_angel_cash_safe() -> Optional[float]:
+    try:
+        from live_execution.angel_executor import AngelExecutor
+        ok, avail, _ = AngelExecutor.get_instance().check_available_margin(0.0)
+        if ok or avail > 0:
+            return float(avail)
+    except Exception:
+        pass
+    return None
+
+
+@router.get("/api/auto-trade/capital-summary")
+async def get_capital_summary(request: Request, sync_angel: int = Query(0)):
+    """Returns capital manager state, Angel One cash, open positions, withdrawal ledger & pending tasks (Admin-Only)."""
+    _extract_admin_user(request)
+    db = LiveExecDB.get_instance()
+    st = db.get_capital_state()
+    angel_cash = None
+    if sync_angel == 1 or not st.get("last_sync_at"):
+        angel_cash = _fetch_angel_cash_safe()
+    summary = db.evaluate_capital_and_tasks(angel_cash=angel_cash)
+    return JSONResponse(content={"status": "ok", **summary})
+
+
+@router.post("/api/auto-trade/capital-task/action")
+async def act_on_capital_task(request: Request):
+    """Completes (applies lot/C-live/withdrawal sync) or dismisses a pending capital manager task (Admin-Only)."""
+    _extract_admin_user(request)
+    body = await request.json()
+    task_id = str(body.get("task_id") or "").strip()
+    action = str(body.get("action") or "").upper().strip()
+    if not task_id or action not in ("COMPLETE", "DISMISS"):
+        raise HTTPException(status_code=400, detail="Valid task_id and action (COMPLETE/DISMISS) required")
+    angel_cash_after = _fetch_angel_cash_safe() if action == "COMPLETE" else None
+    try:
+        summary = LiveExecDB.get_instance().resolve_capital_task(task_id, action, angel_cash_after=angel_cash_after)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+    return JSONResponse(content={"status": "ok", **summary})
+
+
+@router.post("/api/auto-trade/capital-start")
+async def update_capital_start(request: Request):
+    """Updates starting capital baseline (default ₹34,999) (Admin-Only)."""
+    _extract_admin_user(request)
+    body = await request.json()
+    amt = float(body.get("start_capital", 34999.0))
+    db = LiveExecDB.get_instance()
+    db.update_start_capital(amt)
+    summary = db.evaluate_capital_and_tasks(angel_cash=None)
+    return JSONResponse(content={"status": "ok", **summary})

@@ -206,6 +206,28 @@ class LiveExecDB:
                         created_at TEXT NOT NULL
                     );
 
+                    CREATE TABLE IF NOT EXISTS capital_withdrawals (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        month TEXT NOT NULL,
+                        net_profit REAL NOT NULL DEFAULT 0.0,
+                        suggested_withdraw REAL NOT NULL DEFAULT 0.0,
+                        actual_withdrawn REAL NOT NULL DEFAULT 0.0,
+                        angel_balance_after REAL NOT NULL DEFAULT 0.0,
+                        note TEXT DEFAULT '',
+                        created_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS capital_tasks (
+                        task_id TEXT PRIMARY KEY,
+                        task_type TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        payload_json TEXT DEFAULT '{}',
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        created_at TEXT NOT NULL,
+                        resolved_at TEXT DEFAULT ''
+                    );
+
                     CREATE TABLE IF NOT EXISTS shortom_settings (
                         key TEXT PRIMARY KEY,
                         value_json TEXT NOT NULL,
@@ -1000,16 +1022,318 @@ class LiveExecDB:
             writer.writerow({c: r.get(c, "") for c in cols})
         return buf.getvalue()
 
-    def export_shortom_signals_csv_text(self, date_from: str, date_to: str) -> str:
-        cols = [
-            "date", "time", "prev_high", "prev_low", "prev_close",
-            "pp", "bc", "tc", "cpr_width", "cpr_pct", "threshold_pct",
-            "nifty_price", "switch_status", "action", "reason", "linked_trade_id",
-        ]
-        rows = self.get_shortom_signals(date_from=date_from, date_to=date_to, limit=50000)
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=cols)
-        writer.writeheader()
-        for r in reversed(rows):
-            writer.writerow({c: r.get(c, "") for c in cols})
-        return buf.getvalue()
+    # ------------------------------------------------------------------
+    # Capital & Smart Lot Scaling Manager (₹34,999 base, C->B->A, 50% monthly withdraw)
+    # ------------------------------------------------------------------
+    def get_capital_state(self) -> Dict[str, Any]:
+        default_state = {
+            "start_capital": 34999.0,
+            "peak_capital": 34999.0,
+            "next_add_target": 65000.0,
+            "scale_step": 0,
+            "c_unlocked": False,
+            "total_withdrawn": 0.0,
+            "last_angel_cash": 0.0,
+            "last_sync_at": "",
+        }
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT value_json FROM auto_trade_settings WHERE key = 'capital_manager_state'"
+                ).fetchone()
+                if row:
+                    try:
+                        saved = json.loads(row["value_json"])
+                        if isinstance(saved, dict):
+                            default_state.update(saved)
+                    except Exception:
+                        pass
+                return default_state
+
+    def save_capital_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        now_str = _now_ist().isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO auto_trade_settings (key, value_json, updated_at)
+                    VALUES ('capital_manager_state', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(state), now_str),
+                )
+        return state
+
+    def update_start_capital(self, amount: float) -> Dict[str, Any]:
+        st = self.get_capital_state()
+        amt = max(1000.0, float(amount))
+        st["start_capital"] = round(amt, 2)
+        if st["peak_capital"] < amt:
+            st["peak_capital"] = round(amt, 2)
+        return self.save_capital_state(st)
+
+    def _upsert_pending_task(self, conn: sqlite3.Connection, task_id: str, task_type: str, title: str, message: str, payload: Dict[str, Any]) -> None:
+        now_str = _now_ist().isoformat()
+        existing = conn.execute(
+            "SELECT status FROM capital_tasks WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        if existing:
+            return
+        conn.execute(
+            """
+            INSERT INTO capital_tasks (task_id, task_type, title, message, payload_json, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'PENDING', ?)
+            """,
+            (task_id, task_type, title, message, json.dumps(payload), now_str),
+        )
+
+    def evaluate_capital_and_tasks(self, angel_cash: Optional[float] = None) -> Dict[str, Any]:
+        settings = self.get_settings()
+        st = self.get_capital_state()
+        now_dt = _now_ist()
+        if angel_cash is not None and angel_cash >= 0:
+            st["last_angel_cash"] = round(float(angel_cash), 2)
+            st["last_sync_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+
+        with self._lock:
+            with self._connect() as conn:
+                # 1. Open LIVE trades & blocked margin
+                open_rows = conn.execute(
+                    "SELECT group_name, lots, quantity, entry_premium, option_type, symbol FROM trades WHERE status = 'OPEN' AND mode = 'LIVE'"
+                ).fetchall()
+                open_by_group = {"GROUP_A": 0, "GROUP_B": 0, "GROUP_C": 0}
+                blocked_margin = 0.0
+                for r in open_rows:
+                    gn = str(r["group_name"] or "")
+                    if gn in open_by_group:
+                        open_by_group[gn] += 1
+                    blocked_margin += float(r["entry_premium"] or 0.0) * int(r["quantity"] or 0)
+
+                # 2. Closed LIVE trades -> total P&L, daily ledger, monthly P&L
+                closed_rows = conn.execute(
+                    "SELECT date, net_pnl, exit_time FROM trades WHERE status = 'CLOSED' AND mode = 'LIVE' ORDER BY date ASC, exit_time ASC"
+                ).fetchall()
+                total_live_closed_pnl = 0.0
+                daily_map: Dict[str, Dict[str, Any]] = {}
+                monthly_map: Dict[str, float] = {}
+                for r in closed_rows:
+                    d_str = str(r["date"] or "")
+                    pnl = float(r["net_pnl"] or 0.0)
+                    total_live_closed_pnl += pnl
+                    if d_str:
+                        if d_str not in daily_map:
+                            daily_map[d_str] = {"date": d_str, "trades": 0, "net_pnl": 0.0}
+                        daily_map[d_str]["trades"] += 1
+                        daily_map[d_str]["net_pnl"] = round(daily_map[d_str]["net_pnl"] + pnl, 2)
+                        ym = d_str[:7]
+                        monthly_map[ym] = round(monthly_map.get(ym, 0.0) + pnl, 2)
+
+                # Build running daily ledger
+                daily_ledger = []
+                running = float(st["start_capital"])
+                for d_str in sorted(daily_map.keys()):
+                    item = daily_map[d_str]
+                    running = round(running + item["net_pnl"], 2)
+                    daily_ledger.append({
+                        "date": d_str,
+                        "trades": item["trades"],
+                        "net_pnl": item["net_pnl"],
+                        "running_equity": running,
+                    })
+                daily_ledger.reverse()
+
+                # Current live equity
+                cash_val = float(st["last_angel_cash"] or 0.0)
+                if cash_val > 0 or blocked_margin > 0:
+                    live_equity = round(cash_val + blocked_margin, 2)
+                else:
+                    live_equity = round(float(st["start_capital"]) + total_live_closed_pnl - float(st["total_withdrawn"]), 2)
+
+                if live_equity > float(st["peak_capital"]):
+                    st["peak_capital"] = live_equity
+
+                a_lots = int(settings.get("group_a_lots", 1) or 1)
+                b_lots = int(settings.get("group_b_lots", 1) or 1)
+                c_lots = int(settings.get("group_c_lots", 1) or 1)
+                gsw = self.get_group_live_switches()
+                c_live_on = bool(gsw.get("GROUP_C", False))
+                c_unlocked = bool(st.get("c_unlocked", False)) or (c_live_on and live_equity >= 65000.0)
+                st["c_unlocked"] = c_unlocked
+
+                # 3. Generate pending tasks (UNLOCK_C, ADD_LOT, REDUCE_LOT, MONTH_WITHDRAW)
+                scale_step = int(st.get("scale_step", 0) or 0)
+                next_add = float(st.get("next_add_target", 65000.0) or 65000.0)
+                order = ["GROUP_C", "GROUP_B", "GROUP_A"]
+
+                if not c_unlocked and live_equity >= 65000.0:
+                    self._upsert_pending_task(
+                        conn,
+                        "UNLOCK_C_65K",
+                        "UNLOCK_C",
+                        "Unlock Group C LIVE (1 Lot)",
+                        f"Account equity reached ₹{live_equity:,.0f} (>= ₹65,000). Turn Group C LIVE permanently at 1 lot.",
+                        {"target_group": "GROUP_C", "new_lots": 1, "equity": live_equity},
+                    )
+                elif live_equity >= next_add and scale_step < 58:
+                    grp = order[scale_step % 3]
+                    cur_l = a_lots if grp == "GROUP_A" else (b_lots if grp == "GROUP_B" else c_lots)
+                    if cur_l < 20:
+                        self._upsert_pending_task(
+                            conn,
+                            f"ADD_LOT_STEP_{scale_step + 1}",
+                            "ADD_LOT",
+                            f"Add +1 Lot in {grp.replace('_', ' ')}",
+                            f"Equity ₹{live_equity:,.0f} crossed ₹{next_add:,.0f} (+₹25k milestone). Increase {grp.replace('_', ' ')} from {cur_l} → {cur_l + 1} lots.",
+                            {"target_group": grp, "old_lots": cur_l, "new_lots": cur_l + 1, "next_step": scale_step + 1, "equity": live_equity},
+                        )
+
+                extra_lots = max(0, a_lots - 1) + max(0, b_lots - 1) + (max(0, c_lots - 1) if c_unlocked else 0)
+                dd_trigger = extra_lots * 10000.0
+                dd_amt = round(float(st["peak_capital"]) - live_equity, 2)
+                if extra_lots > 0 and dd_amt >= dd_trigger and scale_step > (1 if c_unlocked else 0):
+                    prev_step = scale_step - 1
+                    grp = order[prev_step % 3]
+                    cur_l = a_lots if grp == "GROUP_A" else (b_lots if grp == "GROUP_B" else c_lots)
+                    min_l = 1
+                    if cur_l > min_l:
+                        self._upsert_pending_task(
+                            conn,
+                            f"REDUCE_LOT_{prev_step}_{int(st['peak_capital'])}",
+                            "REDUCE_LOT",
+                            f"Reduce -1 Lot in {grp.replace('_', ' ')}",
+                            f"Drawdown ₹{dd_amt:,.0f} hit {extra_lots} extra lots × ₹10k (₹{dd_trigger:,.0f}). Reduce {grp.replace('_', ' ')} from {cur_l} → {cur_l - 1} lots.",
+                            {"target_group": grp, "old_lots": cur_l, "new_lots": cur_l - 1, "next_step": prev_step, "equity": live_equity},
+                        )
+
+                cur_ym = now_dt.strftime("%Y-%m")
+                recorded_months = {
+                    str(r["month"])
+                    for r in conn.execute("SELECT month FROM capital_withdrawals").fetchall()
+                }
+                for ym, m_net in sorted(monthly_map.items()):
+                    if ym < cur_ym and m_net > 0 and ym not in recorded_months:
+                        sug = round(m_net * 0.50, 2)
+                        self._upsert_pending_task(
+                            conn,
+                            f"MONTH_WITHDRAW_{ym}",
+                            "MONTH_WITHDRAW",
+                            f"Month-End 50% Withdrawal ({ym})",
+                            f"{ym} closed with +₹{m_net:,.2f} net LIVE profit. Suggested 50% withdrawal: ₹{sug:,.2f}. Withdraw from Angel One and click Complete to sync new balance.",
+                            {"month": ym, "net_profit": m_net, "suggested_withdraw": sug},
+                        )
+
+                pending_tasks = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM capital_tasks WHERE status = 'PENDING' ORDER BY created_at DESC"
+                    ).fetchall()
+                ]
+                recent_tasks = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM capital_tasks ORDER BY created_at DESC LIMIT 20"
+                    ).fetchall()
+                ]
+                withdrawals = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM capital_withdrawals ORDER BY id DESC LIMIT 30"
+                    ).fetchall()
+                ]
+
+        self.save_capital_state(st)
+        return {
+            "state": st,
+            "live_equity": live_equity,
+            "angel_cash": cash_val,
+            "blocked_margin": round(blocked_margin, 2),
+            "total_live_closed_pnl": round(total_live_closed_pnl, 2),
+            "open_by_group": open_by_group,
+            "lots": {"GROUP_A": a_lots, "GROUP_B": b_lots, "GROUP_C": c_lots},
+            "group_live_switches": gsw,
+            "extra_lots": extra_lots,
+            "step_down_trigger": dd_trigger,
+            "current_drawdown": max(0.0, dd_amt),
+            "pending_tasks": pending_tasks,
+            "recent_tasks": recent_tasks,
+            "withdrawals": withdrawals,
+            "daily_ledger": daily_ledger[:45],
+        }
+
+    def resolve_capital_task(self, task_id: str, action: str, angel_cash_after: Optional[float] = None) -> Dict[str, Any]:
+        act = str(action or "").upper().strip()
+        if act not in ("COMPLETE", "DISMISS"):
+            raise ValueError("Action must be COMPLETE or DISMISS")
+        now_str = _now_ist().isoformat()
+
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM capital_tasks WHERE task_id = ?", (task_id,)
+                ).fetchone()
+                if not row:
+                    raise ValueError(f"Task {task_id} not found")
+                task = dict(row)
+                payload = json.loads(task.get("payload_json") or "{}")
+                t_type = str(task["task_type"])
+
+                if act == "COMPLETE":
+                    st = self.get_capital_state()
+                    if t_type == "UNLOCK_C":
+                        self.update_settings({"group_c_lots": max(1, int(payload.get("new_lots", 1)))})
+                        self.set_group_live_switch("GROUP_C", True)
+                        st["c_unlocked"] = True
+                        st["scale_step"] = max(1, int(st.get("scale_step", 0)))
+                        eq_now = float(payload.get("equity") or st.get("peak_capital") or 65000.0)
+                        st["next_add_target"] = round(eq_now + 25000.0, 2)
+                        self.save_capital_state(st)
+                    elif t_type == "ADD_LOT":
+                        grp = str(payload.get("target_group", ""))
+                        new_l = int(payload.get("new_lots", 1))
+                        key_map = {"GROUP_A": "group_a_lots", "GROUP_B": "group_b_lots", "GROUP_C": "group_c_lots"}
+                        if grp in key_map:
+                            self.update_settings({key_map[grp]: new_l})
+                        st["scale_step"] = int(payload.get("next_step", int(st.get("scale_step", 0)) + 1))
+                        st["next_add_target"] = round(float(st.get("next_add_target", 65000.0)) + 25000.0, 2)
+                        self.save_capital_state(st)
+                    elif t_type == "REDUCE_LOT":
+                        grp = str(payload.get("target_group", ""))
+                        new_l = max(1, int(payload.get("new_lots", 1)))
+                        key_map = {"GROUP_A": "group_a_lots", "GROUP_B": "group_b_lots", "GROUP_C": "group_c_lots"}
+                        if grp in key_map:
+                            self.update_settings({key_map[grp]: new_l})
+                        eq_now = float(payload.get("equity") or st.get("last_angel_cash") or 40000.0)
+                        st["scale_step"] = max(1 if st.get("c_unlocked") else 0, int(payload.get("next_step", 0)))
+                        st["peak_capital"] = round(eq_now, 2)
+                        st["next_add_target"] = round(eq_now + 25000.0, 2)
+                        self.save_capital_state(st)
+                    elif t_type == "MONTH_WITHDRAW":
+                        sug = float(payload.get("suggested_withdraw", 0.0))
+                        m_net = float(payload.get("net_profit", 0.0))
+                        ym = str(payload.get("month", ""))
+                        prev_cash = float(st.get("last_angel_cash") or 0.0)
+                        new_cash = float(angel_cash_after) if (angel_cash_after is not None and angel_cash_after >= 0) else max(0.0, prev_cash - sug)
+                        actual_wd = round(max(0.0, prev_cash - new_cash), 2) if (prev_cash > new_cash and angel_cash_after is not None) else round(sug, 2)
+                        conn.execute(
+                            """
+                            INSERT INTO capital_withdrawals (month, net_profit, suggested_withdraw, actual_withdrawn, angel_balance_after, note, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (ym, m_net, sug, actual_wd, new_cash, "Monthly 50% withdrawal confirmed", now_str),
+                        )
+                        st["total_withdrawn"] = round(float(st.get("total_withdrawn", 0.0)) + actual_wd, 2)
+                        if angel_cash_after is not None and angel_cash_after >= 0:
+                            st["last_angel_cash"] = round(new_cash, 2)
+                            st["last_sync_at"] = _now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
+                        st["peak_capital"] = round(new_cash, 2)
+                        st["next_add_target"] = round(max(float(st.get("next_add_target", 65000.0)), new_cash + 25000.0), 2)
+                        self.save_capital_state(st)
+
+                new_status = "COMPLETED" if act == "COMPLETE" else "DISMISSED"
+                conn.execute(
+                    "UPDATE capital_tasks SET status = ?, resolved_at = ? WHERE task_id = ?",
+                    (new_status, now_str, task_id),
+                )
+        return self.evaluate_capital_and_tasks(angel_cash=angel_cash_after)

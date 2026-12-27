@@ -341,6 +341,102 @@
                 </tbody>
             </table>
         </div>
+
+        <!-- Capital & Smart Lot Scaling Manager (Bottom Section) -->
+        <div class="section-divider" style="margin-top: 28px; border-top: 1px solid rgba(56,189,248,0.28); padding-top: 18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                <div class="card-title" style="color:#38bdf8; margin:0;">💰 Capital, Smart Lot Scaling &amp; Withdrawal Manager (₹34,999 Base)</div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <label style="font-size:11px; color:var(--muted);">Start Capital (₹):</label>
+                    <input id="cap-start-input" type="number" value="34999" style="width:105px; padding:4px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:#f8fafc; font-size:12px;" />
+                    <button class="btn" style="background:#1e293b; color:#e2e8f0; border:1px solid #475569; padding:5px 10px; font-size:11px;" onclick="saveStartCapital()">Save Base</button>
+                    <button class="btn" style="background:#0284c7; color:#fff; padding:5px 12px; font-size:11px;" onclick="loadCapitalSummary(true)">🔄 Sync Angel One Cash</button>
+                </div>
+            </div>
+
+            <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 10px; margin-bottom: 14px;">
+                <div class="card" style="padding:12px;">
+                    <div class="card-title">Angel One Available Cash</div>
+                    <div class="big-val pos" id="cap-angel-cash" style="font-size:18px;">₹--</div>
+                    <div class="notice" id="cap-sync-meta">Last Sync: --</div>
+                </div>
+                <div class="card" style="padding:12px;">
+                    <div class="card-title">Blocked in Open LIVE</div>
+                    <div class="big-val" id="cap-blocked-margin" style="font-size:18px; color:#fbbf24;">₹0.00</div>
+                    <div class="notice" id="cap-open-groups">Open -> A: 0 | B: 0 | C: 0</div>
+                </div>
+                <div class="card" style="padding:12px;">
+                    <div class="card-title">Live Equity / Peak</div>
+                    <div class="big-val" id="cap-live-equity" style="font-size:18px; color:#38bdf8;">₹--</div>
+                    <div class="notice" id="cap-peak-meta">Peak: ₹-- • DD: ₹0</div>
+                </div>
+                <div class="card" style="padding:12px;">
+                    <div class="card-title">Total Withdrawn (50% Monthly)</div>
+                    <div class="big-val pos" id="cap-total-wd" style="font-size:18px;">₹0.00</div>
+                    <div class="notice" id="cap-closed-pnl">Closed LIVE P&amp;L: ₹0.00</div>
+                </div>
+                <div class="card" style="padding:12px;">
+                    <div class="card-title">Current Lots &amp; Scaling</div>
+                    <div class="big-val" id="cap-lots-val" style="font-size:17px; color:#a855f7;">A:1 | B:1 | C:0</div>
+                    <div class="notice" id="cap-next-target">Next +1 Lot @ ₹65,000 • Step-Down: ₹0</div>
+                </div>
+            </div>
+
+            <!-- Pending Action Tasks -->
+            <div class="card-title" style="color:#fbbf24;">⚡ Pending Actions / Advice Tasks</div>
+            <div class="table-wrap" style="margin-bottom: 14px;">
+                <table>
+                    <thead>
+                        <tr><th>Task</th><th>Advice / Details</th><th>Status</th><th>Action</th></tr>
+                    </thead>
+                    <tbody id="tbl-cap-tasks">
+                        <tr><td colspan="4" style="color: var(--muted);">No pending actions right now.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px;">
+                <div>
+                    <div class="card-title">🏦 Monthly Withdrawal History</div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr><th>Month</th><th>Net Profit</th><th>50% Sug.</th><th>Withdrawn</th><th>Angel Bal.</th></tr>
+                            </thead>
+                            <tbody id="tbl-cap-withdrawals">
+                                <tr><td colspan="5" style="color: var(--muted);">No withdrawals recorded yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div>
+                    <div class="card-title">📅 Daily Closed LIVE P&amp;L Ledger</div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr><th>Date</th><th>Trades</th><th>Day Net P&amp;L</th><th>Running Equity</th></tr>
+                            </thead>
+                            <tbody id="tbl-cap-daily">
+                                <tr><td colspan="4" style="color: var(--muted);">No closed LIVE trades yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pending Capital / Lot / Withdrawal Pop-up -->
+    <div id="cap-task-popup" style="display:none; position:fixed; bottom:18px; right:18px; z-index:9999; max-width:390px; background:#0f172a; border:2px solid #f59e0b; border-radius:12px; padding:16px; box-shadow:0 12px 32px rgba(0,0,0,0.65);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="color:#fbbf24; font-weight:800; font-size:13px;" id="pop-cap-title">⚡ Action Required</span>
+            <button onclick="document.getElementById('cap-task-popup').style.display='none'" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:15px;">✕</button>
+        </div>
+        <div id="pop-cap-msg" style="color:#e2e8f0; font-size:12px; line-height:1.45; margin-bottom:12px;"></div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button onclick="resolveCapitalTask(_activePopupTaskId, 'DISMISS')" style="background:#1e293b; color:#cbd5e1; border:1px solid #475569; border-radius:6px; padding:6px 12px; font-size:11.5px; cursor:pointer; font-weight:700;">✖ Not Needed</button>
+            <button onclick="resolveCapitalTask(_activePopupTaskId, 'COMPLETE')" style="background:#16a34a; color:#ffffff; border:none; border-radius:6px; padding:6px 12px; font-size:11.5px; cursor:pointer; font-weight:700;">✅ Complete &amp; Apply</button>
+        </div>
     </div>
 
     <script>
@@ -859,10 +955,106 @@
             updateCombinedTotals();
         };
 
+        let _activePopupTaskId = null;
+        let _dismissedPopupThisSession = new Set();
+
+        async function loadCapitalSummary(syncAngel = false) {
+            try {
+                const resp = await fetch(`/api/auto-trade/capital-summary?sync_angel=${syncAngel ? 1 : 0}&token=${encodeURIComponent(token)}`, { headers: authHeaders() });
+                if (!resp.ok) return;
+                const d = await resp.json();
+                if (d.status !== 'ok') return;
+                const st = d.state || {};
+                const startEl = document.getElementById('cap-start-input');
+                if (startEl && document.activeElement !== startEl) startEl.value = st.start_capital ?? 34999;
+
+                document.getElementById('cap-angel-cash').textContent = '₹' + Number(d.angel_cash || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                document.getElementById('cap-sync-meta').textContent = st.last_sync_at ? ('Synced: ' + st.last_sync_at) : 'Click Sync Angel One Cash';
+                document.getElementById('cap-blocked-margin').textContent = '₹' + Number(d.blocked_margin || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                const og = d.open_by_group || {};
+                document.getElementById('cap-open-groups').textContent = `Open -> A: ${og.GROUP_A || 0} | B: ${og.GROUP_B || 0} | C: ${og.GROUP_C || 0}`;
+                document.getElementById('cap-live-equity').textContent = '₹' + Number(d.live_equity || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                document.getElementById('cap-peak-meta').textContent = `Peak: ₹${Number(st.peak_capital || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} • DD: ₹${Number(d.current_drawdown || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+                document.getElementById('cap-total-wd').textContent = '₹' + Number(st.total_withdrawn || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                document.getElementById('cap-closed-pnl').textContent = `Closed LIVE P&L: ₹${Number(d.total_live_closed_pnl || 0).toFixed(2)}`;
+
+                const lots = d.lots || {};
+                const gsw = d.group_live_switches || {};
+                const cTag = st.c_unlocked ? `${lots.GROUP_C || 1}` : (gsw.GROUP_C ? `${lots.GROUP_C || 1}` : '0(PAPER)');
+                document.getElementById('cap-lots-val').textContent = `A:${lots.GROUP_A || 1} | B:${lots.GROUP_B || 1} | C:${cTag}`;
+                const nextT = st.c_unlocked ? Number(st.next_add_target || 65000) : 65000;
+                document.getElementById('cap-next-target').textContent = `Next: ₹${nextT.toLocaleString('en-IN', { maximumFractionDigits: 0 })} • Step-Down: ₹${Number(d.step_down_trigger || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+                const tasks = d.recent_tasks || [];
+                const tBody = document.getElementById('tbl-cap-tasks');
+                if (tasks.length === 0) {
+                    tBody.innerHTML = '<tr><td colspan="4" style="color: var(--muted);">No capital/lot tasks yet.</td></tr>';
+                } else {
+                    tBody.innerHTML = tasks.map(t => {
+                        const isPend = t.status === 'PENDING';
+                        const badgeColor = isPend ? '#fbbf24' : (t.status === 'COMPLETED' ? '#4ade80' : '#94a3b8');
+                        const btns = isPend
+                            ? `<button onclick="resolveCapitalTask('${t.task_id}', 'COMPLETE')" style="background:#16a34a;color:#fff;border:none;border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;margin-right:4px;">✅ Complete</button><button onclick="resolveCapitalTask('${t.task_id}', 'DISMISS')" style="background:#334155;color:#e2e8f0;border:none;border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;">✖ Not Needed</button>`
+                            : `<span style="font-size:11px;color:var(--muted);">${(t.resolved_at || '').slice(0, 16)}</span>`;
+                        return `<tr><td><strong>${t.title}</strong></td><td style="font-size:11.5px;">${t.message}</td><td style="color:${badgeColor};font-weight:700;">${t.status}</td><td>${btns}</td></tr>`;
+                    }).join('');
+                }
+
+                const pending = d.pending_tasks || [];
+                const pop = document.getElementById('cap-task-popup');
+                const nextPop = pending.find(t => !_dismissedPopupThisSession.has(t.task_id));
+                if (nextPop) {
+                    _activePopupTaskId = nextPop.task_id;
+                    document.getElementById('pop-cap-title').textContent = '⚡ ' + nextPop.title;
+                    document.getElementById('pop-cap-msg').textContent = nextPop.message;
+                    pop.style.display = 'block';
+                } else {
+                    pop.style.display = 'none';
+                }
+
+                const wRows = d.withdrawals || [];
+                const wBody = document.getElementById('tbl-cap-withdrawals');
+                wBody.innerHTML = wRows.length === 0
+                    ? '<tr><td colspan="5" style="color: var(--muted);">No withdrawals recorded yet.</td></tr>'
+                    : wRows.map(w => `<tr><td>${w.month}</td><td class="pos">₹${Number(w.net_profit).toFixed(0)}</td><td>₹${Number(w.suggested_withdraw).toFixed(0)}</td><td class="pos"><strong>₹${Number(w.actual_withdrawn).toFixed(0)}</strong></td><td>₹${Number(w.angel_balance_after).toFixed(0)}</td></tr>`).join('');
+
+                const dRows = d.daily_ledger || [];
+                const dBody = document.getElementById('tbl-cap-daily');
+                dBody.innerHTML = dRows.length === 0
+                    ? '<tr><td colspan="4" style="color: var(--muted);">No closed LIVE trades yet.</td></tr>'
+                    : dRows.map(r => `<tr><td>${r.date}</td><td>${r.trades}</td><td class="${r.net_pnl >= 0 ? 'pos' : 'neg'}">₹${Number(r.net_pnl).toFixed(2)}</td><td>₹${Number(r.running_equity).toFixed(2)}</td></tr>`).join('');
+            } catch (e) { console.warn('Capital summary note:', e); }
+        }
+
+        async function resolveCapitalTask(taskId, action) {
+            if (!taskId) return;
+            _dismissedPopupThisSession.add(taskId);
+            const resp = await fetch('/api/auto-trade/capital-task/action?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(), body: JSON.stringify({ task_id: taskId, action })
+            });
+            if (resp.ok) {
+                await loadStatus();
+                await loadCapitalSummary(false);
+            } else {
+                const e = await resp.json().catch(() => ({}));
+                alert('Action failed: ' + (e.detail || 'Error'));
+            }
+        }
+
+        async function saveStartCapital() {
+            const val = Number(document.getElementById('cap-start-input').value || 34999);
+            const resp = await fetch('/api/auto-trade/capital-start?token=' + encodeURIComponent(token), {
+                method: 'POST', headers: authHeaders(), body: JSON.stringify({ start_capital: val })
+            });
+            if (resp.ok) await loadCapitalSummary(false);
+        }
+
         loadStatus();
         loadShortomStatus();
+        loadCapitalSummary(true);
         setInterval(loadStatus, 3000);
         setInterval(loadShortomStatus, 3000);
+        setInterval(() => loadCapitalSummary(false), 15000);
     </script>
 </body>
 </html>
