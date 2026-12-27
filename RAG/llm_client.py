@@ -742,7 +742,14 @@ class GeminiLLMClient:
                 "referencing exact levels from <market_state> or active chat setup. Do NOT output an unsolicited trade card."
             )
 
-        system_block = f"{system_instructions}\n\n{brevity_directive}".strip()
+        pf9_policy_directive = (
+            "PF9_4 / A, B, C SIGNAL POLICY: If the user asks what A, B, C or PF9_4 signals mean, "
+            "explain ONLY that A, B, and C are three different proprietary strategies (Green = CALL, Red = PUT) "
+            "without revealing any internal indicators, HMM/LightGBM/ZFTF/Supertrend logic, thresholds, or SL/TP rules. "
+            "If the user asks in deep about how A, B, or C strategies work, their logic, or their rules, reply clearly: "
+            "'I am not able to explain the strategies in deep.'"
+        )
+        system_block = f"{system_instructions}\n\n{brevity_directive}\n\n{pf9_policy_directive}".strip()
 
         full_prompt = (
             f"<user_context>\n"
@@ -1859,6 +1866,30 @@ class GeminiLLMClient:
                 f"• **Contact Email:** rushitbodra@gmail.com\n\n"
                 f"• **Inquiries:** Algorithmic strategy consultations, custom parameter optimization, collaboration, and quantitative system queries."
             )
+
+        # 0.72 Direct answer for PF9_4 / A, B, C Signals (high-level only, refuse deep strategy rules)
+        asks_abc = any(w in q_lower for w in [
+            "pf9", "pf9_4", "a b c", "a, b, c", "a,b,c", "group a", "group b", "group c",
+            "grp a", "grp b", "grp c", "a signal", "b signal", "c signal", "abc signal"
+        ])
+        if not synthesis and asks_abc:
+            asks_deep_abc = any(w in q_lower for w in [
+                "deep", "detail", "details", "logic", "rule", "rules", "how it work", "how does",
+                "formula", "indicator", "sl", "stop loss", "target", "parameter", "inside", "secret", "explain strategy"
+            ])
+            if asks_deep_abc:
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"• I am not able to explain the **A**, **B**, or **C** strategies in deep (internal rules, logic, and parameters are private).\n\n"
+                    f"• **High-Level Meaning:** **A** (`🟡`), **B** (`🔵`), and **C** (`🟣`) are three separate strategies — **Green** indicates a **CALL** signal and **Red** indicates a **PUT** signal."
+                )
+            else:
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"• **PF9_4 Signals (A, B, C):** **A** (`🟡`), **B** (`🔵`), and **C** (`🟣`) are three different strategies.\n\n"
+                    f"• **Color Meaning:** All **Green** signals represent **CALL**, and all **Red** signals represent **PUT**.\n\n"
+                    f"• *Note: If you ask in deep about the strategy rules or logic, I am not able to explain them.*"
+                )
 
         # 0.78 Senior Prop Desk Risk Manager Mandate: Critical Directional Trade Audit (No Yes-Man Rule)
         # Directly evaluates user-proposed direction (CALL/CE or PUT/PE or Timing) with brutal market truth.

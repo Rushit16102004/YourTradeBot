@@ -2185,7 +2185,7 @@ class BackgroundTradingEngine:
                         "position": "belowBar" if z_dir == "UP" else "aboveBar",
                         "color": "#22c55e" if z_dir == "UP" else "#ef4444",
                         "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                        "text": f"GRP A {'CALL' if z_dir == 'UP' else 'PUT'}",
+                        "text": f"🟡 A {'CALL' if z_dir == 'UP' else 'PUT'}",
                     })
             last_z_dir = z_dir
 
@@ -2200,9 +2200,9 @@ class BackgroundTradingEngine:
                         "price": float(cl[i]),
                         "reason": f"HMM:{reg}",
                         "position": "belowBar" if b_dir == "UP" else "aboveBar",
-                        "color": "#38bdf8" if b_dir == "UP" else "#f59e0b",
+                        "color": "#22c55e" if b_dir == "UP" else "#ef4444",
                         "shape": "circle",
-                        "text": f"GRP B {'CALL' if b_dir == 'UP' else 'PUT'}",
+                        "text": f"🔵 B {'CALL' if b_dir == 'UP' else 'PUT'}",
                     })
 
             if lgb_probs is not None and is_smart_time is not None:
@@ -2223,9 +2223,9 @@ class BackgroundTradingEngine:
                             "price": float(cl[i]),
                             "reason": f"LGBM+HMM:{reg}",
                             "position": "belowBar" if c_dir == "UP" else "aboveBar",
-                            "color": "#a855f7" if c_dir == "UP" else "#ec4899",
+                            "color": "#22c55e" if c_dir == "UP" else "#ef4444",
                             "shape": "square",
-                            "text": f"GRP C {'CALL' if c_dir == 'UP' else 'PUT'}",
+                            "text": f"🟣 C {'CALL' if c_dir == 'UP' else 'PUT'}",
                         })
                     last_c_dir = c_dir
 
