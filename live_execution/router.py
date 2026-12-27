@@ -627,8 +627,8 @@ async def download_shortom_signals_csv(
 
 def _fetch_angel_cash_safe() -> Optional[float]:
     try:
-        from live_execution.angel_executor import AngelExecutor
-        ok, avail, _ = AngelExecutor.get_instance().check_available_margin(0.0)
+        from live_execution.angel_executor import AngelOrderExecutor
+        ok, avail, _ = AngelOrderExecutor.get_instance().check_available_margin(0.0)
         if ok or avail > 0:
             return float(avail)
     except Exception:
