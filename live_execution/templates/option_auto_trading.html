@@ -62,6 +62,27 @@
         .settings-drawer.open { display: block; }
         .settings-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
         .group-box { background: #070b14; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+        .enh-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 8px; }
+        .enh-card {
+            display: flex; justify-content: space-between; align-items: center; gap: 12px;
+            background: rgba(15, 23, 42, 0.85); border: 1px solid #263248; border-radius: 8px;
+            padding: 10px 12px; cursor: pointer; transition: border-color 0.2s, background 0.2s;
+        }
+        .enh-card:hover { border-color: #38bdf8; }
+        .enh-card.active { border-color: rgba(34, 197, 94, 0.65); background: rgba(34, 197, 94, 0.08); }
+        .enh-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+        .enh-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+        .enh-switch { position: relative; display: inline-block; width: 42px; height: 22px; flex-shrink: 0; }
+        .enh-switch input { opacity: 0; width: 0; height: 0; }
+        .enh-slider {
+            position: absolute; inset: 0; background: #334155; border-radius: 999px; transition: 0.2s;
+        }
+        .enh-slider:before {
+            content: ""; position: absolute; height: 16px; width: 16px; left: 3px; bottom: 3px;
+            background: #e2e8f0; border-radius: 50%; transition: 0.2s;
+        }
+        .enh-switch input:checked + .enh-slider { background: #22c55e; }
+        .enh-switch input:checked + .enh-slider:before { transform: translateX(20px); background: #fff; }
         @media (max-width: 768px) {
             body { padding: 10px; }
             .topbar { flex-direction: column; align-items: stretch; padding: 12px; }
@@ -108,37 +129,6 @@
                     <div class="field"><label>Group A TSL Activate (pts)</label><input id="set-ga-tsl-act" type="number" step="1" /></div>
                     <div class="field"><label>Group A TSL Trail (pts)</label><input id="set-ga-tsl-tr" type="number" step="1" /></div>
                 </div>
-                <div class="card-title" style="margin-top: 14px; color: var(--amber);">Daily Risk Limits</div>
-                <div class="form-grid">
-                    <div class="field"><label>Max Trades/Day (0 = Unlimited)</label><input id="set-max-trades" type="number" min="0" /></div>
-                    <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
-                    <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
-                </div>
-                <div class="card-title" style="margin-top: 14px; color: #38bdf8;">
-                    ⚡ Enhance &amp; Broker SL Controls <span id="enh-lock-badge" class="notice" style="margin-left:6px;">(Market-Closed Only: &lt;9 AM / &gt;4 PM)</span>
-                </div>
-                <div class="form-grid">
-                    <div class="field">
-                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                            <input id="set-enh-distup" type="checkbox" style="width:auto;" /> Enhance 1: DistUp (+1 Lot)
-                        </label>
-                    </div>
-                    <div class="field">
-                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                            <input id="set-enh-vix" type="checkbox" style="width:auto;" /> Enhance 2: VIX Strike &amp; 4-OTM Hedge (Min ₹3L)
-                        </label>
-                        <div class="notice" id="enh-vix-meta" style="margin-top:2px;">VIX Snapshot: --</div>
-                    </div>
-                    <div class="field">
-                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                            <input id="set-use-bsl" type="checkbox" style="width:auto;" /> Use Broker SL (Default OFF)
-                        </label>
-                    </div>
-                    <div class="field">
-                        <label>Broker SL Delta (0.30–1.20)</label>
-                        <input id="set-bsl-delta" type="number" step="0.05" min="0.30" max="1.20" />
-                    </div>
-                </div>
             </div>
 
             <div class="group-box">
@@ -170,6 +160,57 @@
                     <div class="field"><label>Group C TSL Activate (pts)</label><input id="set-gc-tsl-act" type="number" step="1" /></div>
                     <div class="field"><label>Group C TSL Trail (pts)</label><input id="set-gc-tsl-tr" type="number" step="1" /></div>
                     <div class="field"><label>Group C SL Cooldown (bars)</label><input id="set-gc-cd" type="number" min="0" max="50" /></div>
+                </div>
+            </div>
+
+            <div class="group-box">
+                <div class="card-title" style="color: var(--amber); margin-bottom: 10px;">PF9_4 Common Settings (Applies to All A + B + C)</div>
+                <div class="form-grid">
+                    <div class="field"><label>Max Trades/Day (0 = Unlimited)</label><input id="set-max-trades" type="number" min="0" /></div>
+                    <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
+                    <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
+                </div>
+
+                <div class="card-title" style="margin-top: 14px; color: #38bdf8;">⚡ Enhance &amp; Broker SL Controls</div>
+                <div id="enh-lock-notice" class="notice" style="display:none; color: var(--amber); margin: 4px 0 8px 0;"></div>
+                <div class="enh-grid">
+                    <label class="enh-card" id="card-enh-distup">
+                        <div>
+                            <div class="enh-title">Enhance 1: Distribution Up (+1 Lot)</div>
+                            <div class="enh-sub">Adds +1 lot on Distribution Up entries across A, B &amp; C</div>
+                        </div>
+                        <span class="enh-switch">
+                            <input id="set-enh-distup" type="checkbox" onchange="onEnhanceToggle('set-enh-distup')" />
+                            <span class="enh-slider"></span>
+                        </span>
+                    </label>
+
+                    <label class="enh-card" id="card-enh-vix">
+                        <div>
+                            <div class="enh-title">Enhance 2: VIX Strike &amp; 4-OTM Hedge (Min ₹3L)</div>
+                            <div class="enh-sub" id="enh-vix-meta">VIX: Captures 09:00–09:15 • &lt;13: 1-ITM • 13–20: ATM • &gt;20: ATM + 4-OTM SELL</div>
+                        </div>
+                        <span class="enh-switch">
+                            <input id="set-enh-vix" type="checkbox" onchange="onEnhanceToggle('set-enh-vix')" />
+                            <span class="enh-slider"></span>
+                        </span>
+                    </label>
+
+                    <label class="enh-card" id="card-use-bsl">
+                        <div>
+                            <div class="enh-title">Use Broker SL (Emergency Angel One SL)</div>
+                            <div class="enh-sub">Places Angel One STOPLOSS_MARKET protection order (Default OFF)</div>
+                        </div>
+                        <span class="enh-switch">
+                            <input id="set-use-bsl" type="checkbox" onchange="onEnhanceToggle('set-use-bsl')" />
+                            <span class="enh-slider"></span>
+                        </span>
+                    </label>
+
+                    <div class="field" id="wrap-bsl-delta" style="display:none; margin-top: 2px;">
+                        <label>Broker SL Delta (0.30–1.20)</label>
+                        <input id="set-bsl-delta" type="number" step="0.05" min="0.30" max="1.20" />
+                    </div>
                 </div>
             </div>
         </div>
@@ -588,14 +629,10 @@
                 document.getElementById('set-enh-vix').checked = !!s.enhance_vix_strike;
                 document.getElementById('set-use-bsl').checked = !!s.use_broker_sl;
                 document.getElementById('set-bsl-delta').value = s.broker_sl_delta ?? 0.55;
-                const unlocked = !!d.enhance_controls_unlocked;
-                ['set-enh-distup', 'set-enh-vix', 'set-use-bsl', 'set-bsl-delta'].forEach(id => {
-                    document.getElementById(id).disabled = !unlocked;
-                });
-                const badgeEl = document.getElementById('enh-lock-badge');
-                badgeEl.textContent = unlocked ? '🔓 UNLOCKED (Market Closed)' : '🔒 LOCKED (Allowed <9 AM / >4 PM IST)';
-                badgeEl.style.color = unlocked ? 'var(--green)' : 'var(--amber)';
-                document.getElementById('enh-vix-meta').textContent = s.daily_vix_date ? `VIX: ${s.daily_vix_value} (${s.daily_vix_date})` : 'VIX: Captures 09:00-09:15';
+                syncEnhanceCardsUI();
+                document.getElementById('enh-vix-meta').textContent = s.daily_vix_date
+                    ? `VIX Snapshot: ${s.daily_vix_value} (${s.daily_vix_date}) • <13: 1-ITM • 13–20: ATM • >20: ATM+4-OTM`
+                    : 'VIX: Captures 09:00–09:15 • <13: 1-ITM • 13–20: ATM • >20: ATM + 4-OTM SELL';
                 if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;
                 if (!document.getElementById('dl-to').value) document.getElementById('dl-to').value = d.date;
             }
@@ -642,6 +679,33 @@
                     <td>${Number(r.confidence || 0).toFixed(1)}%</td>
                 </tr>
             `).join('') : '<tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>';
+        }
+
+        function syncEnhanceCardsUI() {
+            const dUp = document.getElementById('set-enh-distup').checked;
+            const vix = document.getElementById('set-enh-vix').checked;
+            const bsl = document.getElementById('set-use-bsl').checked;
+            document.getElementById('card-enh-distup').classList.toggle('active', dUp);
+            document.getElementById('card-enh-vix').classList.toggle('active', vix);
+            document.getElementById('card-use-bsl').classList.toggle('active', bsl);
+            document.getElementById('wrap-bsl-delta').style.display = bsl ? 'block' : 'none';
+        }
+
+        function onEnhanceToggle(elId) {
+            const unlocked = !!(currentState && currentState.enhance_controls_unlocked);
+            if (!unlocked) {
+                const el = document.getElementById(elId);
+                el.checked = !el.checked;
+                syncEnhanceCardsUI();
+                const msg = '🔒 Enhance & Broker SL controls can only be changed when market is closed (before 9:00 AM or after 4:00 PM IST).';
+                const nEl = document.getElementById('enh-lock-notice');
+                nEl.textContent = msg;
+                nEl.style.display = 'block';
+                alert(msg);
+                return;
+            }
+            document.getElementById('enh-lock-notice').style.display = 'none';
+            syncEnhanceCardsUI();
         }
 
         function toggleSettingsDrawer() {
@@ -722,7 +786,7 @@
                 daily_profit_limit: Number(document.getElementById('set-dp-limit').value),
                 daily_loss_limit: Number(document.getElementById('set-dl-limit').value),
             };
-            if (!document.getElementById('set-enh-distup').disabled) {
+            if (currentState && currentState.enhance_controls_unlocked) {
                 payload.enhance_distup_plus1 = document.getElementById('set-enh-distup').checked;
                 payload.enhance_vix_strike = document.getElementById('set-enh-vix').checked;
                 payload.use_broker_sl = document.getElementById('set-use-bsl').checked;
