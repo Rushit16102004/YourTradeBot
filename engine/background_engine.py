@@ -987,7 +987,7 @@ class BackgroundTradingEngine:
                 live_spot_price=live_p,
             )
         except Exception as ex_fast:
-            logger.debug("Fast-path 5m execution note: %s", ex_fast)
+            logger.error("Fast-path 5m execution error: %s", ex_fast, exc_info=True)
 
     def sync_and_evaluate(self, force_alert: bool = False):
         """Fetches 4 months of candles, computes indicators, evaluates signals, and alerts Telegram."""
@@ -1121,7 +1121,7 @@ class BackgroundTradingEngine:
                     live_spot_price=float(self.latest_price or 0.0),
                 )
             except Exception as e_at_candle:
-                logger.debug("Non-fatal note in Option Auto Trading candle hook: %s", e_at_candle)
+                logger.error("Option Auto Trading candle hook error: %s", e_at_candle, exc_info=True)
 
             # Incremental HMM Regime Filter cache (only computes missing/latest bars)
             hmm_reg_map = dict(self._chart_hmm_reg_cache)

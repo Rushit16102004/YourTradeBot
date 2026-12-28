@@ -254,7 +254,7 @@ class AutoTradeManager:
         for t in self.db.get_open_trades():
             g = t.get("group_name", "")
             open_counts[g] = open_counts.get(g, 0) + 1
-        max_open_key = "group_a_max_open" if group_name == "GROUP_A" else "group_b_max_open"
+        max_open_key = "group_a_max_open" if group_name == "GROUP_A" else ("group_c_max_open" if group_name == "GROUP_C" else "group_b_max_open")
         max_open = max(1, int(settings.get(max_open_key, 1) or 1))
         if open_counts.get(group_name, 0) >= max_open:
             return False, mode, f"{group_name} max open positions ({max_open}) reached"
@@ -847,8 +847,11 @@ class AutoTradeManager:
         if not hasattr(self, "_max_spot_pnl"):
             self._max_spot_pnl: Dict[str, float] = {}
         tid = trade["trade_id"]
-        max_spot_pnl = max(self._max_spot_pnl.get(tid, 0.0), spot_pnl)
+        prev_peak = max(self._max_spot_pnl.get(tid, 0.0), float(trade.get("max_spot_pnl") or 0.0))
+        max_spot_pnl = max(prev_peak, spot_pnl)
         self._max_spot_pnl[tid] = max_spot_pnl
+        if max_spot_pnl >= prev_peak + 1.0:
+            self.db.update_trade_runtime(tid, {"max_spot_pnl": round(max_spot_pnl, 2)})
 
         group_name = trade["group_name"]
         if group_name == "GROUP_A":
@@ -1020,7 +1023,7 @@ class AutoTradeManager:
             max_open_c = max(1, int(settings.get("group_c_max_open", 1) or 1))
             prob_th = float(settings.get("group_c_prob_threshold", 0.65) or 0.65)
             c_dir = None
-            if in_window and self.lgbm.is_ready and is_smart_time(now_dt):
+            if in_window and self.lgbm.is_ready and is_smart_time(candle_ts):
                 sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)
                 if buy_p >= prob_th and reg_label in UP_REGIMES:
                     c_dir = "UP"
