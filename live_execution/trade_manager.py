@@ -995,8 +995,9 @@ class AutoTradeManager:
             if not is_fresh_candle:
                 return
 
+            open_trades = self.db.get_open_trades()
             open_counts: Dict[str, int] = {}
-            for _t in self.db.get_open_trades():
+            for _t in open_trades:
                 _g = _t.get("group_name", "")
                 open_counts[_g] = open_counts.get(_g, 0) + 1
             max_open_a = max(1, int(settings.get("group_a_max_open", 1) or 1))
