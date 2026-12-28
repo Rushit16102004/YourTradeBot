@@ -611,7 +611,8 @@ class AutoTradeManager:
                     "groww_order_ids": order_ids,
                 },
             )
-            if str(trade.get("group_name", "")) == "GROUP_C" and "SL" in str(exit_reason).upper():
+            er_up = str(exit_reason).upper()
+            if str(trade.get("group_name", "")) == "GROUP_C" and ("HARD_SL" in er_up or "CANDLE_SL" in er_up or "GAP_SL" in er_up):
                 self._group_c_cooldown = max(self._group_c_cooldown, int(settings.get("group_c_cooldown_bars", 6) or 6))
             logger.info(
                 "[%s] EXIT %s (%s) @ %.2f | Net P&L: ₹%.2f | Day Total: ₹%.2f",
