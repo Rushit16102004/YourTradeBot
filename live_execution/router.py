@@ -4,7 +4,7 @@ FastAPI Router for Option Auto Trading (Admin-Only, 403 Forbidden for all others
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, time as dtime
 from typing import Any, Dict, Optional
 
 import pytz
@@ -23,6 +23,25 @@ logger = logging.getLogger("LiveExecRouter")
 IST = pytz.timezone("Asia/Kolkata")
 
 router = APIRouter()
+
+
+def _is_enhance_window_open(now_ist: Optional[datetime] = None) -> bool:
+    """Returns True when market is closed (< 09:00 IST or >= 16:00 IST, or weekend/holiday)."""
+    now_dt = now_ist or datetime.now(IST)
+    if now_dt.tzinfo is None:
+        now_dt = IST.localize(now_dt)
+    else:
+        now_dt = now_dt.astimezone(IST)
+    if now_dt.weekday() >= 5:
+        return True
+    try:
+        is_hol, _ = ContractMapper.get_instance().is_market_holiday(now_dt.date())
+        if is_hol:
+            return True
+    except Exception:
+        pass
+    t = now_dt.time()
+    return t < dtime(9, 0) or t >= dtime(16, 0)
 
 
 def _extract_admin_user(request: Request) -> Dict[str, Any]:
@@ -98,7 +117,16 @@ async def get_auto_trade_status(request: Request):
             ltp = feed.get_option_ltp(ot.get("angel_symbol", ""), ot.get("angel_token", ""))
             if ltp is not None and ltp > 0:
                 ot["live_ltp"] = round(float(ltp), 2)
-                ot["live_pnl"] = round((float(ltp) - float(ot["entry_premium"])) * int(ot["quantity"]), 2)
+                live_p = (float(ltp) - float(ot["entry_premium"])) * int(ot["quantity"])
+                h_sym = str(ot.get("hedge_symbol") or "").strip()
+                h_tok = str(ot.get("hedge_token") or "").strip()
+                h_qty = int(ot.get("hedge_qty") or 0)
+                h_ent = float(ot.get("hedge_entry_premium") or 0.0)
+                if h_sym and h_tok and h_qty > 0:
+                    h_ltp = feed.get_option_ltp(h_sym, h_tok)
+                    if h_ltp is not None and h_ltp > 0:
+                        live_p += (h_ent - float(h_ltp)) * h_qty
+                ot["live_pnl"] = round(live_p, 2)
     except Exception:
         pass
     recent_trades = db.get_trades(date_from=today, date_to=today, limit=100)
@@ -118,6 +146,7 @@ async def get_auto_trade_status(request: Request):
             "paused": bool(settings.get("paused", False)),
             "emergency_stopped": bool(settings.get("emergency_stopped", False)),
             "angel_configured": angel_cfg.is_configured,
+            "enhance_controls_unlocked": _is_enhance_window_open(),
             "settings": settings,
             "daily_pnl": daily_pnl,
             "open_trades": open_trades,
@@ -132,7 +161,7 @@ async def get_auto_trade_status(request: Request):
 
 @router.post("/api/auto-trade/contracts/refresh")
 async def refresh_contracts_endpoint(request: Request):
-    """Refreshes Angel One & Groww NIFTY option instrument masters (Admin-Only)."""
+    """Refreshes Angel One NIFTY option instrument master (Admin-Only)."""
     _extract_admin_user(request)
     mapper = ContractMapper.get_instance()
     ok = mapper.refresh_instruments(force=True)
@@ -147,7 +176,7 @@ async def preview_contract_endpoint(
     spot: Optional[float] = Query(default=None),
     direction: str = Query(default="UP"),
 ):
-    """Previews the exact matched Angel One + Groww ATM option contract (Admin-Only)."""
+    """Previews the exact matched Angel One ATM option contract (Admin-Only)."""
     _extract_admin_user(request)
     mapper = ContractMapper.get_instance()
     if spot is None:
@@ -406,8 +435,46 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
                 raise HTTPException(status_code=400, detail=f"{f} cannot be negative (0 = OFF)")
             validated[f] = round(val, 2)
 
+    cur_settings = db.get_settings()
+    enhance_changed = False
+    if "enhance_distup_plus1" in body and bool(body["enhance_distup_plus1"]) != bool(cur_settings.get("enhance_distup_plus1", False)):
+        enhance_changed = True
+    if "enhance_vix_strike" in body and bool(body["enhance_vix_strike"]) != bool(cur_settings.get("enhance_vix_strike", False)):
+        enhance_changed = True
+    if "use_broker_sl" in body and bool(body["use_broker_sl"]) != bool(cur_settings.get("use_broker_sl", False)):
+        enhance_changed = True
+    if "broker_sl_delta" in body and round(float(body["broker_sl_delta"]), 2) != round(float(cur_settings.get("broker_sl_delta", 0.55) or 0.55), 2):
+        enhance_changed = True
+
+    if enhance_changed and not _is_enhance_window_open():
+        raise HTTPException(
+            status_code=400,
+            detail="Enhance & Broker SL controls can only be changed when market is closed (before 09:00 IST or after 16:00 IST).",
+        )
+
+    if "enhance_distup_plus1" in body:
+        validated["enhance_distup_plus1"] = bool(body["enhance_distup_plus1"])
+
+    if "enhance_vix_strike" in body:
+        turn_on_vix = bool(body["enhance_vix_strike"])
+        if turn_on_vix and not bool(cur_settings.get("enhance_vix_strike", False)):
+            from live_execution.angel_executor import AngelOrderExecutor
+            m_ok, avail_cash, m_err = AngelOrderExecutor.get_instance().check_available_margin(300000.0)
+            if not m_ok:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Minimum ₹3,00,000 Angel One balance required to enable VIX Strike Engine (current: ₹{avail_cash:,.2f}; {m_err})",
+                )
+        validated["enhance_vix_strike"] = turn_on_vix
+
     if "use_broker_sl" in body:
         validated["use_broker_sl"] = bool(body["use_broker_sl"])
+
+    if "broker_sl_delta" in body:
+        d_val = round(float(body["broker_sl_delta"]), 2)
+        if d_val < 0.30 or d_val > 1.20:
+            raise HTTPException(status_code=400, detail="broker_sl_delta must be between 0.30 and 1.20")
+        validated["broker_sl_delta"] = d_val
 
     updated = db.update_settings(validated)
     return JSONResponse(content={"status": "ok", "settings": updated})

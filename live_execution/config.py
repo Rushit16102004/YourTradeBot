@@ -66,7 +66,12 @@ DEFAULT_SETTINGS = {
     "max_trades_per_day": 0,  # 0 = Unlimited (OFF by default per admin preference)
     "no_entry_after": "14:30",
     "force_exit_time": "15:20",
-    "use_broker_sl": True,
+    "use_broker_sl": False,
+    "broker_sl_delta": 0.55,
+    "enhance_distup_plus1": False,
+    "enhance_vix_strike": False,
+    "daily_vix_value": 0.0,
+    "daily_vix_date": "",
     "paused": False,
     "emergency_stopped": False,
 }

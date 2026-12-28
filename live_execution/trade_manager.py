@@ -158,15 +158,18 @@ class AutoTradeManager:
                 pe_c.angel_symbol,
             )
 
-        # Subscribe ATM ± 100 options + any active position tokens to live SmartWebSocketV2
+        # Subscribe ATM ± 200 options + any active position tokens to live SmartWebSocketV2
         try:
             tokens: List[str] = []
-            for c in self.mapper.get_prewarm_contracts(spot_price, span_steps=2, as_of_date=today):
+            for c in self.mapper.get_prewarm_contracts(spot_price, span_steps=4, as_of_date=today):
                 tokens.append(str(c.angel_token))
             for ot in self.db.get_open_trades():
                 tok = str(ot.get("angel_token") or "").strip()
                 if tok:
                     tokens.append(tok)
+                htok = str(ot.get("hedge_token") or "").strip()
+                if htok:
+                    tokens.append(htok)
             sub_key = tuple(sorted(set(tokens)))
             if sub_key and sub_key != self._last_nfo_sub_key:
                 broker = self.feed._get_broker()
@@ -300,6 +303,43 @@ class AutoTradeManager:
             }
         )
 
+    def capture_daily_vix(self, vix_val: float, now_ist: Optional[datetime] = None) -> None:
+        """Captures today's India VIX between 09:00-09:15 IST (or once as fallback if missed)."""
+        if not vix_val or float(vix_val) <= 0:
+            return
+        now_dt = now_ist or datetime.now(IST)
+        if now_dt.tzinfo is None:
+            now_dt = IST.localize(now_dt)
+        else:
+            now_dt = now_dt.astimezone(IST)
+        today_str = now_dt.strftime("%Y-%m-%d")
+        t_now = now_dt.time()
+        settings = self.db.get_settings()
+        cur_date = str(settings.get("daily_vix_date") or "")
+        in_preopen = dtime(9, 0) <= t_now <= dtime(9, 15)
+        if in_preopen or cur_date != today_str:
+            self.db.update_settings({
+                "daily_vix_value": round(float(vix_val), 2),
+                "daily_vix_date": today_str,
+            })
+
+    def _get_effective_vix(self, settings: Dict[str, Any], now_dt: datetime) -> float:
+        today_str = now_dt.strftime("%Y-%m-%d")
+        if str(settings.get("daily_vix_date") or "") == today_str:
+            v = float(settings.get("daily_vix_value") or 0.0)
+            if v > 0:
+                return v
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            eng = BackgroundTradingEngine.get_instance()
+            rv = float(getattr(eng, "latest_vix", 0.0) or 0.0)
+            if rv > 0:
+                self.capture_daily_vix(rv, now_dt)
+                return rv
+        except Exception:
+            pass
+        return 0.0
+
     # ------------------------------------------------------------------
     # Entry & Exit Execution
     # ------------------------------------------------------------------
@@ -322,22 +362,72 @@ class AutoTradeManager:
         settings = self.db.get_settings()
         lots_key = "group_a_lots" if group_name == "GROUP_A" else ("group_c_lots" if group_name == "GROUP_C" else "group_b_lots")
         lots = max(1, int(settings.get(lots_key, settings.get("lots", 1)) or 1))
+        cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+
+        # Enhance 1: +1 lot when entering in Distribution Up
+        if bool(settings.get("enhance_distup_plus1", False)) and cur_reg == "Distribution Up":
+            lots += 1
+
+        # Enhance 2: VIX-based strike selection & 4-OTM SELL hedge (VIX > 20)
+        opt_type = normalize_option_type(direction)
+        strike_offset_steps = 0
+        need_hedge = False
+        hedge_offset_steps = 0
+        eff_vix = 0.0
+        strike_mode = "ATM"
+        if bool(settings.get("enhance_vix_strike", False)):
+            eff_vix = self._get_effective_vix(settings, now_dt)
+            if eff_vix > 0:
+                if eff_vix < 13.0:
+                    strike_offset_steps = -1 if opt_type == "CE" else 1
+                    strike_mode = "1_ITM"
+                elif eff_vix > 20.0:
+                    strike_offset_steps = 0
+                    need_hedge = True
+                    hedge_offset_steps = 4 if opt_type == "CE" else -4
+                    strike_mode = "ATM+4OTM_SELL"
 
         try:
-            opt_type = normalize_option_type(direction)
             req_atm = compute_atm_strike(spot_price)
             cached_c = (
                 self._preselected_contracts.get(opt_type)
-                if (self._active_chain_date == now_dt.date() and self._active_atm_strike == req_atm)
+                if (strike_offset_steps == 0 and self._active_chain_date == now_dt.date() and self._active_atm_strike == req_atm)
                 else None
             )
             contract: MatchedOptionContract = cached_c or self.mapper.resolve_contract(
-                spot_price=spot_price, direction=direction, as_of_date=now_dt.date()
+                spot_price=spot_price,
+                direction=direction,
+                as_of_date=now_dt.date(),
+                strike_offset_steps=strike_offset_steps,
             )
         except Exception as ex:
             self._log_signal(strategy, direction, spot_price, "failed", f"Contract error: {ex}", now_ist=now_dt)
             notify_admin_alert("Contract Resolution Failed", str(ex))
             return None
+
+        hedge_contract: Optional[MatchedOptionContract] = None
+        hedge_entry_px = 0.0
+        hedge_qty = 0
+        if need_hedge:
+            try:
+                hedge_contract = self.mapper.resolve_contract(
+                    spot_price=spot_price,
+                    direction=direction,
+                    as_of_date=now_dt.date(),
+                    strike_offset_steps=hedge_offset_steps,
+                )
+                h_ltp = self.feed.get_option_ltp(hedge_contract.angel_symbol, hedge_contract.angel_token, force=False)
+                if h_ltp is not None and h_ltp > 0:
+                    hedge_entry_px = round_to_tick(h_ltp, hedge_contract.tick_size)
+                    hedge_qty = int(hedge_contract.lot_size)
+                else:
+                    need_hedge = False
+                    hedge_contract = None
+                    logger.warning("[%s] Hedge 4-OTM LTP unavailable; entering unhedged ATM", group_name)
+            except Exception as ex_h:
+                need_hedge = False
+                hedge_contract = None
+                logger.warning("[%s] Hedge 4-OTM lookup failed (%s); entering unhedged ATM", group_name, ex_h)
 
         qty = lots * int(contract.lot_size)
         est_ltp = self.feed.get_option_ltp(contract.angel_symbol, contract.angel_token, force=False)
@@ -392,7 +482,29 @@ class AutoTradeManager:
                 filled_qty = res.filled_qty
                 entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
-        # Compute option emergency SL / target levels from PF9_4 spot-point parameters (~0.55 ATM delta buffer)
+        if need_hedge and hedge_contract is not None and hedge_qty > 0:
+            if mode == "LIVE":
+                h_res = self.executor.place_market_order(
+                    trade_id=trade_id,
+                    angel_symbol=hedge_contract.angel_symbol,
+                    angel_token=hedge_contract.angel_token,
+                    quantity=hedge_qty,
+                    transaction_type="SELL",
+                    estimated_price=hedge_entry_px,
+                )
+                if not h_res.success:
+                    notify_admin_alert("LIVE Hedge 4-OTM SELL Failed", f"{hedge_contract.angel_symbol}: {h_res.message}")
+                    need_hedge = False
+                    hedge_contract = None
+                    hedge_qty = 0
+                    hedge_entry_px = 0.0
+                else:
+                    if h_res.avg_fill_price > 0:
+                        hedge_entry_px = h_res.avg_fill_price
+                    if h_res.broker_order_id:
+                        groww_order_ids = f"{groww_order_ids},{h_res.broker_order_id}" if groww_order_ids else h_res.broker_order_id
+
+        # Compute option emergency SL / target levels from PF9_4 spot-point parameters
         if group_name == "GROUP_A":
             spot_tp = float(settings.get("group_a_target", 230.0))
             spot_sl = float(settings.get("group_a_hard_sl", 65.0))
@@ -402,11 +514,12 @@ class AutoTradeManager:
         else:
             spot_tp = float(settings.get("group_b_target", 275.0))
             spot_sl = float(settings.get("group_b_hard_sl", 85.0))
+        bsl_delta = float(settings.get("broker_sl_delta", 0.55) or 0.55)
         target_px = round_to_tick(entry_premium + spot_tp * 0.55, contract.tick_size)
-        sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), contract.tick_size)
+        sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * bsl_delta), contract.tick_size)
         tsl_px = 0.0
 
-        if mode == "LIVE" and settings.get("use_broker_sl", True):
+        if mode == "LIVE" and bool(settings.get("use_broker_sl", False)):
             sl_oid = self.executor.place_broker_sl_order(
                 trade_id=trade_id,
                 angel_symbol=contract.angel_symbol,
@@ -417,8 +530,6 @@ class AutoTradeManager:
             if sl_oid:
                 broker_sl_oid = sl_oid
                 groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
-
-        cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
         trade_rec = {
             "trade_id": trade_id,
             "date": now_dt.strftime("%Y-%m-%d"),
@@ -451,6 +562,14 @@ class AutoTradeManager:
             "meta": {
                 "is_early_3": bool(is_early_3),
                 "entry_spot": round(float(spot_price), 2),
+                "vix_used": round(float(eff_vix), 2),
+                "strike_mode": strike_mode,
+                "hedge_symbol": hedge_contract.angel_symbol if (need_hedge and hedge_contract) else "",
+                "hedge_token": hedge_contract.angel_token if (need_hedge and hedge_contract) else "",
+                "hedge_strike": hedge_contract.strike if (need_hedge and hedge_contract) else 0,
+                "hedge_qty": hedge_qty if need_hedge else 0,
+                "hedge_entry_premium": hedge_entry_px if need_hedge else 0.0,
+                "hedge_tick_size": hedge_contract.tick_size if (need_hedge and hedge_contract) else 0.05,
             },
         }
         self.db.insert_trade(trade_rec)
@@ -587,8 +706,43 @@ class AutoTradeManager:
                     if res.broker_order_id:
                         order_ids = f"{order_ids},{res.broker_order_id}" if order_ids else res.broker_order_id
 
-            gross_pnl = round((exit_px - entry_px) * qty, 2)
-            charges = calculate_option_charges(entry_px, exit_px, qty)
+            buy_gross = (exit_px - entry_px) * qty
+            buy_charges = calculate_option_charges(entry_px, exit_px, qty)
+
+            t_meta = trade.get("meta") if isinstance(trade.get("meta"), dict) else {}
+            h_sym = str(trade.get("hedge_symbol") or t_meta.get("hedge_symbol") or "").strip()
+            h_tok = str(trade.get("hedge_token") or t_meta.get("hedge_token") or "").strip()
+            h_qty = int(trade.get("hedge_qty") or t_meta.get("hedge_qty") or 0)
+            h_entry = float(trade.get("hedge_entry_premium") or t_meta.get("hedge_entry_premium") or 0.0)
+            sell_gross = 0.0
+            sell_charges = 0.0
+            h_exit_px = 0.0
+            if h_sym and h_tok and h_qty > 0:
+                h_ltp = self.feed.get_option_ltp(h_sym, h_tok, force=True)
+                if h_ltp is None or h_ltp <= 0:
+                    h_ltp = h_entry
+                h_tick = float(trade.get("hedge_tick_size") or t_meta.get("hedge_tick_size") or tick)
+                h_exit_px = round_to_tick(h_ltp, h_tick)
+                if mode == "LIVE":
+                    h_res = self.executor.place_market_order(
+                        trade_id=trade_id,
+                        angel_symbol=h_sym,
+                        angel_token=h_tok,
+                        quantity=h_qty,
+                        transaction_type="BUY",
+                    )
+                    if not h_res.success:
+                        notify_admin_alert("LIVE HEDGE EXIT FAILED", f"{trade_id} ({h_sym}): {h_res.message}")
+                    else:
+                        if h_res.avg_fill_price > 0:
+                            h_exit_px = h_res.avg_fill_price
+                        if h_res.broker_order_id:
+                            order_ids = f"{order_ids},{h_res.broker_order_id}" if order_ids else h_res.broker_order_id
+                sell_gross = (h_entry - h_exit_px) * h_qty
+                sell_charges = calculate_option_charges(h_exit_px, h_entry, h_qty)
+
+            gross_pnl = round(buy_gross + sell_gross, 2)
+            charges = round(buy_charges + sell_charges, 2)
             net_pnl = round(gross_pnl - charges, 2)
 
             settings = self.db.get_settings()
@@ -692,9 +846,27 @@ class AutoTradeManager:
             group_name = str(trade.get("group_name", "GROUP_A"))
             strategy = str(trade.get("strategy", "ROLLOVER"))
             mode = str(trade.get("mode", "PAPER"))
+            t_meta = trade.get("meta") if isinstance(trade.get("meta"), dict) else {}
+            orig_entry_spot = float(trade.get("entry_spot") or t_meta.get("entry_spot") or spot_price)
+            orig_tid = trade["trade_id"]
+            if not hasattr(self, "_max_spot_pnl"):
+                self._max_spot_pnl: Dict[str, float] = {}
+            orig_max_spot = max(
+                self._max_spot_pnl.get(orig_tid, 0.0),
+                float(trade.get("max_spot_pnl") or t_meta.get("max_spot_pnl") or 0.0),
+            )
+            orig_reg = str(trade.get("regime_entry") or "")
+            orig_sig_time = str(trade.get("signal_time") or now_dt.strftime("%Y-%m-%d %H:%M:%S"))
+            orig_strike_mode = str(trade.get("strike_mode") or t_meta.get("strike_mode") or "ATM")
+            orig_vix = float(trade.get("vix_used") or t_meta.get("vix_used") or 0.0)
+            opt_type = normalize_option_type(direction)
+            strike_offset = (-1 if opt_type == "CE" else 1) if orig_strike_mode == "1_ITM" else 0
+            had_hedge = bool(str(trade.get("hedge_symbol") or t_meta.get("hedge_symbol") or "").strip())
+            hedge_offset = (4 if opt_type == "CE" else -4) if had_hedge else 0
+
             try:
                 next_contract = self.mapper.resolve_next_expiry_contract(
-                    spot_price=spot_price, direction=direction, after_expiry=exp_d
+                    spot_price=spot_price, direction=direction, after_expiry=exp_d, strike_offset_steps=strike_offset
                 )
             except Exception as ex:
                 notify_admin_alert("Expiry Rollover Lookup Failed", f"{trade['trade_id']}: {ex}")
@@ -707,6 +879,22 @@ class AutoTradeManager:
             if est_ltp is None or est_ltp <= 0:
                 notify_admin_alert("Expiry Rollover Entry Failed", f"{next_contract.angel_symbol}: LTP unavailable")
                 continue
+
+            next_hedge: Optional[MatchedOptionContract] = None
+            next_hedge_px = 0.0
+            next_hedge_qty = 0
+            if had_hedge:
+                try:
+                    next_hedge = self.mapper.resolve_next_expiry_contract(
+                        spot_price=spot_price, direction=direction, after_expiry=exp_d, strike_offset_steps=hedge_offset
+                    )
+                    nh_ltp = self.feed.get_option_ltp(next_hedge.angel_symbol, next_hedge.angel_token, force=True)
+                    if nh_ltp is not None and nh_ltp > 0:
+                        next_hedge_px = round_to_tick(nh_ltp, next_hedge.tick_size)
+                        next_hedge_qty = int(next_hedge.lot_size)
+                except Exception as ex_nh:
+                    logger.warning("[%s] Rollover 4-OTM hedge lookup failed (%s)", group_name, ex_nh)
+                    next_hedge = None
 
             lots_key = "group_a_lots" if group_name == "GROUP_A" else ("group_c_lots" if group_name == "GROUP_C" else "group_b_lots")
             lots = max(1, int(trade.get("lots") or settings.get(lots_key, settings.get("lots", 1))))
@@ -733,6 +921,26 @@ class AutoTradeManager:
                 filled_qty = res.filled_qty
                 entry_premium = res.avg_fill_price if res.avg_fill_price > 0 else entry_premium
 
+                if next_hedge is not None and next_hedge_qty > 0:
+                    nh_res = self.executor.place_market_order(
+                        trade_id=new_tid,
+                        angel_symbol=next_hedge.angel_symbol,
+                        angel_token=next_hedge.angel_token,
+                        quantity=next_hedge_qty,
+                        transaction_type="SELL",
+                        estimated_price=next_hedge_px,
+                    )
+                    if nh_res.success:
+                        if nh_res.avg_fill_price > 0:
+                            next_hedge_px = nh_res.avg_fill_price
+                        if nh_res.broker_order_id:
+                            groww_order_ids = f"{groww_order_ids},{nh_res.broker_order_id}" if groww_order_ids else nh_res.broker_order_id
+                    else:
+                        notify_admin_alert("LIVE Rollover Hedge SELL Failed", f"{next_hedge.angel_symbol}: {nh_res.message}")
+                        next_hedge = None
+                        next_hedge_qty = 0
+                        next_hedge_px = 0.0
+
             if group_name == "GROUP_A":
                 spot_tp = float(settings.get("group_a_target", 230.0))
                 spot_sl = float(settings.get("group_a_hard_sl", 65.0))
@@ -742,10 +950,14 @@ class AutoTradeManager:
             else:
                 spot_tp = float(settings.get("group_b_target", 275.0))
                 spot_sl = float(settings.get("group_b_hard_sl", 85.0))
-            target_px = round_to_tick(entry_premium + spot_tp * 0.55, next_contract.tick_size)
-            sl_px = round_to_tick(max(0.05, entry_premium - spot_sl * 0.55), next_contract.tick_size)
+            cur_spot_pnl = (spot_price - orig_entry_spot) if opt_type == "CE" else (orig_entry_spot - spot_price)
+            rem_tp = max(5.0, spot_tp - cur_spot_pnl)
+            rem_sl = max(5.0, spot_sl + cur_spot_pnl)
+            bsl_delta = float(settings.get("broker_sl_delta", 0.55) or 0.55)
+            target_px = round_to_tick(entry_premium + rem_tp * 0.55, next_contract.tick_size)
+            sl_px = round_to_tick(max(0.05, entry_premium - rem_sl * bsl_delta), next_contract.tick_size)
 
-            if mode == "LIVE" and settings.get("use_broker_sl", True):
+            if mode == "LIVE" and bool(settings.get("use_broker_sl", False)):
                 sl_oid = self.executor.place_broker_sl_order(
                     trade_id=new_tid,
                     angel_symbol=next_contract.angel_symbol,
@@ -757,7 +969,8 @@ class AutoTradeManager:
                     broker_sl_oid = sl_oid
                     groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
 
-            cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+            self._max_spot_pnl[new_tid] = orig_max_spot
+            cur_reg = orig_reg or (self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else "")
             self.db.insert_trade({
                 "trade_id": new_tid,
                 "date": now_dt.strftime("%Y-%m-%d"),
@@ -765,7 +978,7 @@ class AutoTradeManager:
                 "group_name": group_name,
                 "strategy": strategy,
                 "groww_order_ids": groww_order_ids,
-                "signal_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "signal_time": orig_sig_time,
                 "entry_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "symbol": next_contract.angel_symbol,
                 "angel_symbol": next_contract.angel_symbol,
@@ -789,7 +1002,17 @@ class AutoTradeManager:
                 "tick_size": next_contract.tick_size,
                 "meta": {
                     "is_early_3": False,
-                    "entry_spot": round(float(spot_price), 2),
+                    "entry_spot": round(orig_entry_spot, 2),
+                    "max_spot_pnl": round(orig_max_spot, 2),
+                    "rollover_from": orig_tid,
+                    "vix_used": round(orig_vix, 2),
+                    "strike_mode": orig_strike_mode,
+                    "hedge_symbol": next_hedge.angel_symbol if next_hedge else "",
+                    "hedge_token": next_hedge.angel_token if next_hedge else "",
+                    "hedge_strike": next_hedge.strike if next_hedge else 0,
+                    "hedge_qty": next_hedge_qty if next_hedge else 0,
+                    "hedge_entry_premium": next_hedge_px if next_hedge else 0.0,
+                    "hedge_tick_size": next_hedge.tick_size if next_hedge else 0.05,
                 },
             })
             logger.info("[%s] EXPIRY ROLLOVER %s -> %s @ %.2f", mode, trade["angel_symbol"], next_contract.angel_symbol, entry_premium)
@@ -985,7 +1208,7 @@ class AutoTradeManager:
             s_entry = float(getattr(strat_cfg, "slope_entry", 0.15))
             s_exit = float(getattr(strat_cfg, "slope_exit", -0.15))
 
-            STRONG_UP = {"Expansion Up", "Markup"}
+            STRONG_UP = {"Expansion Up", "Markup", "Distribution Up"}
             STRONG_DN = {"Expansion Down", "Markdown"}
             zftf_dir: Optional[str] = None
             if std > 0 and z > z_thresh and slope > s_entry and (vwap <= 0 or (spot_close > vwap and vw_z <= 2.4)):

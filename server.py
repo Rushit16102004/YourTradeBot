@@ -1288,10 +1288,17 @@ async def get_pf9_signals(request: Request, token: Optional[str] = None):
                 sl_lv = e_spot - sl_p if is_ce else e_spot + sl_p
                 lines.append({"price": round(tp_lv, 2), "color": "#22c55e", "title": f"{grp} TARGET"})
                 lines.append({"price": round(sl_lv, 2), "color": "#ef4444", "title": f"{grp} SL"})
+            elif grp == "GROUP_C":
+                tp_p = float(settings.get("group_c_target", 200.0))
+                sl_p = float(settings.get("group_c_hard_sl", 80.0))
+                tp_lv = e_spot + tp_p if is_ce else e_spot - tp_p
+                sl_lv = e_spot - sl_p if is_ce else e_spot + sl_p
+                lines.append({"price": round(tp_lv, 2), "color": "#22c55e", "title": f"{grp} TARGET"})
+                lines.append({"price": round(sl_lv, 2), "color": "#ef4444", "title": f"{grp} SL"})
             else:
-                tp_p = float(settings.get("group_b_target", 340.0))
-                sl_p = float(settings.get("group_b_hard_sl", 140.0))
-                csl_p = float(settings.get("group_b_candle_sl", 91.0))
+                tp_p = float(settings.get("group_b_target", 275.0))
+                sl_p = float(settings.get("group_b_hard_sl", 85.0))
+                csl_p = float(settings.get("group_b_candle_sl", 65.0))
                 tp_lv = e_spot + tp_p if is_ce else e_spot - tp_p
                 sl_lv = e_spot - sl_p if is_ce else e_spot + sl_p
                 csl_lv = e_spot - csl_p if is_ce else e_spot + csl_p

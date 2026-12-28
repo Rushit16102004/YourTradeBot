@@ -445,7 +445,7 @@ class ContractMapper:
     def get_prewarm_contracts(
         self,
         spot_price: float,
-        span_steps: int = 2,
+        span_steps: int = 4,
         as_of_date: Optional[date] = None,
     ) -> List[MatchedOptionContract]:
         """Returns CE & PE contracts around current 50-pt ATM strike for live WebSocket pre-subscription."""
@@ -470,9 +470,10 @@ class ContractMapper:
         spot_price: float,
         direction: str,
         as_of_date: Optional[date] = None,
+        strike_offset_steps: int = 0,
     ) -> MatchedOptionContract:
         """
-        Resolves the exact NIFTY ATM option contract matching BOTH Angel One and Groww
+        Resolves the exact NIFTY option contract (ATM + strike_offset_steps * 50)
         in O(1) from the morning pre-indexed daily expiry chain.
         """
         with self._lock:
@@ -482,7 +483,7 @@ class ContractMapper:
                     raise RuntimeError(f"Instrument masters unavailable: {self.last_error}")
                 raise RuntimeError("No valid upcoming NIFTY Tuesday expiry found in instrument files")
 
-            strike = compute_atm_strike(spot_price)
+            strike = compute_atm_strike(spot_price) + int(strike_offset_steps) * 50
             opt_type = normalize_option_type(direction)
             pair = self._daily_contracts.get(strike)
             if pair and opt_type in pair:
@@ -498,10 +499,11 @@ class ContractMapper:
         spot_price: float,
         direction: str,
         after_expiry: date,
+        strike_offset_steps: int = 0,
     ) -> MatchedOptionContract:
         """
-        Resolves the ATM option contract for the NEXT weekly expiry strictly after `after_expiry`
-        (used for Monday EOD expiry rollover into next week's contract).
+        Resolves the option contract (ATM + strike_offset_steps * 50) for the NEXT weekly expiry
+        strictly after `after_expiry` (used for Monday EOD expiry rollover into next week's contract).
         """
         with self._lock:
             if self.angel_df is None or self.angel_df.empty:
@@ -512,7 +514,7 @@ class ContractMapper:
             if not avail:
                 raise RuntimeError(f"No upcoming NIFTY expiry found after {after_expiry.isoformat()}")
             next_exp_str = avail[0].isoformat()
-            strike = compute_atm_strike(spot_price)
+            strike = compute_atm_strike(spot_price) + int(strike_offset_steps) * 50
             opt_type = normalize_option_type(direction)
 
             a_sub = self.angel_df[

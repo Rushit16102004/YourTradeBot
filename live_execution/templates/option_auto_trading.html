@@ -114,6 +114,31 @@
                     <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
                     <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
                 </div>
+                <div class="card-title" style="margin-top: 14px; color: #38bdf8;">
+                    ⚡ Enhance &amp; Broker SL Controls <span id="enh-lock-badge" class="notice" style="margin-left:6px;">(Market-Closed Only: &lt;9 AM / &gt;4 PM)</span>
+                </div>
+                <div class="form-grid">
+                    <div class="field">
+                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input id="set-enh-distup" type="checkbox" style="width:auto;" /> Enhance 1: DistUp (+1 Lot)
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input id="set-enh-vix" type="checkbox" style="width:auto;" /> Enhance 2: VIX Strike &amp; 4-OTM Hedge (Min ₹3L)
+                        </label>
+                        <div class="notice" id="enh-vix-meta" style="margin-top:2px;">VIX Snapshot: --</div>
+                    </div>
+                    <div class="field">
+                        <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input id="set-use-bsl" type="checkbox" style="width:auto;" /> Use Broker SL (Default OFF)
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label>Broker SL Delta (0.30–1.20)</label>
+                        <input id="set-bsl-delta" type="number" step="0.05" min="0.30" max="1.20" />
+                    </div>
+                </div>
             </div>
 
             <div class="group-box">
@@ -221,7 +246,7 @@
             </div>
             <div class="card" style="border-color: rgba(56, 189, 248, 0.45);">
                 <div class="card-title" style="color: #38bdf8;">Angel One Broker &amp; API</div>
-                <div class="big-val" id="val-groww-status" style="font-size: 16px; color: var(--amber);">Keys Not Configured</div>
+                <div class="big-val" id="val-angel-status" style="font-size: 16px; color: var(--amber);">Keys Not Configured</div>
                 <div class="notice" id="val-safety-meta">Broker: Angel One SmartAPI • Checking...</div>
             </div>
         </div>
@@ -263,28 +288,33 @@
             </table>
         </div>
 
-        <div class="card-title" style="margin-top: 16px;">PF9_4 Signal Log (All Signals Including Ignored / Cancelled)</div>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr><th>Time</th><th>Source</th><th>Direction / Regime</th><th>NIFTY</th><th>Switch</th><th>Action</th><th>Reason</th></tr>
-                </thead>
-                <tbody id="tbl-signals">
-                    <tr><td colspan="7" style="color: var(--muted);">No signals logged yet.</td></tr>
-                </tbody>
-            </table>
-        </div>
-
-        <div class="card-title" style="margin-top: 16px;">HMM 24H Regime History (Closed 5m Candles)</div>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr><th>Timestamp</th><th>Close</th><th>Regime</th><th>Group</th><th>Confidence</th></tr>
-                </thead>
-                <tbody id="tbl-regimes">
-                    <tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>
-                </tbody>
-            </table>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-top: 16px;">
+            <div style="min-width: 0;">
+                <div class="card-title">PF9_4 Signal Log (All Signals Including Ignored / Cancelled)</div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>Time</th><th>Source</th><th>Direction / Regime</th><th>NIFTY</th><th>Switch</th><th>Action</th><th>Reason</th></tr>
+                        </thead>
+                        <tbody id="tbl-signals">
+                            <tr><td colspan="7" style="color: var(--muted);">No signals logged yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div style="min-width: 0;">
+                <div class="card-title">HMM 24H Regime History (Closed 5m Candles)</div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>Timestamp</th><th>Close</th><th>Regime</th><th>Group</th><th>Confidence</th></tr>
+                        </thead>
+                        <tbody id="tbl-regimes">
+                            <tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -506,7 +536,7 @@
                 regMeta.textContent = hmm.group_a_block_reason || 'Waiting for 5m closed candles';
             }
 
-            const gEl = document.getElementById('val-groww-status');
+            const gEl = document.getElementById('val-angel-status');
             gEl.textContent = d.angel_configured ? 'Angel One API Ready' : 'Keys Not Configured';
             gEl.style.color = d.angel_configured ? 'var(--green)' : 'var(--amber)';
             document.getElementById('val-safety-meta').textContent = `Broker: Angel One SmartAPI • ${d.emergency_stopped ? 'EMERGENCY STOPPED' : (d.paused ? 'PAUSED' : 'Running')}`;
@@ -554,6 +584,18 @@
                 document.getElementById('set-gc-cd').value = s.group_c_cooldown_bars ?? 6;
                 document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 600000;
                 document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 350000;
+                document.getElementById('set-enh-distup').checked = !!s.enhance_distup_plus1;
+                document.getElementById('set-enh-vix').checked = !!s.enhance_vix_strike;
+                document.getElementById('set-use-bsl').checked = !!s.use_broker_sl;
+                document.getElementById('set-bsl-delta').value = s.broker_sl_delta ?? 0.55;
+                const unlocked = !!d.enhance_controls_unlocked;
+                ['set-enh-distup', 'set-enh-vix', 'set-use-bsl', 'set-bsl-delta'].forEach(id => {
+                    document.getElementById(id).disabled = !unlocked;
+                });
+                const badgeEl = document.getElementById('enh-lock-badge');
+                badgeEl.textContent = unlocked ? '🔓 UNLOCKED (Market Closed)' : '🔒 LOCKED (Allowed <9 AM / >4 PM IST)';
+                badgeEl.style.color = unlocked ? 'var(--green)' : 'var(--amber)';
+                document.getElementById('enh-vix-meta').textContent = s.daily_vix_date ? `VIX: ${s.daily_vix_value} (${s.daily_vix_date})` : 'VIX: Captures 09:00-09:15';
                 if (!document.getElementById('dl-from').value) document.getElementById('dl-from').value = d.date;
                 if (!document.getElementById('dl-to').value) document.getElementById('dl-to').value = d.date;
             }
@@ -564,7 +606,7 @@
                 <tr>
                     <td><span class="badge ${t.mode === 'LIVE' ? 'badge-live' : 'badge-paper'}">${t.mode}</span></td>
                     <td>${t.group_name}</td>
-                    <td>${t.symbol}</td>
+                    <td>${t.symbol}${t.hedge_symbol ? `<br><span style="font-size:10px;color:#38bdf8;">+SELL ${t.hedge_symbol} (${t.hedge_qty})</span>` : ''}</td>
                     <td>${t.quantity}</td>
                     <td>₹${t.entry_premium}</td>
                     <td>${t.status === 'OPEN' ? (t.live_ltp ? '₹' + Number(t.live_ltp).toFixed(2) + ' (Live)' : '--') : (t.exit_premium ? '₹' + t.exit_premium : '--')}</td>
@@ -680,6 +722,12 @@
                 daily_profit_limit: Number(document.getElementById('set-dp-limit').value),
                 daily_loss_limit: Number(document.getElementById('set-dl-limit').value),
             };
+            if (!document.getElementById('set-enh-distup').disabled) {
+                payload.enhance_distup_plus1 = document.getElementById('set-enh-distup').checked;
+                payload.enhance_vix_strike = document.getElementById('set-enh-vix').checked;
+                payload.use_broker_sl = document.getElementById('set-use-bsl').checked;
+                payload.broker_sl_delta = Number(document.getElementById('set-bsl-delta').value);
+            }
             const resp = await fetch('/api/auto-trade/settings?token=' + encodeURIComponent(token), {
                 method: 'POST', headers: authHeaders(), body: JSON.stringify(payload)
             });
@@ -1034,14 +1082,6 @@
                 const e = await resp.json().catch(() => ({}));
                 alert('Action failed: ' + (e.detail || 'Error'));
             }
-        }
-
-        async function saveStartCapital() {
-            const val = Number(document.getElementById('cap-start-input').value || 34999);
-            const resp = await fetch('/api/auto-trade/capital-start?token=' + encodeURIComponent(token), {
-                method: 'POST', headers: authHeaders(), body: JSON.stringify({ start_capital: val })
-            });
-            if (resp.ok) await loadCapitalSummary(false);
         }
 
         loadStatus();

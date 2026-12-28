@@ -892,6 +892,11 @@ class BackgroundTradingEngine:
                             if rv and rv > 0:
                                 with self.state_lock:
                                     self.latest_vix = rv
+                                try:
+                                    from live_execution.trade_manager import AutoTradeManager
+                                    AutoTradeManager.get_instance().capture_daily_vix(rv, now_ist)
+                                except Exception:
+                                    pass
                         except Exception:
                             pass
                     threading.Thread(target=_bg_vix, daemon=True).start()
@@ -2111,7 +2116,7 @@ class BackgroundTradingEngine:
             flb[k] = lb[k] if (lb[k] > flb[k - 1] or cl[k - 1] < flb[k - 1]) else flb[k - 1]
             st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
 
-        STRONG_UP = {"Expansion Up", "Markup"}
+        STRONG_UP = {"Expansion Up", "Markup", "Distribution Up"}
         STRONG_DN = {"Expansion Down", "Markdown"}
 
         # If already seeded, only evaluate newly closed bars (> last_pf9_ts)

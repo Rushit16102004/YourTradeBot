@@ -29,7 +29,7 @@ TRADE_CSV_COLUMNS = [
     "group_name",
     "strategy",
     "trade_id",
-    "groww_order_ids",
+    "angel_one_order_ids",
     "signal_time",
     "entry_time",
     "exit_time",
@@ -568,6 +568,8 @@ class LiveExecDB:
         self.upsert_trade(rec)
 
     def _hydrate_trade_meta(self, row_dict: Dict[str, Any]) -> Dict[str, Any]:
+        if "angel_one_order_ids" not in row_dict or not row_dict.get("angel_one_order_ids"):
+            row_dict["angel_one_order_ids"] = row_dict.get("groww_order_ids", "")
         try:
             meta = json.loads(row_dict.get("meta_json") or "{}")
             if isinstance(meta, dict):
@@ -758,7 +760,10 @@ class LiveExecDB:
                 writer = csv.DictWriter(f, fieldnames=TRADE_CSV_COLUMNS)
                 writer.writeheader()
                 for r in reversed(rows):
-                    writer.writerow({col: r.get(col, "") for col in TRADE_CSV_COLUMNS})
+                    row_out = {col: r.get(col, "") for col in TRADE_CSV_COLUMNS}
+                    if not row_out.get("angel_one_order_ids"):
+                        row_out["angel_one_order_ids"] = r.get("groww_order_ids", "")
+                    writer.writerow(row_out)
         return csv_path
 
     def sync_daily_signal_csv(self, date_str: str) -> Path:
@@ -778,7 +783,10 @@ class LiveExecDB:
         writer = csv.DictWriter(buf, fieldnames=TRADE_CSV_COLUMNS)
         writer.writeheader()
         for r in reversed(rows):
-            writer.writerow({col: r.get(col, "") for col in TRADE_CSV_COLUMNS})
+            row_out = {col: r.get(col, "") for col in TRADE_CSV_COLUMNS}
+            if not row_out.get("angel_one_order_ids"):
+                row_out["angel_one_order_ids"] = r.get("groww_order_ids", "")
+            writer.writerow(row_out)
         return buf.getvalue()
 
     def export_signals_csv_text(self, date_from: str, date_to: str) -> str:
