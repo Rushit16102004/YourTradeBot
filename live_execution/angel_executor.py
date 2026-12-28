@@ -341,6 +341,27 @@ class AngelOrderExecutor:
             logger.warning("Failed placing Angel One broker-side SL for %s: %s", angel_symbol, ex)
             return None
 
+    def get_order_fill_if_completed(self, broker_order_id: str) -> Optional[float]:
+        """Returns average fill price if `broker_order_id` is already COMPLETE/FILLED in orderBook, else None."""
+        if not broker_order_id:
+            return None
+        ok, _ = self.ensure_daily_session()
+        if not ok or not hasattr(self._client, "orderBook"):
+            return None
+        try:
+            ob = self._client.orderBook()
+            if isinstance(ob, dict) and ob.get("status") and isinstance(ob.get("data"), list):
+                for row in ob["data"]:
+                    if str(row.get("orderid", "")) == str(broker_order_id):
+                        st = str(row.get("orderstatus") or row.get("status") or "").lower()
+                        filled = int(float(row.get("filledshares") or row.get("filled_quantity") or 0))
+                        if st in ("complete", "filled", "executed") and filled > 0:
+                            px = float(row.get("averageprice") or row.get("average_fill_price") or 0.0)
+                            return px if px > 0 else 0.0
+        except Exception as ex:
+            logger.warning("OrderBook check for %s warning: %s", broker_order_id, ex)
+        return None
+
     def cancel_broker_sl_order(self, trade_id: str, broker_order_id: str) -> bool:
         """Cancels an open Angel One broker-side SL order before normal exit."""
         if not broker_order_id:

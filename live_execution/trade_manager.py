@@ -564,22 +564,28 @@ class AutoTradeManager:
 
             if mode == "LIVE":
                 sl_oid = str(trade.get("broker_sl_order_id", "")).strip()
-                if sl_oid:
-                    self.executor.cancel_broker_sl_order(trade_id, sl_oid)
-                res = self.executor.place_market_order(
-                    trade_id=trade_id,
-                    angel_symbol=trade["angel_symbol"],
-                    angel_token=trade["angel_token"],
-                    quantity=qty,
-                    transaction_type="SELL",
-                )
-                if not res.success:
-                    notify_admin_alert("LIVE EXIT FAILED", f"{trade_id} ({trade['angel_symbol']}): {res.message}")
-                    return False
-                if res.avg_fill_price > 0:
-                    exit_px = res.avg_fill_price
-                if res.broker_order_id:
-                    order_ids = f"{order_ids},{res.broker_order_id}" if order_ids else res.broker_order_id
+                sl_fill_px = self.executor.get_order_fill_if_completed(sl_oid) if sl_oid else None
+                if sl_fill_px is not None:
+                    if sl_fill_px > 0:
+                        exit_px = sl_fill_px
+                    logger.info("[LIVE] Broker SL %s already filled @ %.2f; skipping duplicate SELL", sl_oid, exit_px)
+                else:
+                    if sl_oid:
+                        self.executor.cancel_broker_sl_order(trade_id, sl_oid)
+                    res = self.executor.place_market_order(
+                        trade_id=trade_id,
+                        angel_symbol=trade["angel_symbol"],
+                        angel_token=trade["angel_token"],
+                        quantity=qty,
+                        transaction_type="SELL",
+                    )
+                    if not res.success:
+                        notify_admin_alert("LIVE EXIT FAILED", f"{trade_id} ({trade['angel_symbol']}): {res.message}")
+                        return False
+                    if res.avg_fill_price > 0:
+                        exit_px = res.avg_fill_price
+                    if res.broker_order_id:
+                        order_ids = f"{order_ids},{res.broker_order_id}" if order_ids else res.broker_order_id
 
             gross_pnl = round((exit_px - entry_px) * qty, 2)
             charges = calculate_option_charges(entry_px, exit_px, qty)
