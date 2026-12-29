@@ -298,6 +298,89 @@ def compute_hmm_features(df_5m: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+SR_EARLY_COLS = FEATURE_COLS + [
+    "dist_pdh", "dist_pdl", "dist_pdc",
+    "dist_res_s", "dist_sup_s", "dist_res_m", "dist_sup_m",
+    "sr_box_width", "sr_box_pos",
+    "upper_wick_atr", "lower_wick_atr", "wick_at_res", "wick_at_sup",
+    "roc_1_atr", "roc_2_atr", "mom_accel",
+    "ema8_dist_atr", "ema8_slope_atr", "ema20_slope3_atr",
+    "vol_squeeze", "rsi_5_norm",
+]
+
+
+def compute_group_a_features(df_5m: pd.DataFrame) -> pd.DataFrame:
+    """Compute the 36 strictly causal features (15 F0 + 21 S&R / fast-turning) for Group A."""
+    df = df_5m.copy()
+    if not isinstance(df.index, pd.DatetimeIndex):
+        ts_col = "timestamp" if "timestamp" in df.columns else df.columns[0]
+        df.index = pd.to_datetime(df[ts_col], format="mixed")
+    df = df.sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    out = compute_hmm_features(df)
+
+    high = df["high"].astype(float)
+    low = df["low"].astype(float)
+    close = df["close"].astype(float)
+    open_ = df["open"].astype(float)
+    dates = df.index.date
+
+    tr = pd.concat(
+        [high - low, (high - close.shift(1)).abs(), (low - close.shift(1)).abs()],
+        axis=1,
+    ).max(axis=1)
+    atr14 = tr.rolling(14).mean()
+    atr5 = tr.rolling(5).mean()
+    atr20 = tr.rolling(20).mean()
+
+    daily = pd.DataFrame({"high": high, "low": low, "close": close, "date": dates}).groupby("date").agg(
+        dh=("high", "max"), dl=("low", "min"), dc=("close", "last")
+    )
+    pdh = pd.Series(dates, index=df.index).map(daily["dh"].shift(1))
+    pdl = pd.Series(dates, index=df.index).map(daily["dl"].shift(1))
+    pdc = pd.Series(dates, index=df.index).map(daily["dc"].shift(1))
+
+    out["dist_pdh"] = (pdh - close) / (atr14 + 1e-9)
+    out["dist_pdl"] = (close - pdl) / (atr14 + 1e-9)
+    out["dist_pdc"] = (close - pdc) / (atr14 + 1e-9)
+
+    res_short = pd.Series(np.where(high.shift(2) == high.rolling(5).max(), high.shift(2), np.nan), index=df.index).ffill()
+    sup_short = pd.Series(np.where(low.shift(2) == low.rolling(5).min(), low.shift(2), np.nan), index=df.index).ffill()
+    res_med = pd.Series(np.where(high.shift(5) == high.rolling(11).max(), high.shift(5), np.nan), index=df.index).ffill()
+    sup_med = pd.Series(np.where(low.shift(5) == low.rolling(11).min(), low.shift(5), np.nan), index=df.index).ffill()
+
+    out["dist_res_s"] = (res_short - close) / (atr14 + 1e-9)
+    out["dist_sup_s"] = (close - sup_short) / (atr14 + 1e-9)
+    out["dist_res_m"] = (res_med - close) / (atr14 + 1e-9)
+    out["dist_sup_m"] = (close - sup_med) / (atr14 + 1e-9)
+    out["sr_box_width"] = (res_med - sup_med) / (atr14 + 1e-9)
+    out["sr_box_pos"] = (close - sup_med) / (res_med - sup_med + 1e-9)
+
+    upper_wick = (high - np.maximum(open_, close)) / (atr14 + 1e-9)
+    lower_wick = (np.minimum(open_, close) - low) / (atr14 + 1e-9)
+    out["upper_wick_atr"] = upper_wick
+    out["lower_wick_atr"] = lower_wick
+    out["wick_at_res"] = upper_wick * np.exp(-np.abs(out["dist_res_s"]).clip(0, 5))
+    out["wick_at_sup"] = lower_wick * np.exp(-np.abs(out["dist_sup_s"]).clip(0, 5))
+
+    ema8 = close.ewm(span=8, adjust=False).mean()
+    ema20 = close.ewm(span=20, adjust=False).mean()
+    out["roc_1_atr"] = (close - close.shift(1)) / (atr14 + 1e-9)
+    out["roc_2_atr"] = (close - close.shift(2)) / (atr14 + 1e-9)
+    out["mom_accel"] = out["roc_2_atr"] - out["roc_2_atr"].shift(2)
+    out["ema8_dist_atr"] = (close - ema8) / (atr14 + 1e-9)
+    out["ema8_slope_atr"] = (ema8 - ema8.shift(3)) / (atr14 + 1e-9)
+    out["ema20_slope3_atr"] = (ema20 - ema20.shift(3)) / (atr14 + 1e-9)
+    out["vol_squeeze"] = atr5 / (atr20 + 1e-9)
+
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 5, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 5, adjust=False).mean()
+    rsi5 = 100 - (100 / (1 + gain / (loss + 1e-9)))
+    out["rsi_5_norm"] = (rsi5 - 50.0) / 50.0
+    return out
+
+
 class HMMRegimeEngine:
     """
     Singleton causal HMM Regime detector using scaler.pkl, rf_model.pkl, and hmm_model.pkl.
@@ -593,3 +676,198 @@ class HMMRegimeEngine:
                 "current_regime": cur,
                 "recent_24h": hist,
             }
+
+
+class GroupAHMMRegimeEngine:
+    """
+    Singleton causal Group A Regime detector: L_lead5_c25 | RF [EMA 0.50].
+    Uses 36 causal S&R + fast-turning features and EMA(0.50) over 7 RF probabilities.
+    Zero future leakage; shares predict_series_map() with backtests for 100% parity.
+    """
+
+    _instance: Optional[GroupAHMMRegimeEngine] = None
+    _init_lock = threading.Lock()
+
+    @classmethod
+    def get_instance(cls) -> GroupAHMMRegimeEngine:
+        with cls._init_lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
+
+    def __init__(self, models_dir: Optional[Path] = None, db: Optional[LiveExecDB] = None, ema_alpha: float = 0.50):
+        self.models_dir = Path(models_dir) if models_dir else (MODELS_DIR / "group_a")
+        self.db = db or LiveExecDB.get_instance()
+        self.ema_alpha = float(ema_alpha)
+        self._lock = threading.RLock()
+
+        self.scaler = None
+        self.rf_model = None
+        self.is_loaded: bool = False
+        self.is_healthy: bool = False
+        self.last_error: str = ""
+        self.last_regime: Optional[Dict[str, Any]] = None
+        self._ema_probs: Optional[np.ndarray] = None
+        self._last_eval_ts: Optional[pd.Timestamp] = None
+        self._load_models()
+
+    def _load_models(self) -> None:
+        try:
+            with open(self.models_dir / "scaler_a.pkl", "rb") as f:
+                self.scaler = pickle.load(f)
+            with open(self.models_dir / "rf_model_a.pkl", "rb") as f:
+                self.rf_model = pickle.load(f)
+            self.is_loaded = True
+            self.is_healthy = True
+            self.last_error = ""
+            logger.info("Loaded Group A HMM pipeline (scaler_a.pkl, rf_model_a.pkl) from %s", self.models_dir)
+        except Exception as ex:
+            self.is_loaded = False
+            self.is_healthy = False
+            self.last_error = f"Group A model load failed: {ex}"
+            logger.error("Failed loading Group A .pkl pipeline: %s", ex)
+
+    def can_enter_group_a(self) -> Tuple[bool, str]:
+        with self._lock:
+            if not self.is_loaded:
+                return False, f"Group A model not loaded ({self.last_error})"
+            if not self.is_healthy:
+                return False, f"Group A model unhealthy ({self.last_error})"
+            if self.last_regime is None:
+                return False, "Group A model warming up (no closed candle evaluated yet)"
+            return True, ""
+
+    def predict_series_map(self, df_5m: pd.DataFrame) -> Dict[pd.Timestamp, str]:
+        """Vectorized strictly causal EMA(0.50) predictions for backtests and chart sync."""
+        if not self.is_loaded or df_5m is None or df_5m.empty:
+            return {}
+        feat = compute_group_a_features(df_5m)
+        clean = feat.dropna(subset=SR_EARLY_COLS)
+        if clean.empty:
+            return {}
+        probs = self.rf_model.predict_proba(self.scaler.transform(clean[SR_EARLY_COLS].values))
+        a = self.ema_alpha
+        ema_p = probs[0].copy()
+        reg_map: Dict[pd.Timestamp, str] = {}
+        for i, ts_val in enumerate(clean.index):
+            if i > 0:
+                ema_p = a * probs[i] + (1.0 - a) * ema_p
+            st_id = int(np.argmax(ema_p))
+            reg_map[ts_val] = REGIME_NAMES.get(st_id, f"State_{st_id}")
+        return reg_map
+
+    def warmup(self, df_5m_closed: pd.DataFrame, now_ist: Optional[datetime] = None) -> int:
+        """Warm up EMA(0.50) state over >=340 closed 5m bars (up to 650 bars)."""
+        with self._lock:
+            if not self.is_loaded:
+                self._load_models()
+                if not self.is_loaded:
+                    return 0
+            df_c = HMMRegimeEngine._filter_strictly_closed_bars(df_5m_closed, now_ist=now_ist)
+            if df_c is None or len(df_c) < 340:
+                self.is_healthy = False
+                self.last_error = f"Insufficient Group A warm-up candles ({0 if df_c is None else len(df_c)} < 340)"
+                return 0
+            try:
+                df_slice = df_c.iloc[-min(len(df_c), 650):].copy()
+                clean = compute_group_a_features(df_slice).dropna(subset=SR_EARLY_COLS)
+                if clean.empty:
+                    self.is_healthy = False
+                    self.last_error = "Group A warmup produced no NaN-free rows"
+                    return 0
+                probs = self.rf_model.predict_proba(self.scaler.transform(clean[SR_EARLY_COLS].values))
+                a = self.ema_alpha
+                ema_p = probs[0].copy()
+                for i in range(1, len(probs)):
+                    ema_p = a * probs[i] + (1.0 - a) * ema_p
+                self._ema_probs = ema_p
+                self._last_eval_ts = pd.to_datetime(clean.index[-1])
+                st_id = int(np.argmax(ema_p))
+                label = REGIME_NAMES.get(st_id, f"State_{st_id}")
+                conf = round(float(ema_p[st_id]) * 100.0, 2)
+                self.last_regime = {
+                    "timestamp": self._last_eval_ts.strftime("%Y-%m-%d %H:%M:%S"),
+                    "candle_close": round(float(clean["close"].iloc[-1]), 2),
+                    "regime_id": st_id,
+                    "regime_label": label,
+                    "direction": HMMRegimeEngine.regime_direction(label),
+                    "confidence": conf,
+                }
+                self.is_healthy = True
+                self.last_error = ""
+                return len(clean)
+            except Exception as ex:
+                self.is_healthy = False
+                self.last_error = f"Group A warmup error: {ex}"
+                logger.error("Group A warmup error: %s", ex, exc_info=True)
+                return 0
+
+    def evaluate_closed_candle(
+        self,
+        df_5m_up_to_closed: pd.DataFrame,
+        switch_status: str = "OFF",
+        now_ist: Optional[datetime] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Causally evaluate the latest closed 5m candle for Group A."""
+        with self._lock:
+            if not self.is_loaded:
+                self._load_models()
+                if not self.is_loaded:
+                    return None
+            df_c = HMMRegimeEngine._filter_strictly_closed_bars(df_5m_up_to_closed, now_ist=now_ist)
+            if df_c is None or len(df_c) < 340:
+                self.is_healthy = False
+                self.last_error = f"Insufficient Group A candles ({0 if df_c is None else len(df_c)} < 340)"
+                return None
+            if self._ema_probs is None or self._last_eval_ts is None:
+                self.warmup(df_c, now_ist=now_ist)
+                return self.last_regime
+            try:
+                df_slice = df_c.iloc[-min(len(df_c), 450):].copy()
+                clean = compute_group_a_features(df_slice).dropna(subset=SR_EARLY_COLS)
+                if clean.empty or clean.index[-1] != df_slice.index[-1]:
+                    self.is_healthy = False
+                    self.last_error = "Latest closed candle produced NaN Group A features"
+                    return None
+                ts_dt = pd.to_datetime(clean.index[-1])
+                if self._last_eval_ts is not None and ts_dt <= self._last_eval_ts:
+                    self.is_healthy = True
+                    return self.last_regime
+                p_raw = self.rf_model.predict_proba(self.scaler.transform(clean[SR_EARLY_COLS].iloc[-1:].values))[0]
+                a = self.ema_alpha
+                self._ema_probs = a * p_raw + (1.0 - a) * self._ema_probs
+                self._last_eval_ts = ts_dt
+                st_id = int(np.argmax(self._ema_probs))
+                label = REGIME_NAMES.get(st_id, f"State_{st_id}")
+                conf = round(float(self._ema_probs[st_id]) * 100.0, 2)
+                c_close = round(float(clean["close"].iloc[-1]), 2)
+                rec = {
+                    "timestamp": ts_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                    "candle_close": c_close,
+                    "regime_id": st_id,
+                    "regime_label": label,
+                    "direction": HMMRegimeEngine.regime_direction(label),
+                    "confidence": conf,
+                }
+                self.last_regime = rec
+                self.db.log_signal(
+                    {
+                        "date": ts_dt.strftime("%Y-%m-%d"),
+                        "time": ts_dt.strftime("%H:%M:%S"),
+                        "source": "HMM_A",
+                        "direction_or_regime": label,
+                        "nifty_price": c_close,
+                        "switch_status": switch_status,
+                        "action": "recorded",
+                        "reason": f"Group A Lead5_c25 RF EMA0.50 (id={st_id}, conf={conf:.1f}%)",
+                        "linked_trade_id": "",
+                    }
+                )
+                self.is_healthy = True
+                self.last_error = ""
+                return rec
+            except Exception as ex:
+                self.is_healthy = False
+                self.last_error = f"Group A prediction failed: {ex}"
+                logger.error("Group A closed candle error: %s", ex, exc_info=True)
+                return None

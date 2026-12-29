@@ -1128,11 +1128,12 @@ class BackgroundTradingEngine:
             except Exception as e_at_candle:
                 logger.error("Option Auto Trading candle hook error: %s", e_at_candle, exc_info=True)
 
-            # Incremental HMM Regime Filter cache (only computes missing/latest bars)
+            # Incremental HMM Regime Filter cache (Prod HMM for B/C + Lead5_c25 RF for Group A)
             hmm_reg_map = dict(self._chart_hmm_reg_cache)
+            hmm_a_reg_map = dict(getattr(self, "_chart_hmm_a_reg_cache", {}) or {})
             try:
                 from live_execution.hmm_regime_engine import (
-                    HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES
+                    GroupAHMMRegimeEngine, HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES
                 )
                 hmm_eng = HMMRegimeEngine.get_instance()
                 if hmm_eng.is_loaded and len(df_ind) >= 340:
@@ -1148,10 +1149,14 @@ class BackgroundTradingEngine:
                                 st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
                                 hmm_reg_map[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
                             self._chart_hmm_reg_cache = hmm_reg_map
+                hmm_a_eng = GroupAHMMRegimeEngine.get_instance()
+                if hmm_a_eng.is_loaded and len(df_ind) >= 340:
+                    hmm_a_reg_map = hmm_a_eng.predict_series_map(df_ind)
+                    self._chart_hmm_a_reg_cache = hmm_a_reg_map
             except Exception as ex_hmm_chart:
                 logger.debug("HMM chart filter note: %s", ex_hmm_chart)
 
-            last_state = self._sync_main_and_pf9_to_db(df_ind, hmm_reg_map)
+            last_state = self._sync_main_and_pf9_to_db(df_ind, hmm_reg_map, hmm_a_reg_map)
 
             # Evaluate closed candle predictions
             try:
@@ -1993,7 +1998,7 @@ class BackgroundTradingEngine:
         self._live_tf_cache[tf_clean] = ((tick_seq, df_len, snap_ver), payload)
         return dict(payload)
 
-    def _sync_main_and_pf9_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None):
+    def _sync_main_and_pf9_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None, hmm_a_reg_map: Optional[Dict[Any, str]] = None):
         """
         Seeds Main Strategy and PF9_4 HMM signals into SQLite once across historical candles,
         then incrementally evaluates ONLY newly closed 5m bars during live market.
@@ -2059,13 +2064,13 @@ class BackgroundTradingEngine:
             ]
 
             try:
-                self._sync_pf9_signals_to_db(df_ind, hmm_reg_map)
+                self._sync_pf9_signals_to_db(df_ind, hmm_reg_map, hmm_a_reg_map)
             except Exception as ex_pf9_db:
                 logger.debug("PF9_4 DB sync note: %s", ex_pf9_db)
 
         return last_state
 
-    def _sync_pf9_signals_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None) -> None:
+    def _sync_pf9_signals_to_db(self, df_ind: pd.DataFrame, hmm_reg_map: Optional[Dict[Any, str]] = None, hmm_a_reg_map: Optional[Dict[Any, str]] = None) -> None:
         """
         Seeds PF9_4 (Group A & Group B HMM-filtered) signals into SQLite once, then
         appends only newly closed 5m signals (> last_processed_ts) without re-scanning all bars.
@@ -2085,6 +2090,7 @@ class BackgroundTradingEngine:
             return
 
         hmm_cache = dict(hmm_reg_map or getattr(self, "_chart_hmm_reg_cache", {}) or {})
+        hmm_a_cache = dict(hmm_a_reg_map or getattr(self, "_chart_hmm_a_reg_cache", {}) or {})
         if len(df_ind) >= 340 and not hmm_cache:
             hmm_eng = HMMRegimeEngine.get_instance()
             if hmm_eng.is_loaded:
@@ -2180,28 +2186,29 @@ class BackgroundTradingEngine:
             if not (dtime(9, 20) <= t_only < dtime(14, 25)):
                 continue
             reg = hmm_cache.get(ts, "")
+            reg_a = hmm_a_cache.get(ts, reg)
 
             vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
             z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
-            if z_dir is not None and z_dir != last_z_dir:
-                if (z_dir == "UP" and reg in STRONG_UP) or (z_dir == "DOWN" and reg in STRONG_DN):
+            if t_only < dtime(14, 0) and z_dir is not None and z_dir != last_z_dir:
+                if (z_dir == "UP" and reg_a in STRONG_UP) or (z_dir == "DOWN" and reg_a in STRONG_DN):
                     new_pf9_rows.append({
                         "signal_type": "PF9_A",
                         "time_ts": ts_sec,
                         "timestamp": str(ts),
                         "signal": "BUY" if z_dir == "UP" else "SELL",
                         "price": float(cl[i]),
-                        "reason": f"HMM:{reg}",
+                        "reason": f"HMM_A:{reg_a}",
                         "position": "belowBar" if z_dir == "UP" else "aboveBar",
                         "color": "#22c55e" if z_dir == "UP" else "#ef4444",
                         "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
                         "text": f"🟡 A {'CALL' if z_dir == 'UP' else 'PUT'}",
                     })
-            last_z_dir = z_dir
+            last_z_dir = z_dir if t_only < dtime(14, 0) else None
 
-            if st_d[i] != st_d[i - 1]:
+            if t_only < dtime(14, 0) and st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
                 if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
                     new_pf9_rows.append({

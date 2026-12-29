@@ -215,8 +215,18 @@ async def warmup_hmm_endpoint(request: Request):
     now_ist = datetime.now(IST)
     curr_bucket = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0)
     closed_df = df_5m[df_5m.index < curr_bucket] if len(df_5m) > 0 else df_5m
+    from live_execution.hmm_regime_engine import GroupAHMMRegimeEngine, HMMRegimeEngine
     added = HMMRegimeEngine.get_instance().warmup(closed_df, max_backfill_bars=75)
-    return JSONResponse(content={"status": "ok", "added_regimes": added, "hmm_status": HMMRegimeEngine.get_instance().get_status()})
+    added_a = GroupAHMMRegimeEngine.get_instance().warmup(closed_df)
+    return JSONResponse(
+        content={
+            "status": "ok",
+            "added_regimes": added,
+            "group_a_warmup_bars": added_a,
+            "hmm_status": HMMRegimeEngine.get_instance().get_status(),
+            "hmm_a_health": GroupAHMMRegimeEngine.get_instance().is_healthy,
+        }
+    )
 
 
 @router.post("/api/auto-trade/switch")

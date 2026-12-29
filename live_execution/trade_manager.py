@@ -40,6 +40,7 @@ from live_execution.angel_executor import (
 )
 from live_execution.hmm_regime_engine import (
     DOWN_REGIMES,
+    GroupAHMMRegimeEngine,
     HMMRegimeEngine,
     RESET_REGIMES,
     UP_REGIMES,
@@ -78,12 +79,14 @@ class AutoTradeManager:
         self,
         db: Optional[LiveExecDB] = None,
         hmm_engine: Optional[HMMRegimeEngine] = None,
+        hmm_a_engine: Optional[GroupAHMMRegimeEngine] = None,
         contract_mapper: Optional[ContractMapper] = None,
         option_feed: Optional[OptionPremiumFeed] = None,
         executor: Optional[AngelOrderExecutor] = None,
     ):
         self.db = db or LiveExecDB.get_instance()
         self.hmm = hmm_engine or HMMRegimeEngine.get_instance()
+        self.hmm_a = hmm_a_engine or GroupAHMMRegimeEngine.get_instance()
         self.lgbm = LGBMRegimeEngine()
         self.mapper = contract_mapper or ContractMapper.get_instance()
         self.feed = option_feed or OptionPremiumFeed.get_instance()
@@ -223,6 +226,10 @@ class AutoTradeManager:
     def _today_str(self, now_ist: Optional[datetime] = None) -> str:
         return (now_ist or datetime.now(IST)).strftime("%Y-%m-%d")
 
+    def _regime_info_for_group(self, group_name: str) -> Dict[str, Any]:
+        eng = self.hmm_a if group_name == "GROUP_A" else self.hmm
+        return eng.last_regime or {}
+
     def _get_open_by_group(self) -> Dict[str, Dict[str, Any]]:
         out: Dict[str, Dict[str, Any]] = {}
         for t in self.db.get_open_trades():
@@ -272,9 +279,9 @@ class AutoTradeManager:
             return False, mode, f"{mode} max trades/day ({max_trades}) reached"
 
         if group_name == "GROUP_A":
-            hmm_ok, hmm_err = self.hmm.can_enter_group_a()
+            hmm_ok, hmm_err = self.hmm_a.can_enter_group_a()
             if not hmm_ok:
-                return False, mode, f"HMM gate: {hmm_err}"
+                return False, mode, f"Group A HMM gate: {hmm_err}"
 
         return True, mode, ""
 
@@ -362,7 +369,7 @@ class AutoTradeManager:
         settings = self.db.get_settings()
         lots_key = "group_a_lots" if group_name == "GROUP_A" else ("group_c_lots" if group_name == "GROUP_C" else "group_b_lots")
         lots = max(1, int(settings.get(lots_key, settings.get("lots", 1)) or 1))
-        cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+        cur_reg = self._regime_info_for_group(group_name).get("regime_label", "")
 
         # Enhance 1: +1 lot when entering in Distribution Up
         if bool(settings.get("enhance_distup_plus1", False)) and cur_reg == "Distribution Up":
@@ -556,7 +563,7 @@ class AutoTradeManager:
             "status": "OPEN",
             "regime_entry": cur_reg,
             "regime_exit_count": 0,
-            "last_regime_candle_ts": self.hmm.last_regime.get("timestamp", "") if self.hmm.last_regime else "",
+            "last_regime_candle_ts": self._regime_info_for_group(group_name).get("timestamp", ""),
             "broker_sl_order_id": broker_sl_oid,
             "tick_size": contract.tick_size,
             "meta": {
@@ -755,7 +762,7 @@ class AutoTradeManager:
                 profit_limit=p_lim,
                 loss_limit=l_lim,
             )
-            cur_reg = self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else ""
+            cur_reg = self._regime_info_for_group(trade.get("group_name", "")).get("regime_label", "")
             self.db.close_trade(
                 trade_id=trade_id,
                 exit_data={
@@ -970,7 +977,7 @@ class AutoTradeManager:
                     groww_order_ids = f"{groww_order_ids},{sl_oid}" if groww_order_ids else sl_oid
 
             self._max_spot_pnl[new_tid] = orig_max_spot
-            cur_reg = orig_reg or (self.hmm.last_regime.get("regime_label", "") if self.hmm.last_regime else "")
+            cur_reg = orig_reg or self._regime_info_for_group(group_name).get("regime_label", "")
             self.db.insert_trade({
                 "trade_id": new_tid,
                 "date": now_dt.strftime("%Y-%m-%d"),
@@ -1157,11 +1164,11 @@ class AutoTradeManager:
             candle_dt_tz = candle_ts if candle_ts.tzinfo is not None else IST.localize(candle_ts)
             is_fresh_candle = (now_dt - candle_dt_tz.astimezone(IST)).total_seconds() <= 600.0
 
-            # Seed _last_zftf_dir from prior in-window (09:20-14:25) closed candle on first run after restart
+            # Seed _last_zftf_dir from prior in-window (09:20-14:00) closed candle on first run after restart
             if self._last_zftf_dir is None and len(df_5m_closed) >= 2:
                 prev_row = df_5m_closed.iloc[-2]
                 prev_t = pd.to_datetime(df_5m_closed.index[-2]).time()
-                if dtime(9, 20) <= prev_t < dtime(14, 25):
+                if dtime(9, 20) <= prev_t < dtime(14, 0):
                     p_z = float(prev_row.get("z", 0.0))
                     p_slp = float(prev_row.get("slope", 0.0))
                     p_std = float(prev_row.get("std", 0.0))
@@ -1180,10 +1187,14 @@ class AutoTradeManager:
             spot_close = float(last_row["close"])
             switch_st = "ON" if self.db.get_live_switch() else "OFF"
 
-            # 1. Auto-warmup HMM on startup if needed, then causal HMM Regime Evaluation
+            # 1. Auto-warmup HMM (B & C) and Group A HMM on startup if needed, then causal evaluation
             if hasattr(self.hmm, "is_healthy") and not self.hmm.is_healthy and len(df_5m_closed) >= 340:
                 self.hmm.warmup(df_5m_closed, max_backfill_bars=75, now_ist=now_dt)
             regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
+
+            if hasattr(self.hmm_a, "is_healthy") and not self.hmm_a.is_healthy and len(df_5m_closed) >= 340:
+                self.hmm_a.warmup(df_5m_closed, now_ist=now_dt)
+            regime_rec_a = self.hmm_a.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
 
             # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 91.0 pts)
             settings = self.db.get_settings()
@@ -1218,12 +1229,16 @@ class AutoTradeManager:
 
             candle_t = candle_ts.time()
             reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
+            reg_label_a = regime_rec_a["regime_label"] if regime_rec_a is not None else ""
             in_window = dtime(9, 20) <= candle_t < dtime(14, 25)
+            in_ab_window = dtime(9, 20) <= candle_t < dtime(14, 0)
 
             zftf_changed = False
-            if in_window:
+            if in_ab_window:
                 zftf_changed = zftf_dir is not None and zftf_dir != self._last_zftf_dir
                 self._last_zftf_dir = zftf_dir
+            else:
+                self._last_zftf_dir = None
 
             if not is_fresh_candle:
                 return
@@ -1236,13 +1251,13 @@ class AutoTradeManager:
             max_open_a = max(1, int(settings.get("group_a_max_open", 1) or 1))
             max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
 
-            if in_window and zftf_changed and zftf_dir is not None:
-                hmm_ok = (reg_label in STRONG_UP) if zftf_dir == "UP" else (reg_label in STRONG_DN)
+            if in_ab_window and zftf_changed and zftf_dir is not None:
+                hmm_ok = (reg_label_a in STRONG_UP) if zftf_dir == "UP" else (reg_label_a in STRONG_DN)
                 if open_counts.get("GROUP_A", 0) < max_open_a:
                     if hmm_ok:
                         self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": False}
                     else:
-                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"PF9_4 Strong HMM blocked ({reg_label})", now_ist=now_dt)
+                        self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"PF9_4 Group A HMM blocked ({reg_label_a})", now_ist=now_dt)
                 else:
                     self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"Group A max open ({max_open_a}) reached", now_ist=now_dt)
 
@@ -1263,9 +1278,9 @@ class AutoTradeManager:
                 self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
             self._last_lgbm_dir = c_dir
 
-            # 5. Evaluate Group B (Supertrend 14, 2.5 + HMM UP/DOWN_REGIMES + Rule 1 conflict check vs A/C)
+            # 5. Evaluate Group B (Supertrend 14, 2.5 + HMM UP/DOWN_REGIMES + Rule 1 conflict check vs A/C, 09:20-14:00)
             max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
-            if in_window and open_counts.get("GROUP_B", 0) < max_open_b and len(df_5m_closed) >= 20:
+            if in_ab_window and open_counts.get("GROUP_B", 0) < max_open_b and len(df_5m_closed) >= 20:
                 hi_arr = df_5m_closed["high"].values.astype(float)
                 lo_arr = df_5m_closed["low"].values.astype(float)
                 cl_arr = df_5m_closed["close"].values.astype(float)
