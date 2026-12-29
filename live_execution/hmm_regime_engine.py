@@ -709,6 +709,7 @@ class GroupAHMMRegimeEngine:
         self.last_regime: Optional[Dict[str, Any]] = None
         self._ema_probs: Optional[np.ndarray] = None
         self._last_eval_ts: Optional[pd.Timestamp] = None
+        self._recent_map: Dict[str, str] = {}
         self._load_models()
 
     def _load_models(self) -> None:
@@ -778,8 +779,14 @@ class GroupAHMMRegimeEngine:
                 probs = self.rf_model.predict_proba(self.scaler.transform(clean[SR_EARLY_COLS].values))
                 a = self.ema_alpha
                 ema_p = probs[0].copy()
+                self._recent_map[pd.to_datetime(clean.index[0]).strftime("%Y-%m-%d %H:%M:%S")] = REGIME_NAMES.get(int(np.argmax(ema_p)), "")
                 for i in range(1, len(probs)):
                     ema_p = a * probs[i] + (1.0 - a) * ema_p
+                    ts_k = pd.to_datetime(clean.index[i]).strftime("%Y-%m-%d %H:%M:%S")
+                    self._recent_map[ts_k] = REGIME_NAMES.get(int(np.argmax(ema_p)), "")
+                if len(self._recent_map) > 300:
+                    for k_old in list(self._recent_map.keys())[:-300]:
+                        self._recent_map.pop(k_old, None)
                 self._ema_probs = ema_p
                 self._last_eval_ts = pd.to_datetime(clean.index[-1])
                 st_id = int(np.argmax(ema_p))
@@ -839,6 +846,11 @@ class GroupAHMMRegimeEngine:
                 self._last_eval_ts = ts_dt
                 st_id = int(np.argmax(self._ema_probs))
                 label = REGIME_NAMES.get(st_id, f"State_{st_id}")
+                ts_key = ts_dt.strftime("%Y-%m-%d %H:%M:%S")
+                self._recent_map[ts_key] = label
+                if len(self._recent_map) > 300:
+                    for k_old in list(self._recent_map.keys())[:-300]:
+                        self._recent_map.pop(k_old, None)
                 conf = round(float(self._ema_probs[st_id]) * 100.0, 2)
                 c_close = round(float(clean["close"].iloc[-1]), 2)
                 rec = {
@@ -871,3 +883,7 @@ class GroupAHMMRegimeEngine:
                 self.last_error = f"Group A prediction failed: {ex}"
                 logger.error("Group A closed candle error: %s", ex, exc_info=True)
                 return None
+
+    def get_recent_regime_map(self) -> Dict[str, str]:
+        with self._lock:
+            return dict(self._recent_map)

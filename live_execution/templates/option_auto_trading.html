@@ -348,7 +348,7 @@
                 <div class="table-wrap">
                     <table>
                         <thead>
-                            <tr><th>Timestamp</th><th>Close</th><th>Regime</th><th>Group</th><th>Confidence</th></tr>
+                            <tr><th>Timestamp</th><th>Close</th><th>HMM Regime</th><th>New HMM Regime</th><th>Confidence</th></tr>
                         </thead>
                         <tbody id="tbl-regimes">
                             <tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>
@@ -668,14 +668,22 @@
                 </tr>
             `).join('') : '<tr><td colspan="7" style="color: var(--muted);">No signals logged yet.</td></tr>';
 
+            const UP_REG_SET = new Set(['Expansion Up', 'Markup', 'Distribution Up']);
+            const DN_REG_SET = new Set(['Expansion Down', 'Markdown', 'Distribution Down']);
+            const regimeStyle = (lbl) => {
+                if (!lbl) return 'color: var(--muted);';
+                if (UP_REG_SET.has(lbl)) return 'color: #22c55e; font-weight: 700;';
+                if (DN_REG_SET.has(lbl)) return 'color: #ef4444; font-weight: 700;';
+                return 'color: #ffffff; font-weight: 700;';
+            };
             const rBody = document.getElementById('tbl-regimes');
             const regs = d.recent_regimes || [];
             rBody.innerHTML = regs.length ? regs.map(r => `
                 <tr>
                     <td>${r.timestamp}</td>
                     <td>₹${Number(r.candle_close || 0).toFixed(2)}</td>
-                    <td><strong>${r.regime_label}</strong></td>
-                    <td class="${r.direction === 'UP' ? 'pos' : (r.direction === 'DOWN' ? 'neg' : '')}">${r.direction}</td>
+                    <td style="${regimeStyle(r.regime_label)}">${r.regime_label || '—'}</td>
+                    <td style="${regimeStyle(r.new_regime_label)}">${r.new_regime_label || '—'}</td>
                     <td>${Number(r.confidence || 0).toFixed(1)}%</td>
                 </tr>
             `).join('') : '<tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>';

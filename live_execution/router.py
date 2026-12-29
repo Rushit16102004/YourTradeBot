@@ -131,8 +131,28 @@ async def get_auto_trade_status(request: Request):
         pass
     recent_trades = db.get_trades(date_from=today, date_to=today, limit=100)
     recent_signals = db.get_signals(date_from=today, date_to=today, limit=200)
+    from live_execution.hmm_regime_engine import GroupAHMMRegimeEngine
     hmm_status = HMMRegimeEngine.get_instance().get_status()
-    recent_regimes = hmm_status.get("recent_24h") or db.get_hmm_regimes_24h()
+    hmm_a_eng = GroupAHMMRegimeEngine.get_instance()
+    hmm_a_map = hmm_a_eng.get_recent_regime_map()
+    if not hmm_a_map and hmm_a_eng.is_loaded:
+        try:
+            from engine.background_engine import BackgroundTradingEngine
+            _bg = BackgroundTradingEngine.get_instance()
+            if _bg is not None and not _bg.latest_df_5m.empty and len(_bg.latest_df_5m) >= 340:
+                hmm_a_eng.warmup(_bg.latest_df_5m)
+                hmm_a_map = hmm_a_eng.get_recent_regime_map()
+        except Exception:
+            pass
+    raw_recent = hmm_status.get("recent_24h") or db.get_hmm_regimes_24h()
+    recent_regimes = []
+    for _r in raw_recent:
+        item = dict(_r)
+        _ts_k = str(item.get("timestamp") or "")
+        _new_lbl = hmm_a_map.get(_ts_k, "")
+        item["new_regime_label"] = _new_lbl
+        item["new_direction"] = HMMRegimeEngine.regime_direction(_new_lbl) if _new_lbl else ""
+        recent_regimes.append(item)
     contract_status = ContractMapper.get_instance().get_status()
 
     return JSONResponse(
