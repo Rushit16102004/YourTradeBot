@@ -2123,7 +2123,7 @@ class BackgroundTradingEngine:
             st_d[k] = (-1 if cl[k] < flb[k] else 1) if st_d[k - 1] == 1 else (1 if cl[k] > fub[k] else -1)
 
         STRONG_UP = {"Expansion Up", "Markup", "Distribution Up"}
-        STRONG_DN = {"Expansion Down", "Markdown"}
+        STRONG_DN = {"Expansion Down", "Markdown", "Distribution Down"}
 
         # If already seeded, only evaluate newly closed bars (> last_pf9_ts)
         start_i = 1

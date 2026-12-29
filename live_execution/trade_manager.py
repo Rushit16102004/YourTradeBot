@@ -1220,7 +1220,7 @@ class AutoTradeManager:
             s_exit = float(getattr(strat_cfg, "slope_exit", -0.15))
 
             STRONG_UP = {"Expansion Up", "Markup", "Distribution Up"}
-            STRONG_DN = {"Expansion Down", "Markdown"}
+            STRONG_DN = {"Expansion Down", "Markdown", "Distribution Down"}
             zftf_dir: Optional[str] = None
             if std > 0 and z > z_thresh and slope > s_entry and (vwap <= 0 or (spot_close > vwap and vw_z <= 2.4)):
                 zftf_dir = "UP"
