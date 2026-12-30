@@ -746,6 +746,8 @@ class BackgroundTradingEngine:
 
         open_live_count = 0
         blocked_amount = 0.0
+        today_live_pnl = 0.0
+        today_paper_pnl = 0.0
         try:
             from live_execution.db import LiveExecDB
             db = LiveExecDB.get_instance()
@@ -754,6 +756,10 @@ class BackgroundTradingEngine:
             open_live_count = len(pf_live) + len(sh_live)
             pf_blocked = sum(float(t.get("entry_premium") or 0.0) * int(t.get("quantity") or 0) for t in pf_live)
             blocked_amount = round(max(pf_blocked, utilised_debits if open_live_count > 0 else 0.0), 2)
+            if is_eod:
+                pnl_state = db.get_daily_pnl_state(now_ist.strftime("%Y-%m-%d"))
+                today_live_pnl = float((pnl_state.get("LIVE") or {}).get("closed_pnl") or 0.0)
+                today_paper_pnl = float((pnl_state.get("PAPER") or {}).get("closed_pnl") or 0.0)
         except Exception as e:
             logger.warning("Capital balance anchor DB check failed: %s", e)
 
@@ -763,6 +769,8 @@ class BackgroundTradingEngine:
             blocked_amount=blocked_amount,
             is_eod=is_eod,
             alert_time=now_ist,
+            today_live_pnl=today_live_pnl,
+            today_paper_pnl=today_paper_pnl,
         )
 
     def _run_loop(self):

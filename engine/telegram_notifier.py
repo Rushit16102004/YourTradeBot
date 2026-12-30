@@ -210,6 +210,8 @@ class TelegramNotifier:
         blocked_amount: float,
         is_eod: bool = False,
         alert_time: Optional[datetime] = None,
+        today_live_pnl: float = 0.0,
+        today_paper_pnl: float = 0.0,
     ) -> Tuple[bool, str]:
         """08:45 AM IST & 04:00 PM IST highlighted capital & open live trades alert."""
         dt = self._to_ist(alert_time)
@@ -217,9 +219,18 @@ class TelegramNotifier:
         day_name = dt.strftime("%A")
         time_str = dt.strftime("%H:%M:%S IST")
         cash_txt = f"₹{available_cash:,.2f}" if available_cash is not None else "Unavailable (Angel One Offline)"
+        pnl_block = ""
         if is_eod:
             banner = "🌙 <b>END-OF-DAY BALANCE &amp; POSITIONS</b>"
             cash_label = "Remaining Cash After Today's Trades"
+            live_sign = "+" if today_live_pnl >= 0 else ""
+            paper_sign = "+" if today_paper_pnl >= 0 else ""
+            live_icon = "🟢" if today_live_pnl >= 0 else "🔴"
+            paper_icon = "🟢" if today_paper_pnl >= 0 else "🔴"
+            pnl_block = (
+                f"\n{live_icon} <b>Today's LIVE Closed P&amp;L:</b> <code>{live_sign}₹{today_live_pnl:,.2f}</code>"
+                f"\n{paper_icon} <b>Today's PAPER Closed P&amp;L:</b> <code>{paper_sign}₹{today_paper_pnl:,.2f}</code>"
+            )
         else:
             banner = "💼 <b>PRE-MARKET CAPITAL &amp; POSITIONS</b>"
             cash_label = "Available Amount for Trade"
@@ -234,6 +245,7 @@ class TelegramNotifier:
             f"💰 <b>{cash_label}:</b> <code>{cash_txt}</code>\n"
             f"📌 <b>Open Live Trades:</b> <code>{open_live_count}</code>\n"
             f"🔒 <b>Blocked Amount in Open Trades:</b> <code>₹{blocked_amount:,.2f}</code>"
+            f"{pnl_block}"
             "</blockquote>"
         )
         return self.send_message(msg, parse_mode="HTML")
