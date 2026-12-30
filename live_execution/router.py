@@ -112,8 +112,20 @@ async def get_auto_trade_status(request: Request):
     open_trades = db.get_open_trades()
     try:
         from live_execution.option_feed import OptionPremiumFeed
+        from live_execution.trade_manager import AutoTradeManager
         feed = OptionPremiumFeed.get_instance()
+        live_spot = float(getattr(AutoTradeManager.get_instance(), "_last_spot_price", 0.0) or 0.0)
+        if live_spot <= 0.0:
+            try:
+                from engine.background_engine import BackgroundTradingEngine
+                _bg_s = BackgroundTradingEngine.get_instance()
+                if _bg_s is not None and not _bg_s.latest_df_5m.empty:
+                    live_spot = float(_bg_s.latest_df_5m["close"].iloc[-1])
+            except Exception:
+                pass
         for ot in open_trades:
+            if live_spot > 0.0:
+                ot["live_spot"] = round(live_spot, 2)
             ltp = feed.get_option_ltp(ot.get("angel_symbol", ""), ot.get("angel_token", ""))
             if ltp is not None and ltp > 0:
                 ot["live_ltp"] = round(float(ltp), 2)
@@ -131,7 +143,7 @@ async def get_auto_trade_status(request: Request):
         pass
     recent_trades = db.get_trades(date_from=today, date_to=today, limit=100)
     recent_signals = db.get_signals(date_from=today, date_to=today, limit=200)
-    from live_execution.hmm_regime_engine import GroupAHMMRegimeEngine
+    from live_execution.hmm_regime_engine import DOWN_REGIMES, GroupAHMMRegimeEngine, UP_REGIMES, consensus_bc_regime
     hmm_status = HMMRegimeEngine.get_instance().get_status()
     hmm_a_eng = GroupAHMMRegimeEngine.get_instance()
     hmm_a_map = hmm_a_eng.get_recent_regime_map()
@@ -149,9 +161,12 @@ async def get_auto_trade_status(request: Request):
     for _r in raw_recent:
         item = dict(_r)
         _ts_k = str(item.get("timestamp") or "")
+        _old_lbl = str(item.get("regime_label") or "")
         _new_lbl = hmm_a_map.get(_ts_k, "")
+        _comb = consensus_bc_regime(_old_lbl, _new_lbl)
         item["new_regime_label"] = _new_lbl
         item["new_direction"] = HMMRegimeEngine.regime_direction(_new_lbl) if _new_lbl else ""
+        item["combine_direction"] = "UP" if _comb in UP_REGIMES else ("DOWN" if _comb in DOWN_REGIMES else "-----")
         recent_regimes.append(item)
     contract_status = ContractMapper.get_instance().get_status()
 
@@ -401,6 +416,22 @@ async def manual_exit_trade(trade_id: str, request: Request):
     return JSONResponse(content={"status": "ok", "trade_id": trade_id, "exit_reason": "MANUAL_ADMIN_EXIT"})
 
 
+@router.get("/api/auto-trade/check-margin")
+async def check_auto_trade_margin(request: Request, min_required: float = Query(default=100000.0)):
+    """Checks live Angel One available F&O margin against min_required."""
+    _extract_admin_user(request)
+    from live_execution.angel_executor import AngelOrderExecutor
+    m_ok, avail_cash, m_err = AngelOrderExecutor.get_instance().check_available_margin(float(min_required))
+    return JSONResponse(
+        content={
+            "ok": bool(m_ok),
+            "available_cash": round(float(avail_cash), 2),
+            "min_required": float(min_required),
+            "error": str(m_err or ""),
+        }
+    )
+
+
 @router.post("/api/auto-trade/settings")
 async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
     _extract_admin_user(request)
@@ -483,7 +514,16 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         )
 
     if "enhance_distup_plus1" in body:
-        validated["enhance_distup_plus1"] = bool(body["enhance_distup_plus1"])
+        turn_on_enh1 = bool(body["enhance_distup_plus1"])
+        if turn_on_enh1 and not bool(cur_settings.get("enhance_distup_plus1", False)):
+            from live_execution.angel_executor import AngelOrderExecutor
+            m_ok, avail_cash, m_err = AngelOrderExecutor.get_instance().check_available_margin(100000.0)
+            if not m_ok:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Minimum ₹1,00,000 Angel One balance required to enable Enhance 1 (+1 Lot) (current: ₹{avail_cash:,.2f}; {m_err})",
+                )
+        validated["enhance_distup_plus1"] = turn_on_enh1
 
     if "enhance_vix_strike" in body:
         turn_on_vix = bool(body["enhance_vix_strike"])

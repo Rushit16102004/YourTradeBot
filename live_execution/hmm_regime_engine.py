@@ -39,6 +39,24 @@ UP_REGIMES = {"Expansion Up", "Markup", "Distribution Up"}
 DOWN_REGIMES = {"Expansion Down", "Markdown", "Distribution Down"}
 RESET_REGIMES = {"Compression"}
 
+
+def consensus_bc_regime(reg_old: str, reg_new: str) -> str:
+    """Return consensus regime when Old HMM and New Group A HMM agree on UP or DOWN direction; else ''."""
+    if reg_old in UP_REGIMES and reg_new in UP_REGIMES:
+        return reg_new
+    if reg_old in DOWN_REGIMES and reg_new in DOWN_REGIMES:
+        return reg_new
+    return ""
+
+
+def consensus_bc_regime_map(rm_old: Dict[Any, str], rm_new: Dict[Any, str]) -> Dict[Any, str]:
+    """Build consensus regime map for Group B & C where Old and New HMM agree on direction."""
+    return {
+        ts: c
+        for ts, r_o in rm_old.items()
+        if (c := consensus_bc_regime(r_o, rm_new.get(ts, "")))
+    }
+
 FEATURE_COLS = [
     "natr_30_norm",
     "er_30",
@@ -573,6 +591,7 @@ class HMMRegimeEngine:
         df_5m_up_to_closed: pd.DataFrame,
         switch_status: str = "OFF",
         now_ist: Optional[datetime] = None,
+        log_signal: bool = True,
     ) -> Optional[Dict[str, Any]]:
         """
         Causally predicts the regime for ONLY the last closed candle in `df_5m_up_to_closed`.
@@ -632,19 +651,20 @@ class HMMRegimeEngine:
                 self.last_regime = rec
                 if is_new:
                     self._hydrate_24h_from_db()
-                    self.db.log_signal(
-                        {
-                            "date": ts_dt.strftime("%Y-%m-%d"),
-                            "time": ts_dt.strftime("%H:%M:%S"),
-                            "source": "HMM",
-                            "direction_or_regime": label,
-                            "nifty_price": c_close,
-                            "switch_status": switch_status,
-                            "action": "recorded",
-                            "reason": f"7-state HMM regime (id={state_id}, conf={conf:.1f}%)",
-                            "linked_trade_id": "",
-                        }
-                    )
+                    if log_signal:
+                        self.db.log_signal(
+                            {
+                                "date": ts_dt.strftime("%Y-%m-%d"),
+                                "time": ts_dt.strftime("%H:%M:%S"),
+                                "source": "HMM",
+                                "direction_or_regime": label,
+                                "nifty_price": c_close,
+                                "switch_status": switch_status,
+                                "action": "recorded",
+                                "reason": f"7-state HMM regime (id={state_id}, conf={conf:.1f}%)",
+                                "linked_trade_id": "",
+                            }
+                        )
 
                 self.is_healthy = True
                 self.last_error = ""
@@ -814,6 +834,7 @@ class GroupAHMMRegimeEngine:
         df_5m_up_to_closed: pd.DataFrame,
         switch_status: str = "OFF",
         now_ist: Optional[datetime] = None,
+        log_signal: bool = True,
     ) -> Optional[Dict[str, Any]]:
         """Causally evaluate the latest closed 5m candle for Group A."""
         with self._lock:

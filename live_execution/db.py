@@ -41,6 +41,8 @@ TRADE_CSV_COLUMNS = [
     "quantity",
     "entry_premium",
     "exit_premium",
+    "entry_spot",
+    "exit_spot",
     "highest_premium",
     "target_rupees",
     "sl_rupees",
@@ -560,6 +562,8 @@ class LiveExecDB:
             "last_regime_candle_ts",
             "broker_sl_order_id",
             "tick_size",
+            "entry_spot",
+            "exit_spot",
         ):
             if k in trade:
                 meta[k] = trade[k]
@@ -602,7 +606,10 @@ class LiveExecDB:
                 if not row:
                     return
                 t = self._hydrate_trade_meta(dict(row))
-                t["meta"] = json.loads(t.get("meta_json") or "{}")
+                meta = json.loads(t.get("meta_json") or "{}")
+                if "exit_spot" in exit_data:
+                    meta["exit_spot"] = exit_data["exit_spot"]
+                t["meta"] = meta
                 t.update(exit_data)
                 t["status"] = "CLOSED"
         self.upsert_trade(t)

@@ -44,6 +44,7 @@ from live_execution.hmm_regime_engine import (
     HMMRegimeEngine,
     RESET_REGIMES,
     UP_REGIMES,
+    consensus_bc_regime,
 )
 from live_execution.lgbm_engine import LGBMRegimeEngine, is_smart_time
 from live_execution.option_feed import OptionPremiumFeed, round_to_tick
@@ -371,8 +372,9 @@ class AutoTradeManager:
         lots = max(1, int(settings.get(lots_key, settings.get("lots", 1)) or 1))
         cur_reg = self._regime_info_for_group(group_name).get("regime_label", "")
 
-        # Enhance 1: +1 lot when entering in Distribution Up
-        if bool(settings.get("enhance_distup_plus1", False)) and cur_reg == "Distribution Up":
+        # Enhance 1: +1 lot when New HMM (self.hmm_a) is in Markup or Expansion Down across A, B & C
+        new_hmm_reg = (self.hmm_a.last_regime or {}).get("regime_label", "")
+        if bool(settings.get("enhance_distup_plus1", False)) and new_hmm_reg in ("Markup", "Expansion Down"):
             lots += 1
 
         # Enhance 2: VIX-based strike selection & 4-OTM SELL hedge (VIX > 20)
@@ -763,11 +765,21 @@ class AutoTradeManager:
                 loss_limit=l_lim,
             )
             cur_reg = self._regime_info_for_group(trade.get("group_name", "")).get("regime_label", "")
+            exit_spot = float(getattr(self, "_last_spot_price", 0.0) or 0.0)
+            if exit_spot <= 0.0:
+                try:
+                    from engine.background_engine import BackgroundTradingEngine
+                    _bg = BackgroundTradingEngine.get_instance()
+                    if _bg is not None and not _bg.latest_df_5m.empty:
+                        exit_spot = float(_bg.latest_df_5m["close"].iloc[-1])
+                except Exception:
+                    pass
             self.db.close_trade(
                 trade_id=trade_id,
                 exit_data={
                     "exit_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
                     "exit_premium": exit_px,
+                    "exit_spot": round(exit_spot, 2) if exit_spot > 0.0 else 0.0,
                     "highest_premium": max(float(trade.get("highest_premium") or entry_px), exit_px),
                     "exit_reason": exit_reason,
                     "gross_pnl": gross_pnl,
@@ -1037,6 +1049,8 @@ class AutoTradeManager:
         with self._lock:
             now_dt = now_ist or datetime.now(IST)
             today_str = now_dt.strftime("%Y-%m-%d")
+            if spot_price > 0:
+                self._last_spot_price = float(spot_price)
             self._sync_atm_tracker(spot_price, now_dt)
             if now_dt.time() < dtime(9, 15) or now_dt.time() > dtime(15, 30):
                 return
@@ -1185,12 +1199,14 @@ class AutoTradeManager:
                         self._last_zftf_dir = "DOWN"
 
             spot_close = float(last_row["close"])
+            if spot_close > 0:
+                self._last_spot_price = spot_close
             switch_st = "ON" if self.db.get_live_switch() else "OFF"
 
             # 1. Auto-warmup HMM (B & C) and Group A HMM on startup if needed, then causal evaluation
             if hasattr(self.hmm, "is_healthy") and not self.hmm.is_healthy and len(df_5m_closed) >= 340:
                 self.hmm.warmup(df_5m_closed, max_backfill_bars=75, now_ist=now_dt)
-            regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
+            regime_rec = self.hmm.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt, log_signal=False)
 
             if hasattr(self.hmm_a, "is_healthy") and not self.hmm_a.is_healthy and len(df_5m_closed) >= 340:
                 self.hmm_a.warmup(df_5m_closed, now_ist=now_dt)
@@ -1230,6 +1246,24 @@ class AutoTradeManager:
             candle_t = candle_ts.time()
             reg_label = regime_rec["regime_label"] if regime_rec is not None else ""
             reg_label_a = regime_rec_a["regime_label"] if regime_rec_a is not None else ""
+            reg_label_bc = consensus_bc_regime(reg_label, reg_label_a)
+            if is_fresh_candle and (reg_label or reg_label_a):
+                comb_dir = (
+                    "UP" if reg_label_bc in UP_REGIMES else ("DOWN" if reg_label_bc in DOWN_REGIMES else "-----")
+                )
+                self.db.log_signal(
+                    {
+                        "date": candle_ts.strftime("%Y-%m-%d"),
+                        "time": candle_ts.strftime("%H:%M:%S"),
+                        "source": "COMBINE_DIR",
+                        "direction_or_regime": comb_dir,
+                        "nifty_price": round(spot_close, 2),
+                        "switch_status": switch_st,
+                        "action": "recorded",
+                        "reason": f"Combine Direction (HMM={reg_label or '-'}, HMM_A={reg_label_a or '-'})",
+                        "linked_trade_id": "",
+                    }
+                )
             in_window = dtime(9, 20) <= candle_t < dtime(14, 25)
             in_ab_window = dtime(9, 20) <= candle_t < dtime(14, 0)
 
@@ -1270,9 +1304,9 @@ class AutoTradeManager:
             c_dir = None
             if in_window and self.lgbm.is_ready and is_smart_time(candle_ts):
                 sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)
-                if buy_p >= prob_th and reg_label in UP_REGIMES:
+                if buy_p >= prob_th and reg_label_bc in UP_REGIMES:
                     c_dir = "UP"
-                elif sell_p >= prob_th and reg_label in DOWN_REGIMES:
+                elif sell_p >= prob_th and reg_label_bc in DOWN_REGIMES:
                     c_dir = "DOWN"
             if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0:
                 self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
@@ -1300,18 +1334,26 @@ class AutoTradeManager:
                         st_d[_k] = 1 if cl_arr[_k] > fub[_k] else -1
                 if st_d[-1] != st_d[-2]:
                     b_dir = "UP" if st_d[-1] == 1 else "DOWN"
-                    hmm_ok_b = (reg_label in UP_REGIMES) if b_dir == "UP" else (reg_label in DOWN_REGIMES)
+                    hmm_ok_b = (reg_label_bc in UP_REGIMES) if b_dir == "UP" else (reg_label_bc in DOWN_REGIMES)
                     if hmm_ok_b:
-                        # Rule 1: Skip Group B if Group A or Group C has an OPEN trade (PAPER or LIVE)
-                        # or same-candle pending entry in the opposite direction.
+                        # Conditional Rule 1: Skip Group B if Group A or Group C has an OPEN trade (PAPER or LIVE)
+                        # in the opposite direction that is currently IN PROFIT (spot_pnl > 0), or same-candle pending.
+                        # If conflicting open A/C is in LOSS (spot_pnl <= 0), allow Group B.
                         opp_opt = "PE" if b_dir == "UP" else "CE"
                         opp_dir = "DOWN" if b_dir == "UP" else "UP"
                         conflict_grp = None
                         for ot in open_trades:
                             og = str(ot.get("group_name") or "")
                             if og in ("GROUP_A", "GROUP_C") and str(ot.get("option_type") or "").upper() == opp_opt:
-                                conflict_grp = f"{og} ({ot.get('mode', 'OPEN')})"
-                                break
+                                e_spot = float(ot.get("entry_spot") or 0.0)
+                                if e_spot > 0.0:
+                                    opp_spot_pnl = (spot_close - e_spot) if opp_opt == "CE" else (e_spot - spot_close)
+                                    if opp_spot_pnl > 0.0:
+                                        conflict_grp = f"{og} ({ot.get('mode', 'OPEN')}, +{opp_spot_pnl:.1f}pts)"
+                                        break
+                                else:
+                                    conflict_grp = f"{og} ({ot.get('mode', 'OPEN')})"
+                                    break
                         if not conflict_grp and self._pending_group_a and self._pending_group_a.get("direction") == opp_dir:
                             conflict_grp = "GROUP_A (PENDING)"
                         if not conflict_grp and self._pending_group_c and self._pending_group_c.get("direction") == opp_dir:

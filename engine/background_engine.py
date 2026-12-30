@@ -2080,7 +2080,7 @@ class BackgroundTradingEngine:
         from datetime import time as dtime
         from database.chart_signals_db import ChartSignalsDB
         from live_execution.hmm_regime_engine import (
-            HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES
+            HMMRegimeEngine, compute_hmm_features, FEATURE_COLS, REGIME_NAMES, UP_REGIMES, DOWN_REGIMES, consensus_bc_regime
         )
 
         cs_db = ChartSignalsDB.get_instance()
@@ -2157,7 +2157,7 @@ class BackgroundTradingEngine:
                     p_idx = start_i - 1
                     p_li = p_idx - lgb_offset
                     p_ts = df_ind.index[p_idx]
-                    p_reg = hmm_cache.get(p_ts, "")
+                    p_reg = consensus_bc_regime(hmm_cache.get(p_ts, ""), hmm_a_cache.get(p_ts, ""))
                     if 0 <= p_li < len(lgb_probs) and is_smart_time(p_ts):
                         if lgb_probs[p_li, 1] >= 0.65 and p_reg in UP_REGIMES:
                             last_c_dir = "UP"
@@ -2187,6 +2187,7 @@ class BackgroundTradingEngine:
                 continue
             reg = hmm_cache.get(ts, "")
             reg_a = hmm_a_cache.get(ts, reg)
+            reg_bc = consensus_bc_regime(reg, reg_a)
 
             vw_z = (cl[i] - vws[i]) / vw_stds[i] if vws[i] > 0 else 0.0
             z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
@@ -2210,14 +2211,14 @@ class BackgroundTradingEngine:
 
             if t_only < dtime(14, 0) and st_d[i] != st_d[i - 1]:
                 b_dir = "UP" if st_d[i] == 1 else "DOWN"
-                if (b_dir == "UP" and reg in UP_REGIMES) or (b_dir == "DOWN" and reg in DOWN_REGIMES):
+                if (b_dir == "UP" and reg_bc in UP_REGIMES) or (b_dir == "DOWN" and reg_bc in DOWN_REGIMES):
                     new_pf9_rows.append({
                         "signal_type": "PF9_B",
                         "time_ts": ts_sec,
                         "timestamp": str(ts),
                         "signal": "BUY" if b_dir == "UP" else "SELL",
                         "price": float(cl[i]),
-                        "reason": f"HMM:{reg}",
+                        "reason": f"HMM_DIR:{reg_bc}",
                         "position": "belowBar" if b_dir == "UP" else "aboveBar",
                         "color": "#22c55e" if b_dir == "UP" else "#ef4444",
                         "shape": "circle",
@@ -2229,9 +2230,9 @@ class BackgroundTradingEngine:
                 if 0 <= li < len(lgb_probs):
                     c_dir = None
                     if is_smart_time(ts):
-                        if lgb_probs[li, 1] >= 0.65 and reg in UP_REGIMES:
+                        if lgb_probs[li, 1] >= 0.65 and reg_bc in UP_REGIMES:
                             c_dir = "UP"
-                        elif lgb_probs[li, 0] >= 0.65 and reg in DOWN_REGIMES:
+                        elif lgb_probs[li, 0] >= 0.65 and reg_bc in DOWN_REGIMES:
                             c_dir = "DOWN"
                     if c_dir is not None and c_dir != last_c_dir:
                         new_pf9_rows.append({
@@ -2240,7 +2241,7 @@ class BackgroundTradingEngine:
                             "timestamp": str(ts),
                             "signal": "BUY" if c_dir == "UP" else "SELL",
                             "price": float(cl[i]),
-                            "reason": f"LGBM+HMM:{reg}",
+                            "reason": f"LGBM+HMM_DIR:{reg_bc}",
                             "position": "belowBar" if c_dir == "UP" else "aboveBar",
                             "color": "#22c55e" if c_dir == "UP" else "#ef4444",
                             "shape": "square",

@@ -127,6 +127,44 @@ class AngelSmartApiClient:
             logger.error("Exception during Angel One login: %s", e)
             return False
 
+    def _get_official_prev_close(self, exchange: str = "NSE", token: str = "99926000", symbol: str = "Nifty 50") -> Optional[float]:
+        """Return official NSE previous close (cached per IST date) when ltpData omits 'close'."""
+        cache = getattr(self, "_prev_close_cache", None)
+        if cache is None:
+            cache = {}
+            self._prev_close_cache = cache
+        today_key = (datetime.now(IST).strftime("%Y-%m-%d"), str(token))
+        if today_key in cache:
+            return cache[today_key]
+
+        val: Optional[float] = None
+        if self.is_connected and self.smart_connect and hasattr(self.smart_connect, "getMarketData"):
+            try:
+                md = self._call_smart_api(
+                    self.smart_connect.getMarketData, "FULL", {exchange: [str(token)]}, min_interval=0.38
+                )
+                fetched = (md or {}).get("data", {}).get("fetched") or []
+                if fetched:
+                    c = float(fetched[0].get("close") or 0.0)
+                    if c > 1000.0:
+                        val = c
+            except Exception:
+                pass
+
+        if val is None and (str(token) == "99926000" or "nifty" in str(symbol).lower()):
+            try:
+                import yfinance as yf
+                fi = yf.Ticker("^NSEI").fast_info
+                pc = getattr(fi, "previous_close", None) or getattr(fi, "regular_market_previous_close", None)
+                if pc and float(pc) > 1000.0:
+                    val = float(pc)
+            except Exception:
+                pass
+
+        if val is not None:
+            cache[today_key] = val
+        return val
+
     def _get_fallback_live_ltp(self) -> Optional[float]:
         """High-speed fallback fetching live NIFTY 50 quote if Angel One is momentarily unreachable."""
         try:
@@ -175,9 +213,10 @@ class AngelSmartApiClient:
                     high_p = float(d.get("high", 0.0))
                     low_p = float(d.get("low", 0.0))
                     if ltp > 1000.0:
+                        eff_prev = prev_c if prev_c > 1000.0 else self._get_official_prev_close(exchange, str(token), symbol)
                         return {
                             "ltp": ltp,
-                            "prev_close": prev_c if prev_c > 1000.0 else None,
+                            "prev_close": eff_prev,
                             "open": open_p if open_p > 1000.0 else None,
                             "high": high_p if high_p > 1000.0 else None,
                             "low": low_p if low_p > 1000.0 else None,
@@ -191,7 +230,7 @@ class AngelSmartApiClient:
             if fallback_ltp and fallback_ltp > 1000.0:
                 return {
                     "ltp": fallback_ltp,
-                    "prev_close": None,
+                    "prev_close": self._get_official_prev_close(exchange, str(token), symbol),
                     "open": None,
                     "high": None,
                     "low": None,
