@@ -1187,9 +1187,12 @@ class BackgroundTradingEngine:
                 latest_row = df_ind.iloc[-1]
                 latest_ts = df_ind.index[-1]
                 cur_p = float(latest_row["close"])
+                _ts_naive = latest_ts.tz_localize(None) if getattr(latest_ts, "tzinfo", None) is not None else latest_ts
+                _now_naive = datetime.now(IST).replace(tzinfo=None)
+                _is_fresh_sig = (_now_naive - _ts_naive).total_seconds() <= 420
 
-                # Trigger Telegram notification strictly for BUY (1) or SELL (-1)
-                if last_state.signal in (1, -1) or force_alert:
+                # Trigger Telegram notification strictly for fresh BUY (1) or SELL (-1) candles (skip stale startup/post-close bars)
+                if (last_state.signal in (1, -1) and _is_fresh_sig) or force_alert:
                     self.sig_mgr.notify_signal(
                         candle_ts=latest_ts,
                         signal_name=last_state.signal_name,
