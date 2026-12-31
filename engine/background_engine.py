@@ -2137,9 +2137,10 @@ class BackgroundTradingEngine:
         )
 
         cs_db = ChartSignalsDB.get_instance()
+        pf9_v3_ts = cs_db.get_last_processed_ts("PF9_V3")
         last_pf9_ts = cs_db.get_last_processed_ts("PF9")
         latest_bar_ts = int(pd.Timestamp(df_ind.index[-1]).timestamp())
-        if last_pf9_ts >= latest_bar_ts and last_pf9_ts > 0:
+        if pf9_v3_ts > 0 and last_pf9_ts >= latest_bar_ts and last_pf9_ts > 0:
             return
 
         hmm_cache = dict(hmm_reg_map or getattr(self, "_chart_hmm_reg_cache", {}) or {})
@@ -2154,6 +2155,12 @@ class BackgroundTradingEngine:
                         st_id = int(hmm_eng.hmm_model.predict(P_h[k - 99 : k + 1])[-1])
                         hmm_cache[feat_h.index[k]] = REGIME_NAMES.get(st_id, "")
                     self._chart_hmm_reg_cache = dict(hmm_cache)
+        if len(df_ind) >= 340 and not hmm_a_cache:
+            from live_execution.hmm_regime_engine import GroupAHMMRegimeEngine
+            hmm_a_eng = GroupAHMMRegimeEngine.get_instance()
+            if hmm_a_eng.is_loaded:
+                hmm_a_cache = hmm_a_eng.predict_series_map(df_ind)
+                self._chart_hmm_a_reg_cache = dict(hmm_a_cache)
 
         hi = df_ind["high"].values.astype(float)
         lo = df_ind["low"].values.astype(float)
@@ -2225,7 +2232,6 @@ class BackgroundTradingEngine:
         live_only_cutoff = int(_ist.localize(pd.Timestamp("2026-12-28 00:00:00").to_pydatetime()).timestamp())
 
         # Re-seed historical PF9_A/B/C once using exact 1-at-a-time backtest logic (Best-of-Both + Conditional Rule 1)
-        pf9_v3_ts = cs_db.get_last_processed_ts("PF9_V3")
         if pf9_v3_ts == 0:
             cs_db.delete_pf9_before(live_only_cutoff)
             start_i = 1
