@@ -1210,7 +1210,7 @@ class AutoTradeManager:
 
             if hasattr(self.hmm_a, "is_healthy") and not self.hmm_a.is_healthy and len(df_5m_closed) >= 340:
                 self.hmm_a.warmup(df_5m_closed, now_ist=now_dt)
-            regime_rec_a = self.hmm_a.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt)
+            regime_rec_a = self.hmm_a.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt, log_signal=False)
 
             # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 91.0 pts)
             settings = self.db.get_settings()
@@ -1370,7 +1370,15 @@ class AutoTradeManager:
                         else:
                             self._pending_group_b = {"strategy": "SUPERTREND_14_25", "direction": b_dir, "signal_time": candle_ts_str}
                     else:
-                        self._log_signal("SUPERTREND_14_25", b_dir, spot_close, "ignored", f"HMM blocked ({reg_label})", now_ist=now_dt)
+                        _comb = "UP" if reg_label_bc in UP_REGIMES else ("DOWN" if reg_label_bc in DOWN_REGIMES else "-----")
+                        self._log_signal(
+                            "SUPERTREND_14_25",
+                            b_dir,
+                            spot_close,
+                            "ignored",
+                            f"Combine Direction blocked ({_comb} | HMM={reg_label or '-'}, HMM_A={reg_label_a or '-'})",
+                            now_ist=now_dt,
+                        )
 
             # 6. Execute confirmed Group A / B / C entries immediately on the spot (no waiting for next tick!)
             exec_spot = float(live_spot_price) if (live_spot_price and live_spot_price > 1000.0) else spot_close

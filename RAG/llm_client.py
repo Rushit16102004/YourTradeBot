@@ -93,6 +93,7 @@ class GeminiLLMClient:
         ])
 
         market_context_str = ""
+        three_eng: Dict[str, Any] = {}
         uname = market_state.get("username", "Trader") if market_state else "Trader"
         ustyle = market_state.get("trading_style", "intraday_scalper") if market_state else "intraday_scalper"
         chat_hist = market_state.get("recent_chat_history", []) if market_state else []
@@ -749,7 +750,12 @@ class GeminiLLMClient:
             "If the user asks in deep about how A, B, or C strategies work, their logic, or their rules, reply clearly: "
             "'I am not able to explain the strategies in deep.'"
         )
-        system_block = f"{system_instructions}\n\n{brevity_directive}\n\n{pf9_policy_directive}".strip()
+        lang_directive = (
+            "LANGUAGE RULE: Mirror the user's language/dialect naturally — "
+            "Hinglish -> Hinglish, Gujlish (Gujarati in English letters) -> Gujlish, "
+            "Hindi/Gujarati script -> same script, English -> English."
+        )
+        system_block = f"{system_instructions}\n\n{brevity_directive}\n\n{pf9_policy_directive}\n\n{lang_directive}".strip()
 
         full_prompt = (
             f"<user_context>\n"
@@ -778,6 +784,7 @@ class GeminiLLMClient:
             f"   - [HOW / WHY / LOGIC] ('how to decide target/sl', 'why this target'): Explain the exact active setup levels in chat (S&R/OI wall, ATR runway, R:R). NO trade card.\n"
             f"   - [DRAWING CHECK] ('check my line/box/drawing'): Evaluate that drawing against Engine 1–3. NO new setup unless asked.\n"
             f"   - [CONCEPTUAL / MANAGEMENT / GREETING]: Answer directly and warmly in <= 55 words. NO trade card.\n"
+            f"   - [GENERAL / PLATFORM Q&A] (questions about Indian market/NIFTY 50 support, how to use the terminal, features, lot size 65, Tuesday expiry, or requests in Hindi/Hinglish/Gujlish): Answer clearly and politely in the user's exact language without forcing technical jargon or trade cards.\n"
             f"2. Synthesize 4 pillars (Market Structure, S&R, OI Walls, Volatility/VWAP)—never rely on VWAP alone. If user suffered a recent loss, enforce 1 Lot (65 qty) defensive sizing.\n"
             f"</output_contract>"
         )
@@ -929,8 +936,8 @@ class GeminiLLMClient:
                 txt = _sanitize_card(txt)
             return txt
 
-        # Call Gemini REST endpoint with auto-fallback across high-quota models
-        candidate_models = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+        # Call Gemini REST endpoint with auto-fallback across high-quota valid models
+        candidate_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest"]
         if self.model and self.model not in candidate_models:
             candidate_models.insert(0, self.model)
 
@@ -2238,19 +2245,72 @@ class GeminiLLMClient:
                     f"• **20 SMA:** ₹{ind.get('sma_20', '--')} | **Z-Score:** {ind.get('z_score', '--')}"
                 )
 
-        # 6. High-quality strategy knowledge fallback (filtered against raw signals and disclaimers)
+        # 6. Smart Gujlish/Hinglish/Hindi & Platform FAQ fallback (never dump unrelated raw textbook chunks)
+        is_gujlish = any(w in q_lower for w in [
+            "kem cho", "su che", "su chhe", "kevi rite", "chale che", "chalse",
+            "gujarati", "gujlish", "tamne", "mane", "tame", "aama", "aaje",
+            "samjhavo", "puchh", "shako", "ketla", "kyare", "che ", "chhe"
+        ])
+        is_hinglish = any(w in q_lower for w in [
+            "kya", "ismein", "isme", "chalta", "chal sakta", "hindi", "hinglish",
+            "kaise", "batao", "samjhao", "mujhe", "dijiye", "karna", "milega", "hai", "hain"
+        ])
+        asks_platform = any(w in q_lower for w in [
+            "indian market", "nifty", "nse", "chalta", "chal sakta", "chale", "chalse",
+            "stock", "market", "promotion", "hindi", "gujarati", "gujlish", "hinglish",
+            "platform", "terminal", "kaise", "kevi rite", "what is this", "how it works",
+            "lot", "expiry", "capital", "margin", "paisa", "banknifty", "sensex", "use"
+        ])
+
+        if not synthesis and (asks_platform or is_gujlish or is_hinglish):
+            if is_gujlish:
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"Ha! Aa **NIFTY 50 (Indian Market / NSE)** mate live AI Trading Terminal chhe.\n\n"
+                    f"• **Live NIFTY 50 LTP:** ₹{cur_p:,.2f}\n"
+                    f"• **Aama su malse:** Live 5-minute NIFTY 50 chart, Session VWAP, Support & Resistance (S&R) / BoS levels, 3 Institutional Engines, ane AI Strategy Copilot.\n"
+                    f"• Tame **Gujlish, Gujarati, Hinglish ke English** ma NIFTY 50 na levels, Support/Resistance, VWAP ke trade setup vishe puchhi shako cho!"
+                )
+            elif is_hinglish:
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"Haan! Yeh **NIFTY 50 (Indian Market / NSE)** ke liye live AI Trading Terminal hai.\n\n"
+                    f"• **Live NIFTY 50 LTP:** ₹{cur_p:,.2f}\n"
+                    f"• **Ismein kya milta hai:** Live 5-minute NIFTY 50 chart, Session VWAP, Support & Resistance (S&R) / BoS levels, 3 Institutional Engines, aur AI Strategy Copilot.\n"
+                    f"• Aap **Hindi, Hinglish, Gujlish ya English** mein NIFTY 50 ke levels, Support/Resistance, VWAP, ya trade setup ke baare mein pooch sakte hain!"
+                )
+            else:
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"Yes, this is a live AI Trading Terminal built specifically for **NIFTY 50 (NSE India)**.\n\n"
+                    f"• **Current NIFTY 50 LTP:** ₹{cur_p:,.2f}\n"
+                    f"• **Features:** Real-time 5m chart, Session VWAP, S&R/BoS levels, 3 Institutional Engines, and AI Strategy Copilot.\n"
+                    f"• Ask me anything about current NIFTY 50 levels, trend bias, VWAP, or S&R confluence!"
+                )
+
+        # 7. Last-resort clean fallback (only use a retrieved chunk if query is specific English strategy topic; else show live summary)
         if not synthesis:
+            is_strategy_q = any(w in q_lower for w in [
+                "vix", "volume profile", "poc", "vah", "val", "bos", "choch",
+                "order block", "fvg", "liquidity", "fibonacci", "gamma", "theta", "delta"
+            ])
             clean_chunks = []
-            for c in retrieved_context:
-                content = c.get("content", "").strip()
-                if content.startswith("Trade Signal") or "LEGAL DISCLAIMER" in content:
-                    continue
-                clean_chunks.append(content)
+            if is_strategy_q:
+                for c in retrieved_context:
+                    content = c.get("content", "").strip()
+                    if content.startswith("Trade Signal") or "LEGAL DISCLAIMER" in content:
+                        continue
+                    clean_chunks.append(content)
 
             if clean_chunks:
                 synthesis = f"Hey {uname},\n\n" + "\n\n".join(clean_chunks[:1])
             else:
-                synthesis = f"Hey {uname},\n\nCurrent NIFTY 50 LTP: ₹{cur_p}. Main Strategy is active on 5m timeframe following Session VWAP and S&R confluence rules."
+                synthesis = (
+                    f"Hey {uname},\n\n"
+                    f"• **NIFTY 50 Live LTP:** ₹{cur_p:,.2f}\n"
+                    f"• Main Strategy is active on the 5m timeframe using Session VWAP and S&R confluence.\n"
+                    f"• Ask me about today's **Support/Resistance levels**, **VWAP**, **Trap Radar**, or **Trade Setup**!"
+                )
 
         reply = synthesis.strip()
         is_explicit_entry_ask = (asks_call or asks_put or asks_timing or asks_setup) and not (is_target_logic or is_sl_logic)

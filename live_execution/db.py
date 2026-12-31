@@ -107,6 +107,7 @@ class LiveExecDB:
 
         self._init_schema()
         self._seed_default_settings()
+        self._restore_live_switch_state()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
@@ -325,8 +326,48 @@ class LiveExecDB:
                         )
 
     # ------------------------------------------------------------------
-    # Switch & Runtime Safety State (Resets to OFF daily & on restart)
+    # Switch & Runtime Safety State (Persists same IST day across restarts; resets to OFF on new IST day)
     # ------------------------------------------------------------------
+    def _save_live_switch_state(self) -> None:
+        now_str = _now_ist().isoformat()
+        payload = json.dumps({
+            "date": self._live_switch_date,
+            "enabled": bool(self._live_trading_on),
+            "groups": dict(self._group_live_switches),
+        })
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO auto_trade_settings (key, value_json, updated_at)
+                VALUES ('live_switch_state', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+                """,
+                (payload, now_str),
+            )
+
+    def _restore_live_switch_state(self) -> None:
+        today = _today_ist_str()
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT value_json FROM auto_trade_settings WHERE key = 'live_switch_state'"
+                ).fetchone()
+            if not row:
+                return
+            try:
+                st = json.loads(row["value_json"])
+            except Exception:
+                return
+            if isinstance(st, dict) and st.get("date") == today:
+                grps = st.get("groups") or {}
+                self._group_live_switches = {
+                    "GROUP_A": bool(grps.get("GROUP_A", False)),
+                    "GROUP_B": bool(grps.get("GROUP_B", False)),
+                    "GROUP_C": bool(grps.get("GROUP_C", False)),
+                }
+                self._live_trading_on = bool(st.get("enabled", False)) or any(self._group_live_switches.values())
+                self._live_switch_date = today
+
     def get_live_switch(self) -> bool:
         with self._lock:
             today = _today_ist_str()
@@ -334,6 +375,7 @@ class LiveExecDB:
                 self._live_trading_on = False
                 self._group_live_switches = {"GROUP_A": False, "GROUP_B": False, "GROUP_C": False}
                 self._live_switch_date = today
+                self._save_live_switch_state()
             return self._live_trading_on
 
     def set_live_switch(self, enabled: bool) -> bool:
@@ -342,6 +384,7 @@ class LiveExecDB:
             val = bool(enabled)
             self._live_trading_on = val
             self._group_live_switches = {"GROUP_A": val, "GROUP_B": val, "GROUP_C": val}
+            self._save_live_switch_state()
             return self._live_trading_on
 
     def get_group_live_switches(self) -> Dict[str, bool]:
@@ -362,6 +405,7 @@ class LiveExecDB:
             if g in self._group_live_switches:
                 self._group_live_switches[g] = bool(enabled)
             self._live_trading_on = any(self._group_live_switches.values())
+            self._save_live_switch_state()
             return dict(self._group_live_switches)
 
     # ------------------------------------------------------------------
@@ -696,7 +740,7 @@ class LiveExecDB:
                     "SELECT * FROM trades WHERE date >= ? AND date <= ? ORDER BY entry_time DESC, rowid DESC LIMIT ?",
                     (d1, d2, int(limit)),
                 ).fetchall()
-                return [dict(r) for r in rows]
+                return [self._hydrate_trade_meta(dict(r)) for r in rows]
 
     def get_signals(
         self,

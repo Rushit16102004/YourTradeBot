@@ -306,7 +306,7 @@
                 <div class="notice" id="val-pf-meta">Trades: 0 • Status: Active</div>
             </div>
             <div class="card">
-                <div class="card-title">HMM Current Regime (7-State Causal)</div>
+                <div class="card-title">Combine Direction (B &amp; C Consensus)</div>
                 <div class="big-val" id="val-regime" style="font-size: 17px; color: var(--blue);">Not Warmed Up</div>
                 <div class="notice" id="val-regime-meta">Run warm-up or wait for 5m close</div>
             </div>
@@ -564,13 +564,19 @@
             }
 
             const hmm = d.hmm_status || {};
+            const latestReg = (d.recent_regimes && d.recent_regimes[0]) || null;
             const regEl = document.getElementById('val-regime');
             const regMeta = document.getElementById('val-regime-meta');
-            if (hmm.current_regime) {
+            if (latestReg) {
+                const comb = latestReg.combine_direction || '-----';
+                regEl.textContent = comb === 'UP' ? 'UP (BULLISH)' : (comb === 'DOWN' ? 'DOWN (BEARISH)' : '----- (NO CONSENSUS)');
+                regEl.style.color = comb === 'UP' ? 'var(--green)' : (comb === 'DOWN' ? 'var(--red)' : 'var(--amber)');
+                regMeta.textContent = `HMM: ${latestReg.regime_label || '-'} | New HMM: ${latestReg.new_regime_label || '-'} • ${latestReg.timestamp || ''}`;
+            } else if (hmm.current_regime) {
                 const cr = hmm.current_regime;
                 regEl.textContent = `${cr.regime_label} (${cr.direction})`;
                 regEl.style.color = cr.direction === 'UP' ? 'var(--green)' : (cr.direction === 'DOWN' ? 'var(--red)' : 'var(--amber)');
-                regMeta.textContent = `Conf: ${cr.confidence}% • ${cr.timestamp} • ${hmm.group_a_allowed ? 'Group A Ready' : ('BLOCKED: ' + hmm.group_a_block_reason)}`;
+                regMeta.textContent = `Conf: ${cr.confidence}% • ${cr.timestamp}`;
             } else {
                 regEl.textContent = hmm.is_healthy === false ? 'HMM ERROR' : 'Not Warmed Up';
                 regEl.style.color = hmm.is_healthy === false ? 'var(--red)' : 'var(--amber)';
@@ -689,8 +695,8 @@
                 <tr>
                     <td>${r.timestamp}</td>
                     <td>₹${Number(r.candle_close || 0).toFixed(2)}</td>
-                    <td style="${regimeStyle(r.regime_label)}">${r.regime_label || '—'}</td>
-                    <td style="${regimeStyle(r.new_regime_label)}">${r.new_regime_label || '—'}</td>
+                    <td style="${regimeStyle(r.regime_label)}">${r.regime_label ? `${r.regime_label}${r.confidence != null ? ` (${Number(r.confidence).toFixed(1)}%)` : ''}` : '—'}</td>
+                    <td style="${regimeStyle(r.new_regime_label)}">${r.new_regime_label ? `${r.new_regime_label}${r.new_confidence != null ? ` (${Number(r.new_confidence).toFixed(1)}%)` : ''}` : '—'}</td>
                     <td style="${combineStyle(r.combine_direction)}">${r.combine_direction || '-----'}</td>
                 </tr>
             `).join('') : '<tr><td colspan="5" style="color: var(--muted);">No HMM regimes recorded yet.</td></tr>';

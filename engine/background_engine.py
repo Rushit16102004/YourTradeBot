@@ -193,6 +193,8 @@ class BackgroundTradingEngine:
         self._quote_fail_streak: int = 0
         self._tick_seq: int = 0
         self._ws_started: bool = False
+        self._last_live_tick_mono: float = 0.0
+        self._last_feed_stall_alert_mono: float = 0.0
         self._last_vol_bucket = None
         self._last_vol_fetch_ts: float = 0.0
         self._last_vol_val: float = 0.0
@@ -310,6 +312,7 @@ class BackgroundTradingEngine:
             self.previous_tick_price = prev_p
             self.latest_price = ltp
             self.last_sync_time = now_ist
+            self._last_live_tick_mono = now_m
             self._tick_seq += 1
             self._snapshot_version += 1
 
@@ -845,6 +848,7 @@ class BackgroundTradingEngine:
                     # Start real-time Angel One SmartWebSocketV2 tick stream once per trading session
                     if self.client and not self.api_cfg.is_mock_mode and not self._ws_started:
                         self._ws_started = True
+                        self._last_live_tick_mono = time.monotonic()
                         try:
                             self.client.start_live_tick_stream(
                                 exchange=self.api_cfg.exchange,
@@ -853,6 +857,44 @@ class BackgroundTradingEngine:
                             )
                         except Exception as ex_ws_start:
                             logger.debug("SmartWebSocketV2 start note: %s", ex_ws_start)
+
+                    # 60s Feed-Stall Watchdog: during regular market hours, reconnect + alert if no tick > 60s
+                    if (
+                        self.client
+                        and not self.api_cfg.is_mock_mode
+                        and self._ws_started
+                        and not sess["is_pre_market"]
+                        and (now_ist.hour > 9 or (now_ist.hour == 9 and now_ist.minute >= 16))
+                        and (now_ist.hour < 15 or (now_ist.hour == 15 and now_ist.minute < 30))
+                    ):
+                        _now_m = time.monotonic()
+                        if (
+                            self._last_live_tick_mono > 0
+                            and (_now_m - self._last_live_tick_mono) > 60.0
+                            and (_now_m - self._last_feed_stall_alert_mono) > 180.0
+                        ):
+                            _stall_s = int(_now_m - self._last_live_tick_mono)
+                            self._last_feed_stall_alert_mono = _now_m
+                            logger.warning("Angel One feed stalled for %ds; triggering WebSocket reconnect.", _stall_s)
+
+                            def _recover_stalled_feed(stall_sec=_stall_s, ist_str=now_ist.strftime("%H:%M:%S IST")):
+                                try:
+                                    self.client.start_live_tick_stream(
+                                        exchange=self.api_cfg.exchange,
+                                        token=self.api_cfg.token,
+                                        on_tick_callback=lambda p: self.on_live_tick(p),
+                                    )
+                                except Exception as _ex_rc:
+                                    logger.warning("Feed watchdog reconnect error: %s", _ex_rc)
+                                if self.notifier and self.notifier.is_configured:
+                                    self.notifier.send_message(
+                                        f"⚠️ <b>ANGEL ONE FEED STALLED &gt; 60s</b>\n"
+                                        f"No live tick for <code>{stall_sec}s</code> at {ist_str}.\n"
+                                        f"🔄 Auto-reconnect triggered — please verify Angel One app.",
+                                        parse_mode="HTML",
+                                    )
+
+                            threading.Thread(target=_recover_stalled_feed, daemon=True).start()
 
                 # ⚡ INSTANT CANDLE ROLLOVER (0.00s delay):
                 # Ensure the current 5-minute forming candle bucket exists immediately on clock boundary

@@ -730,6 +730,7 @@ class GroupAHMMRegimeEngine:
         self._ema_probs: Optional[np.ndarray] = None
         self._last_eval_ts: Optional[pd.Timestamp] = None
         self._recent_map: Dict[str, str] = {}
+        self._recent_conf_map: Dict[str, float] = {}
         self._load_models()
 
     def _load_models(self) -> None:
@@ -799,14 +800,20 @@ class GroupAHMMRegimeEngine:
                 probs = self.rf_model.predict_proba(self.scaler.transform(clean[SR_EARLY_COLS].values))
                 a = self.ema_alpha
                 ema_p = probs[0].copy()
-                self._recent_map[pd.to_datetime(clean.index[0]).strftime("%Y-%m-%d %H:%M:%S")] = REGIME_NAMES.get(int(np.argmax(ema_p)), "")
+                ts0 = pd.to_datetime(clean.index[0]).strftime("%Y-%m-%d %H:%M:%S")
+                st0 = int(np.argmax(ema_p))
+                self._recent_map[ts0] = REGIME_NAMES.get(st0, "")
+                self._recent_conf_map[ts0] = round(float(ema_p[st0]) * 100.0, 2)
                 for i in range(1, len(probs)):
                     ema_p = a * probs[i] + (1.0 - a) * ema_p
                     ts_k = pd.to_datetime(clean.index[i]).strftime("%Y-%m-%d %H:%M:%S")
-                    self._recent_map[ts_k] = REGIME_NAMES.get(int(np.argmax(ema_p)), "")
+                    st_k = int(np.argmax(ema_p))
+                    self._recent_map[ts_k] = REGIME_NAMES.get(st_k, "")
+                    self._recent_conf_map[ts_k] = round(float(ema_p[st_k]) * 100.0, 2)
                 if len(self._recent_map) > 300:
                     for k_old in list(self._recent_map.keys())[:-300]:
                         self._recent_map.pop(k_old, None)
+                        self._recent_conf_map.pop(k_old, None)
                 self._ema_probs = ema_p
                 self._last_eval_ts = pd.to_datetime(clean.index[-1])
                 st_id = int(np.argmax(ema_p))
@@ -868,11 +875,13 @@ class GroupAHMMRegimeEngine:
                 st_id = int(np.argmax(self._ema_probs))
                 label = REGIME_NAMES.get(st_id, f"State_{st_id}")
                 ts_key = ts_dt.strftime("%Y-%m-%d %H:%M:%S")
+                conf = round(float(self._ema_probs[st_id]) * 100.0, 2)
                 self._recent_map[ts_key] = label
+                self._recent_conf_map[ts_key] = conf
                 if len(self._recent_map) > 300:
                     for k_old in list(self._recent_map.keys())[:-300]:
                         self._recent_map.pop(k_old, None)
-                conf = round(float(self._ema_probs[st_id]) * 100.0, 2)
+                        self._recent_conf_map.pop(k_old, None)
                 c_close = round(float(clean["close"].iloc[-1]), 2)
                 rec = {
                     "timestamp": ts_dt.strftime("%Y-%m-%d %H:%M:%S"),
@@ -883,19 +892,20 @@ class GroupAHMMRegimeEngine:
                     "confidence": conf,
                 }
                 self.last_regime = rec
-                self.db.log_signal(
-                    {
-                        "date": ts_dt.strftime("%Y-%m-%d"),
-                        "time": ts_dt.strftime("%H:%M:%S"),
-                        "source": "HMM_A",
-                        "direction_or_regime": label,
-                        "nifty_price": c_close,
-                        "switch_status": switch_status,
-                        "action": "recorded",
-                        "reason": f"Group A Lead5_c25 RF EMA0.50 (id={st_id}, conf={conf:.1f}%)",
-                        "linked_trade_id": "",
-                    }
-                )
+                if log_signal:
+                    self.db.log_signal(
+                        {
+                            "date": ts_dt.strftime("%Y-%m-%d"),
+                            "time": ts_dt.strftime("%H:%M:%S"),
+                            "source": "HMM_A",
+                            "direction_or_regime": label,
+                            "nifty_price": c_close,
+                            "switch_status": switch_status,
+                            "action": "recorded",
+                            "reason": f"Group A Lead5_c25 RF EMA0.50 (id={st_id}, conf={conf:.1f}%)",
+                            "linked_trade_id": "",
+                        }
+                    )
                 self.is_healthy = True
                 self.last_error = ""
                 return rec
@@ -908,3 +918,7 @@ class GroupAHMMRegimeEngine:
     def get_recent_regime_map(self) -> Dict[str, str]:
         with self._lock:
             return dict(self._recent_map)
+
+    def get_recent_conf_map(self) -> Dict[str, float]:
+        with self._lock:
+            return dict(self._recent_conf_map)

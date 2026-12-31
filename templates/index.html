@@ -2253,12 +2253,14 @@
             updateSRButtonUI();
 
             if (isSREnabled) {
-                await fetchSRLevels();
+                hydrateSRFromCache();
+                scheduleRenderDrawings();
+                fetchSRLevels();
             } else {
                 scheduleRenderDrawings();
             }
             saveCurrentUserPreferences();
-            setTimeout(() => { closeAllDropdowns(); }, 120);
+            closeAllDropdowns();
         }
 
         async function setSRPeriod(period) {
@@ -2398,6 +2400,30 @@
             }
         }
 
+        function hydrateSRFromCache() {
+            try {
+                const raw = localStorage.getItem('sr_levels_cache_v1');
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.srLevelsData && typeof parsed.srLevelsData === 'object') {
+                    Object.assign(srLevelsData, parsed.srLevelsData);
+                    if (parsed.lastSRMeta) lastSRMeta = parsed.lastSRMeta;
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        function saveSRToCache() {
+            try {
+                localStorage.setItem('sr_levels_cache_v1', JSON.stringify({
+                    ts: Date.now(),
+                    srLevelsData,
+                    lastSRMeta
+                }));
+            } catch (e) {}
+        }
+
         async function fetchSRLevels(targetTimeframe) {
             try {
                 const tf = (targetTimeframe || currentTimeframe || '5m').toLowerCase();
@@ -2425,6 +2451,7 @@
                             }
                         }
                         updateSRButtonUI();
+                        saveSRToCache();
                     }
                 }
             } catch (err) {
@@ -17475,6 +17502,11 @@ function showIndicatorLineActionPill(ind, point) {
                 updateIndicatorActiveCount();
                 renderAdvancedIndicators();
                 scheduleRenderDrawings();
+                if (isSREnabled) {
+                    hydrateSRFromCache();
+                    scheduleRenderDrawings();
+                    fetchSRLevels();
+                }
                 if (chartData) renderChart(chartData);
             } else {
                 // If NO data found for this user: default ALL OFF!

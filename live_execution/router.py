@@ -147,6 +147,7 @@ async def get_auto_trade_status(request: Request):
     hmm_status = HMMRegimeEngine.get_instance().get_status()
     hmm_a_eng = GroupAHMMRegimeEngine.get_instance()
     hmm_a_map = hmm_a_eng.get_recent_regime_map()
+    hmm_a_conf_map = hmm_a_eng.get_recent_conf_map()
     if not hmm_a_map and hmm_a_eng.is_loaded:
         try:
             from engine.background_engine import BackgroundTradingEngine
@@ -154,6 +155,7 @@ async def get_auto_trade_status(request: Request):
             if _bg is not None and not _bg.latest_df_5m.empty and len(_bg.latest_df_5m) >= 340:
                 hmm_a_eng.warmup(_bg.latest_df_5m)
                 hmm_a_map = hmm_a_eng.get_recent_regime_map()
+                hmm_a_conf_map = hmm_a_eng.get_recent_conf_map()
         except Exception:
             pass
     raw_recent = hmm_status.get("recent_24h") or db.get_hmm_regimes_24h()
@@ -165,6 +167,7 @@ async def get_auto_trade_status(request: Request):
         _new_lbl = hmm_a_map.get(_ts_k, "")
         _comb = consensus_bc_regime(_old_lbl, _new_lbl)
         item["new_regime_label"] = _new_lbl
+        item["new_confidence"] = hmm_a_conf_map.get(_ts_k)
         item["new_direction"] = HMMRegimeEngine.regime_direction(_new_lbl) if _new_lbl else ""
         item["combine_direction"] = "UP" if _comb in UP_REGIMES else ("DOWN" if _comb in DOWN_REGIMES else "-----")
         recent_regimes.append(item)

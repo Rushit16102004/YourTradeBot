@@ -319,6 +319,30 @@ async def lifespan(app: FastAPI):
 
     logger.info("Initializing 2-Month RAM Cache & starting Background Engine...")
     engine.start()
+
+    def _notify_server_restart():
+        try:
+            import pytz
+            from config import TelegramConfig
+            from engine.telegram_notifier import TelegramNotifier
+            from live_execution.db import LiveExecDB
+            tg = TelegramConfig()
+            if not tg.enabled:
+                return
+            ist_now = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%d-%b-%Y %H:%M:%S IST")
+            sw_on = LiveExecDB.get_instance().get_live_switch()
+            msg = (
+                "⚠️ <b>SERVER RESTARTED</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"⏰ <b>Time:</b> {ist_now}\n"
+                f"⚡ <b>Live Switch:</b> {'ON' if sw_on else 'OFF'}\n"
+                "🔎 Please check server &amp; switches."
+            )
+            TelegramNotifier(tg.bot_token, tg.chat_id, True).send_message(msg, parse_mode="HTML")
+        except Exception as _e:
+            logger.warning("Server restart Telegram notify failed: %s", _e)
+
+    threading.Thread(target=_notify_server_restart, daemon=True).start()
     # Pre-calculate S&R levels in background worker immediately
     threading.Thread(target=precalculate_sr_levels, daemon=True).start()
     # Start Real-Time High-Impact News Sentiment Poller (every 90s)
