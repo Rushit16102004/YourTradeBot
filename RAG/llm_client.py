@@ -500,6 +500,20 @@ class GeminiLLMClient:
                 except Exception:
                     three_eng = {}
 
+            # Institutional Regime Filter (internal HMM consensus — never expose internal model names to users)
+            hmm_dir = "NEUTRAL"
+            try:
+                from live_execution.hmm_regime_engine import HMMRegimeEngine, GroupAHMMRegimeEngine, UP_REGIMES, DOWN_REGIMES, consensus_bc_regime
+                _old_r = (HMMRegimeEngine.get_instance().last_regime or {}).get("regime_label", "")
+                _new_r = (GroupAHMMRegimeEngine.get_instance().last_regime or {}).get("regime_label", "")
+                _comb_r = consensus_bc_regime(_old_r, _new_r)
+                if _comb_r in UP_REGIMES or (not _comb_r and _new_r in UP_REGIMES):
+                    hmm_dir = "UP"
+                elif _comb_r in DOWN_REGIMES or (not _comb_r and _new_r in DOWN_REGIMES):
+                    hmm_dir = "DOWN"
+            except Exception:
+                pass
+
             three_engine_str = ""
             if three_eng:
                 e1 = three_eng.get("engine_1_fuel") or three_eng.get("engine_1", {})
@@ -514,6 +528,8 @@ class GeminiLLMClient:
                 directive = three_eng.get("actionable_directive") or (
                     f"Setup: {scenario} ({verdict}). Conviction: {conviction}. Sizing: {allowed_lots} Lot(s) ({allowed_lots * 65} Qty)."
                 )
+                reg_note = "CALL (Bullish)" if hmm_dir == "UP" else ("PUT (Bearish)" if hmm_dir == "DOWN" else "SIDEWAYS")
+                directive += f" Institutional Regime Filter: {reg_note}."
 
                 top_stocks = e1.get("stocks", []) or e1.get("top_movers", [])
                 hw_detail = ", ".join([f"{s['symbol']}: {s.get('points_impact', s.get('net_impact_pts', 0)):+.1f} pts" for s in top_stocks[:3]]) if top_stocks else ""
@@ -885,7 +901,7 @@ class GeminiLLMClient:
         except Exception:
             pass
 
-        # Check 3 engines consensus (Minimum 2 engines must agree)
+        # Check 3 engines + HMM Regime consensus (Relaxed: allow >=2 engines OR 1 engine/trend confirmed by HMM with no opposite conflict)
         call_count = 0
         put_count = 0
         if three_eng:
@@ -896,7 +912,17 @@ class GeminiLLMClient:
             call_count = eng_states.count("CALL")
             put_count = eng_states.count("PUT")
 
-        has_min_two_engines = (call_count >= 2 or put_count >= 2)
+        no_conflict = not (call_count > 0 and put_count > 0)
+        hmm_call_ok = (hmm_dir == "UP") and (put_count == 0)
+        hmm_put_ok = (hmm_dir == "DOWN") and (call_count == 0)
+        has_valid_setup = (
+            (call_count >= 2 and hmm_dir != "DOWN")
+            or (put_count >= 2 and hmm_dir != "UP")
+            or (call_count >= 1 and hmm_call_ok)
+            or (put_count >= 1 and hmm_put_ok)
+            or (no_conflict and hmm_dir in ("UP", "DOWN"))
+        )
+        has_min_two_engines = has_valid_setup
 
         def _clean_reply(raw_text: str) -> str:
             txt = raw_text.strip()
@@ -924,14 +950,14 @@ class GeminiLLMClient:
                 txt = re.sub(r"━+\s*🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*?(?:━+|$)", "", txt).strip()
                 txt = re.sub(r"🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*$", "", txt).strip()
 
-            # RULE 3: If only 1 engine active or less than 2 engines agree, strictly strip any execution summary / RR box
+            # RULE 3: Only strip card if deadlock, regime conflict, or all neutral
             elif not has_min_two_engines:
                 has_card = bool(re.search(r"🎯\s*QUICK TRADE EXECUTION SUMMARY", txt))
                 txt = re.sub(r"━+\s*🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*?(?:━+|$)", "", txt).strip()
                 txt = re.sub(r"🎯\s*QUICK TRADE EXECUTION SUMMARY[\s\S]*$", "", txt).strip()
                 if has_card or any(w in user_query.lower() for w in ["trade", "setup", "entry", "call", "put", "buy", "sell"]):
-                    if "not good to enter" not in txt.lower() and "stand down" not in txt.lower():
-                        txt += "\n\n⚠️ **Risk Alert (No Trade):** Only 1 engine active; other engines are neutral. Market lacks broad institutional backing. **This time is NOT good to enter.** We strictly require a minimum of 2 engines/models to give the same signal before entering. Stand down and wait for multi-engine confluence."
+                    if "stand down" not in txt.lower() and "breakout" not in txt.lower():
+                        txt += "\n\n⚠️ **Breakout Watch (Sideways / Conflicting Regime):** Institutional engines and regime filter are currently mixed or sideways. Wait for a clean breakout above Resistance (CALL) or breakdown below Support (PUT) before entering."
             else:
                 txt = _sanitize_card(txt)
             return txt
