@@ -525,8 +525,9 @@ class GeminiLLMClient:
                 trade_mode = three_eng.get("trade_mode", "STAND_DOWN")
                 allowed_lots = three_eng.get("allowed_lots", 1)
                 risk_alert = three_eng.get("risk_alert", False)
-                directive = three_eng.get("actionable_directive") or (
-                    f"Setup: {scenario} ({verdict}). Conviction: {conviction}. Sizing: {allowed_lots} Lot(s) ({allowed_lots * 65} Qty)."
+                directive = (
+                    f"Setup: {scenario} ({verdict}). Conviction: {conviction}. "
+                    f"Adapt Target, SL & Risk:Reward strictly to trader profile '{ustyle}'. Do NOT mention lots or quantity."
                 )
                 reg_note = "CALL (Bullish)" if hmm_dir == "UP" else ("PUT (Bearish)" if hmm_dir == "DOWN" else "SIDEWAYS")
                 directive += f" Institutional Regime Filter: {reg_note}."
@@ -541,8 +542,7 @@ class GeminiLLMClient:
                 three_engine_str = (
                     f"INSTITUTIONAL 3-ENGINE DECISION MATRIX (CORE MARKET DRIVERS):\n"
                     f"• Consensus Scenario: {scenario} | Verdict: {verdict} | Conviction: {conviction}\n"
-                    f"• Trade Sizing Governance: {trade_mode} | Max Allowed Position: {allowed_lots} Lot(s) ({allowed_lots * 65} Qty)\n"
-                    f"• Risk Alert Flag: {'⚠️ HIGH RISK ALERT - TACTICAL SCALP ONLY (1 LOT LIMIT)' if risk_alert else 'Normal Risk Profile'}\n"
+                    f"• Risk Profile: {'Tactical / Moderate Conviction' if risk_alert else 'High Conviction'} (NO lot/qty mention — show Risk:Reward only)\n"
                     f"• Actionable Synthesis: {directive}\n"
                     f"• Engine Breakdown:\n"
                     f"  1. Engine 1 (Heavyweight Fuel): {e1.get('state', 'NEUTRAL')} ({net_hw_pts:+.1f} pts contribution from Top 5) [{hw_detail}]\n"
@@ -801,7 +801,7 @@ class GeminiLLMClient:
             f"   - [DRAWING CHECK] ('check my line/box/drawing'): Evaluate that drawing against Engine 1–3. NO new setup unless asked.\n"
             f"   - [CONCEPTUAL / MANAGEMENT / GREETING]: Answer directly and warmly in <= 55 words. NO trade card.\n"
             f"   - [GENERAL / PLATFORM Q&A] (questions about Indian market/NIFTY 50 support, how to use the terminal, features, lot size 65, Tuesday expiry, or requests in Hindi/Hinglish/Gujlish): Answer clearly and politely in the user's exact language without forcing technical jargon or trade cards.\n"
-            f"2. Synthesize 4 pillars (Market Structure, S&R, OI Walls, Volatility/VWAP)—never rely on VWAP alone. If user suffered a recent loss, enforce 1 Lot (65 qty) defensive sizing.\n"
+            f"2. Synthesize 4 pillars (Market Structure, S&R, OI Walls, Volatility/VWAP)—never rely on VWAP alone. NEVER mention lots or quantity; tailor Entry, Target, SL & Risk:Reward to '{ustyle}' (intraday_scalper: +25-40/14-18 SL; day_trader: +45-70/18-25 SL; swing_trader: +90-160/35-50 SL; options_buyer: +40-65/16-22 SL).\n"
             f"</output_contract>"
         )
 
@@ -864,14 +864,24 @@ class GeminiLLMClient:
 
             dir_str = "BUY (CALL)" if is_call else "SELL (PUT)"
             new_entry = round(cur_p, 1)
-            tgt_dist = 50.0
+            _st_l = str(ustyle or "intraday_scalper").lower()
+            if "swing" in _st_l:
+                min_tgt, min_sl, max_sl = 90.0, 35.0, 50.0
+            elif "day" in _st_l:
+                min_tgt, min_sl, max_sl = 45.0, 18.0, 25.0
+            elif "option" in _st_l:
+                min_tgt, min_sl, max_sl = 40.0, 16.0, 22.0
+            else:
+                min_tgt, min_sl, max_sl = 30.0, 14.0, 18.0
+
+            tgt_dist = min_tgt
             if tgt_p and entry_p:
-                tgt_dist = max(35.0, abs(tgt_p - entry_p))
+                tgt_dist = max(min_tgt, abs(tgt_p - entry_p))
             new_tgt = round(cur_p + tgt_dist if is_call else cur_p - tgt_dist, 1)
 
-            sl_dist = 20.0
+            sl_dist = round((min_sl + max_sl) / 2.0, 1)
             if sl_p and entry_p:
-                sl_dist = max(14.0, min(25.0, abs(entry_p - sl_p)))
+                sl_dist = max(min_sl, min(max_sl, abs(entry_p - sl_p)))
             new_sl = round(cur_p - sl_dist if is_call else cur_p + sl_dist, 1)
 
             rr_ratio = round(tgt_dist / max(sl_dist, 1.0), 1)
