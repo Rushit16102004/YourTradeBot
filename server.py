@@ -338,7 +338,10 @@ async def lifespan(app: FastAPI):
                 f"⚡ <b>Live Switch:</b> {'ON' if sw_on else 'OFF'}\n"
                 "🔎 Please check server &amp; switches."
             )
-            TelegramNotifier(tg.bot_token, tg.chat_id, True).send_message(msg, parse_mode="HTML")
+            notifier = getattr(engine, "notifier", None) or TelegramNotifier(tg.bot_token, tg.chat_id)
+            ok_tg, err_tg = notifier.send_message(msg, parse_mode="HTML")
+            if not ok_tg:
+                logger.warning("Server restart Telegram notify returned False: %s", err_tg)
         except Exception as _e:
             logger.warning("Server restart Telegram notify failed: %s", _e)
 
