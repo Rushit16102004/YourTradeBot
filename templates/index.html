@@ -335,7 +335,15 @@
                             <span class="ind-color-dot" style="background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);"></span>
                             <div>
                                 <div class="ind-name" style="color: #fbbf24;">🔥 PF9_4 Strong Signals <span id="pf9-lock-badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); padding: 1px 6px; border-radius: 999px; margin-left: 4px;">🔒 Register</span></div>
-                                <div class="ind-sub">Group A, B &amp; C Signals</div>
+                                <div class="ind-sub" style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                                    <span>Filter:</span>
+                                    <select id="sel-pf9-group" onclick="event.stopPropagation()" onchange="setUserPf9GroupFilter(this.value)" style="background:#0f172a;color:#fbbf24;border:1px solid rgba(245,158,11,0.4);border-radius:4px;padding:1px 5px;font-size:10.5px;cursor:pointer;">
+                                        <option value="ALL">All (A, B &amp; C)</option>
+                                        <option value="A">Group A Only</option>
+                                        <option value="B">Group B Only</option>
+                                        <option value="C">Group C Only</option>
+                                    </select>
+                                </div>
                             </div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 4px;" onclick="event.stopPropagation()">
@@ -2084,6 +2092,12 @@
                 const seenSigKeys = new Set(markers.map(m => `${m.time}_${m.text}`));
                 _userPf9Markers.forEach(pm => {
                     if (!pm || !pm.time) return;
+                    if (typeof userPf9GroupFilter !== 'undefined' && userPf9GroupFilter !== 'ALL') {
+                        const txt = String(pm.text || '');
+                        if (userPf9GroupFilter === 'A' && !txt.includes(' A ')) return;
+                        if (userPf9GroupFilter === 'B' && !txt.includes(' B ')) return;
+                        if (userPf9GroupFilter === 'C' && !txt.includes(' C ')) return;
+                    }
                     let tVal = Number(pm.time);
                     if (activeCandles && activeCandles.length > 0 && !(activeCandlesMap && activeCandlesMap.has(tVal))) {
                         const closest = findClosestCandle(tVal);
@@ -16041,6 +16055,14 @@ function showIndicatorLineActionPill(ind, point) {
             } catch (err) { console.warn('User PF9_4 load note:', err); }
         }
 
+        let userPf9GroupFilter = localStorage.getItem('user_pf9_group_filter') || 'ALL';
+        function setUserPf9GroupFilter(val) {
+            userPf9GroupFilter = (val === 'A' || val === 'B' || val === 'C') ? val : 'ALL';
+            localStorage.setItem('user_pf9_group_filter', userPf9GroupFilter);
+            lastRenderedMarkersKey = '';
+            if (typeof renderSignalMarkers === 'function') renderSignalMarkers();
+        }
+
         async function toggleUserPf9Signals() {
             const chk = document.getElementById('chk-user-pf9');
             const isRegistered = _isRegisteredUser();
@@ -16075,6 +16097,8 @@ function showIndicatorLineActionPill(ind, point) {
         document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => {
                 syncUserPf9LockUI();
+                const selGrp = document.getElementById('sel-pf9-group');
+                if (selGrp) selGrp.value = userPf9GroupFilter;
                 if (isUserPf9Enabled && !_pf9ModeActive && _isRegisteredUser()) {
                     refreshUserPf9Signals(true);
                 }

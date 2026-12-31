@@ -2224,8 +2224,27 @@ class BackgroundTradingEngine:
         _ist = _pytz.timezone("Asia/Kolkata")
         live_only_cutoff = int(_ist.localize(pd.Timestamp("2026-12-28 00:00:00").to_pydatetime()).timestamp())
 
+        # Re-seed historical PF9_A/B/C once using exact 1-at-a-time backtest logic (Best-of-Both + Conditional Rule 1)
+        pf9_v3_ts = cs_db.get_last_processed_ts("PF9_V3")
+        if pf9_v3_ts == 0:
+            cs_db.delete_pf9_before(live_only_cutoff)
+            start_i = 1
+            last_z_dir = None
+            last_c_dir = None
+            if lgb_eng.is_ready:
+                lgb_offset = 0
+                lgb_probs = lgb_eng.predict_probs_df(df_ind)
+
+        # Simulate 1 open position at a time per group on historical bars (< live_only_cutoff)
+        ops = df_ind["open"].values.astype(float)
+        his = df_ind["high"].values.astype(float)
+        los = df_ind["low"].values.astype(float)
+        pos_a = pos_b = pos_c = None
+        pending_a = pending_b = pending_c = None
+        cd_c = 0
+
         new_pf9_rows = []
-        max_seen_pf9_ts = last_pf9_ts
+        max_seen_pf9_ts = max(last_pf9_ts, pf9_v3_ts)
         for i in range(start_i, len(df_ind)):
             ts = df_ind.index[i]
             t_only = ts.time()
@@ -2235,6 +2254,74 @@ class BackgroundTradingEngine:
 
             if ts_sec >= live_only_cutoff:
                 continue
+
+            if cd_c > 0:
+                cd_c -= 1
+            if i > 0 and (ts - df_ind.index[i - 1]).days > 10:
+                pos_a = pos_b = pos_c = None
+
+            if pending_a and pos_a is None and t_only < dtime(14, 30):
+                pos_a = {"dir": pending_a["dir"], "ep": float(ops[i]), "m": 0.0}
+                new_pf9_rows.append(pending_a["marker"])
+            pending_a = None
+            if pending_b and pos_b is None and t_only < dtime(14, 30):
+                pos_b = {"dir": pending_b["dir"], "ep": float(ops[i]), "m": 0.0}
+                new_pf9_rows.append(pending_b["marker"])
+            pending_b = None
+            if pending_c and pos_c is None and t_only < dtime(14, 30) and cd_c == 0:
+                pos_c = {"dir": pending_c["dir"], "ep": float(ops[i]), "m": 0.0}
+                new_pf9_rows.append(pending_c["marker"])
+            pending_c = None
+
+            # Evaluate exits (same as backtest_abc.py)
+            if pos_a is not None:
+                ep, d = pos_a["ep"], pos_a["dir"]
+                gf = (ops[i] - ep) if d == "UP" else (ep - ops[i])
+                ga = (ep - ops[i]) if d == "UP" else (ops[i] - ep)
+                fav = (his[i] - ep) if d == "UP" else (ep - los[i])
+                adv = (ep - los[i]) if d == "UP" else (his[i] - ep)
+                pos_a["m"] = max(pos_a["m"], gf)
+                cp = (cl[i] - ep) if d == "UP" else (ep - cl[i])
+                if ga >= 65.0 or gf >= 230.0 or (pos_a["m"] >= 100.0 and (pos_a["m"] - gf) >= 70.0):
+                    pos_a = None
+                else:
+                    pos_a["m"] = max(pos_a["m"], fav)
+                    if adv >= 65.0 or fav >= 230.0 or (pos_a["m"] >= 100.0 and (pos_a["m"] - cp) >= 70.0):
+                        pos_a = None
+
+            if pos_b is not None:
+                ep, d = pos_b["ep"], pos_b["dir"]
+                gf = (ops[i] - ep) if d == "UP" else (ep - ops[i])
+                ga = (ep - ops[i]) if d == "UP" else (ops[i] - ep)
+                fav = (his[i] - ep) if d == "UP" else (ep - los[i])
+                adv = (ep - los[i]) if d == "UP" else (his[i] - ep)
+                pos_b["m"] = max(pos_b["m"], gf)
+                cp = (cl[i] - ep) if d == "UP" else (ep - cl[i])
+                if ga >= 85.0 or gf >= 275.0 or (pos_b["m"] >= 100.0 and (pos_b["m"] - gf) >= 70.0):
+                    pos_b = None
+                else:
+                    pos_b["m"] = max(pos_b["m"], fav)
+                    if adv >= 85.0 or fav >= 275.0 or (pos_b["m"] >= 100.0 and (pos_b["m"] - cp) >= 70.0) or cp <= -65.0:
+                        pos_b = None
+
+            if pos_c is not None:
+                ep, d = pos_c["ep"], pos_c["dir"]
+                gf = (ops[i] - ep) if d == "UP" else (ep - ops[i])
+                ga = (ep - ops[i]) if d == "UP" else (ops[i] - ep)
+                fav = (his[i] - ep) if d == "UP" else (ep - los[i])
+                adv = (ep - los[i]) if d == "UP" else (his[i] - ep)
+                pos_c["m"] = max(pos_c["m"], gf)
+                cp = (cl[i] - ep) if d == "UP" else (ep - cl[i])
+                if ga >= 80.0:
+                    cd_c = 6; pos_c = None
+                elif gf >= 200.0 or (pos_c["m"] >= 100.0 and (pos_c["m"] - gf) >= 70.0):
+                    pos_c = None
+                else:
+                    pos_c["m"] = max(pos_c["m"], fav)
+                    if adv >= 80.0:
+                        cd_c = 6; pos_c = None
+                    elif fav >= 200.0 or (pos_c["m"] >= 100.0 and (pos_c["m"] - cp) >= 70.0):
+                        pos_c = None
 
             if not (dtime(9, 20) <= t_only < dtime(14, 25)):
                 continue
@@ -2246,37 +2333,24 @@ class BackgroundTradingEngine:
             z_up = stds[i] > 0 and zs[i] > 2.0 and slps[i] > 0.15 and (vws[i] <= 0 or (cl[i] > vws[i] and vw_z <= 2.4))
             z_dn = stds[i] > 0 and zs[i] < -2.0 and slps[i] < -0.15 and (vws[i] <= 0 or (cl[i] < vws[i] and vw_z >= -2.4))
             z_dir = "UP" if z_up else ("DOWN" if z_dn else None)
-            if t_only < dtime(14, 0) and z_dir is not None and z_dir != last_z_dir:
+            if t_only < dtime(14, 0) and z_dir is not None and z_dir != last_z_dir and pos_a is None:
                 if (z_dir == "UP" and reg_a in STRONG_UP) or (z_dir == "DOWN" and reg_a in STRONG_DN):
-                    new_pf9_rows.append({
-                        "signal_type": "PF9_A",
-                        "time_ts": ts_sec,
-                        "timestamp": str(ts),
-                        "signal": "BUY" if z_dir == "UP" else "SELL",
-                        "price": float(cl[i]),
-                        "reason": f"HMM_A:{reg_a}",
-                        "position": "belowBar" if z_dir == "UP" else "aboveBar",
-                        "color": "#22c55e" if z_dir == "UP" else "#ef4444",
-                        "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
-                        "text": f"🟡 A {'CALL' if z_dir == 'UP' else 'PUT'}",
-                    })
+                    pending_a = {
+                        "dir": z_dir,
+                        "marker": {
+                            "signal_type": "PF9_A",
+                            "time_ts": ts_sec,
+                            "timestamp": str(ts),
+                            "signal": "BUY" if z_dir == "UP" else "SELL",
+                            "price": float(cl[i]),
+                            "reason": f"HMM_A:{reg_a}",
+                            "position": "belowBar" if z_dir == "UP" else "aboveBar",
+                            "color": "#22c55e" if z_dir == "UP" else "#ef4444",
+                            "shape": "arrowUp" if z_dir == "UP" else "arrowDown",
+                            "text": f"🟡 A {'CALL' if z_dir == 'UP' else 'PUT'}",
+                        },
+                    }
             last_z_dir = z_dir if t_only < dtime(14, 0) else None
-
-            if t_only < dtime(14, 0) and st_d[i] != st_d[i - 1]:
-                b_dir = "UP" if st_d[i] == 1 else "DOWN"
-                if (b_dir == "UP" and reg_bc in UP_REGIMES) or (b_dir == "DOWN" and reg_bc in DOWN_REGIMES):
-                    new_pf9_rows.append({
-                        "signal_type": "PF9_B",
-                        "time_ts": ts_sec,
-                        "timestamp": str(ts),
-                        "signal": "BUY" if b_dir == "UP" else "SELL",
-                        "price": float(cl[i]),
-                        "reason": f"HMM_DIR:{reg_bc}",
-                        "position": "belowBar" if b_dir == "UP" else "aboveBar",
-                        "color": "#22c55e" if b_dir == "UP" else "#ef4444",
-                        "shape": "circle",
-                        "text": f"🔵 B {'CALL' if b_dir == 'UP' else 'PUT'}",
-                    })
 
             if lgb_probs is not None and is_smart_time is not None:
                 li = i - lgb_offset
@@ -2287,22 +2361,57 @@ class BackgroundTradingEngine:
                             c_dir = "UP"
                         elif lgb_probs[li, 0] >= 0.65 and reg_bc in DOWN_REGIMES:
                             c_dir = "DOWN"
-                    if c_dir is not None and c_dir != last_c_dir:
-                        new_pf9_rows.append({
-                            "signal_type": "PF9_C",
-                            "time_ts": ts_sec,
-                            "timestamp": str(ts),
-                            "signal": "BUY" if c_dir == "UP" else "SELL",
-                            "price": float(cl[i]),
-                            "reason": f"LGBM+HMM_DIR:{reg_bc}",
-                            "position": "belowBar" if c_dir == "UP" else "aboveBar",
-                            "color": "#22c55e" if c_dir == "UP" else "#ef4444",
-                            "shape": "square",
-                            "text": f"🟣 C {'CALL' if c_dir == 'UP' else 'PUT'}",
-                        })
+                    if c_dir is not None and c_dir != last_c_dir and pos_c is None and cd_c == 0:
+                        pending_c = {
+                            "dir": c_dir,
+                            "marker": {
+                                "signal_type": "PF9_C",
+                                "time_ts": ts_sec,
+                                "timestamp": str(ts),
+                                "signal": "BUY" if c_dir == "UP" else "SELL",
+                                "price": float(cl[i]),
+                                "reason": f"LGBM+HMM_DIR:{reg_bc}",
+                                "position": "belowBar" if c_dir == "UP" else "aboveBar",
+                                "color": "#22c55e" if c_dir == "UP" else "#ef4444",
+                                "shape": "square",
+                                "text": f"🟣 C {'CALL' if c_dir == 'UP' else 'PUT'}",
+                            },
+                        }
                     last_c_dir = c_dir
+
+            if t_only < dtime(14, 0) and pos_b is None and st_d[i] != st_d[i - 1]:
+                b_dir = "UP" if st_d[i] == 1 else "DOWN"
+                if (b_dir == "UP" and reg_bc in UP_REGIMES) or (b_dir == "DOWN" and reg_bc in DOWN_REGIMES):
+                    opp = "DOWN" if b_dir == "UP" else "UP"
+                    blocked = False
+                    for pos_o, pend_o in ((pos_a, pending_a), (pos_c, pending_c)):
+                        if pend_o and pend_o["dir"] == opp:
+                            blocked = True
+                            break
+                        if pos_o is not None and pos_o["dir"] == opp:
+                            sp = (float(cl[i]) - pos_o["ep"]) if opp == "UP" else (pos_o["ep"] - float(cl[i]))
+                            if sp > 0.0:
+                                blocked = True
+                                break
+                    if not blocked:
+                        pending_b = {
+                            "dir": b_dir,
+                            "marker": {
+                                "signal_type": "PF9_B",
+                                "time_ts": ts_sec,
+                                "timestamp": str(ts),
+                                "signal": "BUY" if b_dir == "UP" else "SELL",
+                                "price": float(cl[i]),
+                                "reason": f"HMM_DIR:{reg_bc}",
+                                "position": "belowBar" if b_dir == "UP" else "aboveBar",
+                                "color": "#22c55e" if b_dir == "UP" else "#ef4444",
+                                "shape": "circle",
+                                "text": f"🔵 B {'CALL' if b_dir == 'UP' else 'PUT'}",
+                            },
+                        }
 
         if new_pf9_rows:
             cs_db.bulk_insert_signals(new_pf9_rows)
-        if max_seen_pf9_ts > last_pf9_ts:
+        if max_seen_pf9_ts > last_pf9_ts or pf9_v3_ts == 0:
             cs_db.set_last_processed_ts("PF9", max_seen_pf9_ts)
+            cs_db.set_last_processed_ts("PF9_V3", max_seen_pf9_ts)

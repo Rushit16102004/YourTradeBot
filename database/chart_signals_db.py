@@ -108,6 +108,15 @@ class ChartSignalsDB:
                     (signal_type, int(ts), now_iso),
                 )
 
+    def delete_pf9_before(self, cutoff_ts: int) -> None:
+        """Remove historical PF9_A/B/C markers before cutoff_ts so they can be re-seeded cleanly."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    "DELETE FROM chart_signals WHERE signal_type IN ('PF9_A', 'PF9_B', 'PF9_C') AND time_ts < ?",
+                    (int(cutoff_ts),),
+                )
+
     def bulk_insert_signals(self, rows: List[Dict[str, Any]]) -> int:
         if not rows:
             return 0
