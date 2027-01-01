@@ -124,7 +124,7 @@
                 <div class="form-grid">
                     <div class="field"><label>Group A Lots (1 lot = 65 qty)</label><input id="set-ga-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group A Max Open Positions</label><input id="set-ga-max-open" type="number" min="1" max="50" /></div>
-                    <div class="field"><label>Group A Target (pts)</label><input id="set-ga-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group A TP Activate (pts)</label><input id="set-ga-target" type="number" step="1" /></div>
                     <div class="field"><label>Group A Hard SL (pts)</label><input id="set-ga-sl" type="number" step="1" /></div>
                     <div class="field"><label>Group A TSL Activate (pts)</label><input id="set-ga-tsl-act" type="number" step="1" /></div>
                     <div class="field"><label>Group A TSL Trail (pts)</label><input id="set-ga-tsl-tr" type="number" step="1" /></div>
@@ -139,7 +139,7 @@
                 <div class="form-grid">
                     <div class="field"><label>Group B Lots (1 lot = 65 qty)</label><input id="set-gb-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group B Max Open Positions</label><input id="set-gb-max-open" type="number" min="1" max="50" /></div>
-                    <div class="field"><label>Group B Target (pts)</label><input id="set-gb-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group B TP Activate (pts)</label><input id="set-gb-target" type="number" step="1" /></div>
                     <div class="field"><label>Group B Hard SL (pts)</label><input id="set-gb-hsl" type="number" step="1" /></div>
                     <div class="field"><label>Group B TSL Activate (pts)</label><input id="set-gb-tsl-act" type="number" step="1" /></div>
                     <div class="field"><label>Group B TSL Trail (pts)</label><input id="set-gb-tsl-tr" type="number" step="1" /></div>
@@ -149,13 +149,13 @@
 
             <div class="group-box">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-                    <div class="card-title" style="color: #a855f7; margin:0;">Group C Settings (LGBM 0.65 + HMM + SmartTime + CD=6 — Spot Points)</div>
+                    <div class="card-title" style="color: #a855f7; margin:0;">Group C Settings (LGBM 0.72 + HMM + SmartTime + CD=12 — Spot Points)</div>
                     <button id="btn-live-gc" class="btn btn-switch-off" style="padding:4px 10px; font-size:11px; min-height:auto; width:auto;" onclick="toggleGroupLiveSwitch('GROUP_C')">Group C Live: OFF</button>
                 </div>
                 <div class="form-grid">
                     <div class="field"><label>Group C Lots (1 lot = 65 qty)</label><input id="set-gc-lots" type="number" min="1" max="50" /></div>
                     <div class="field"><label>Group C Max Open Positions</label><input id="set-gc-max-open" type="number" min="1" max="50" /></div>
-                    <div class="field"><label>Group C Target (pts)</label><input id="set-gc-target" type="number" step="1" /></div>
+                    <div class="field"><label>Group C TP Activate (pts)</label><input id="set-gc-target" type="number" step="1" /></div>
                     <div class="field"><label>Group C Hard SL (pts)</label><input id="set-gc-hsl" type="number" step="1" /></div>
                     <div class="field"><label>Group C TSL Activate (pts)</label><input id="set-gc-tsl-act" type="number" step="1" /></div>
                     <div class="field"><label>Group C TSL Trail (pts)</label><input id="set-gc-tsl-tr" type="number" step="1" /></div>
@@ -166,6 +166,7 @@
             <div class="group-box">
                 <div class="card-title" style="color: var(--amber); margin-bottom: 10px;">PF9_4 Common Settings (Applies to All A + B + C)</div>
                 <div class="form-grid">
+                    <div class="field"><label>TP Execute Trail (pts)</label><input id="set-post-tp-trail" type="number" min="0" step="1" /></div>
                     <div class="field"><label>Max Trades/Day (0 = Unlimited)</label><input id="set-max-trades" type="number" min="0" /></div>
                     <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
                     <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
@@ -628,7 +629,8 @@
                 document.getElementById('set-gc-hsl').value = s.group_c_hard_sl ?? 80;
                 document.getElementById('set-gc-tsl-act').value = s.group_c_tsl_activate ?? 100;
                 document.getElementById('set-gc-tsl-tr').value = s.group_c_tsl_trail ?? 70;
-                document.getElementById('set-gc-cd').value = s.group_c_cooldown_bars ?? 6;
+                document.getElementById('set-gc-cd').value = s.group_c_cooldown_bars ?? 12;
+                document.getElementById('set-post-tp-trail').value = s.post_tp_trail ?? 30;
                 document.getElementById('set-dp-limit').value = s.daily_profit_limit ?? 600000;
                 document.getElementById('set-dl-limit').value = s.daily_loss_limit ?? 350000;
                 document.getElementById('set-enh-distup').checked = !!s.enhance_distup_plus1;
@@ -835,6 +837,7 @@
                 group_c_tsl_activate: Number(document.getElementById('set-gc-tsl-act').value),
                 group_c_tsl_trail: Number(document.getElementById('set-gc-tsl-tr').value),
                 group_c_cooldown_bars: Number(document.getElementById('set-gc-cd').value),
+                post_tp_trail: Number(document.getElementById('set-post-tp-trail').value),
                 daily_profit_limit: Number(document.getElementById('set-dp-limit').value),
                 daily_loss_limit: Number(document.getElementById('set-dl-limit').value),
             };

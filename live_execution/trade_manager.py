@@ -792,7 +792,7 @@ class AutoTradeManager:
             )
             er_up = str(exit_reason).upper()
             if str(trade.get("group_name", "")) == "GROUP_C" and ("HARD_SL" in er_up or "CANDLE_SL" in er_up or "GAP_SL" in er_up):
-                self._group_c_cooldown = max(self._group_c_cooldown, int(settings.get("group_c_cooldown_bars", 6) or 6))
+                self._group_c_cooldown = max(self._group_c_cooldown, int(settings.get("group_c_cooldown_bars", 12) or 12))
             logger.info(
                 "[%s] EXIT %s (%s) @ %.2f | Net P&L: ₹%.2f | Day Total: ₹%.2f",
                 mode,
@@ -1056,9 +1056,30 @@ class AutoTradeManager:
                 return
             settings = self.db.get_settings()
 
-            # 1. Positional Mode: NO regular EOD exit.
+            # 1. Positional Mode: NO regular EOD exit unless TP Activate was reached (post_tp_trail > 0).
             # On Monday EOD (15:20) / expiry-eve (expiry <= today + 1 day), roll expiring open trades to next week's ATM expiry.
             roll_t = _parse_hhmm(settings.get("force_exit_time", "15:20"), 15, 20)
+            post_tp_trail = float(settings.get("post_tp_trail", 30.0))
+            if now_dt.time() >= roll_t and post_tp_trail > 0:
+                for tr in self.db.get_open_trades():
+                    e_spot = float(tr.get("entry_spot") or 0.0)
+                    if e_spot <= 0 or spot_price <= 0:
+                        continue
+                    g = tr["group_name"]
+                    tp_pts = float(settings.get(
+                        "group_a_target" if g == "GROUP_A" else ("group_c_target" if g == "GROUP_C" else "group_b_target"),
+                        230.0 if g == "GROUP_A" else (200.0 if g == "GROUP_C" else 275.0),
+                    ))
+                    spot_pnl = (spot_price - e_spot) if tr["option_type"] == "CE" else (e_spot - spot_price)
+                    peak_pnl = max(
+                        getattr(self, "_max_spot_pnl", {}).get(tr["trade_id"], 0.0),
+                        float(tr.get("max_spot_pnl") or 0.0),
+                        spot_pnl,
+                    )
+                    if tp_pts > 0 and (peak_pnl >= tp_pts or spot_pnl >= tp_pts):
+                        ltp = self.feed.get_option_ltp(tr["angel_symbol"], tr["angel_token"], force=True)
+                        self.exit_trade(tr, "EOD_POST_TP_EXIT", exit_premium_override=ltp, now_ist=now_dt)
+
             if now_dt.time() >= roll_t and getattr(self, "_last_rollover_date", None) != today_str:
                 self._check_expiry_rollover(spot_price, now_dt, settings)
                 self._last_rollover_date = today_str
@@ -1121,15 +1142,23 @@ class AutoTradeManager:
             tsl_act = float(settings.get("group_b_tsl_activate", 100.0))
             tsl_trl = float(settings.get("group_b_tsl_trail", 70.0))
 
-        if tp_pts > 0 and spot_pnl >= tp_pts:
-            fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
-            self.exit_trade(trade, "TARGET_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
-            return
+        post_tp_trail = float(settings.get("post_tp_trail", 30.0))
+        tp_activated = (tp_pts > 0 and max_spot_pnl >= tp_pts)
+
         if sl_pts > 0 and spot_pnl <= -sl_pts:
             fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
             self.exit_trade(trade, "HARD_SL_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
             return
-        if tsl_act > 0 and tsl_trl > 0 and max_spot_pnl >= tsl_act:
+        if post_tp_trail > 0:
+            if tp_activated and (max_spot_pnl - spot_pnl) >= post_tp_trail:
+                fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
+                self.exit_trade(trade, "POST_TP_TSL_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
+                return
+        elif tp_pts > 0 and spot_pnl >= tp_pts:
+            fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
+            self.exit_trade(trade, "TARGET_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
+            return
+        if (not tp_activated) and tsl_act > 0 and tsl_trl > 0 and max_spot_pnl >= tsl_act:
             if (max_spot_pnl - spot_pnl) >= tsl_trl:
                 fresh_ltp = self.feed.get_option_ltp(trade["angel_symbol"], trade["angel_token"], force=True) or ltp
                 self.exit_trade(trade, "TSL_HIT", exit_premium_override=fresh_ltp, now_ist=now_dt)
@@ -1212,14 +1241,22 @@ class AutoTradeManager:
                 self.hmm_a.warmup(df_5m_closed, now_ist=now_dt)
             regime_rec_a = self.hmm_a.evaluate_closed_candle(df_5m_closed, switch_status=switch_st, now_ist=now_dt, log_signal=False)
 
-            # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 91.0 pts)
+            # 2. Group B Candle SL Check on closed 5m NIFTY Spot Candle (PF9_4: 65.0 pts, disabled once TP Active)
             settings = self.db.get_settings()
-            csl_pts = float(settings.get("group_b_candle_sl", 91.0))
+            csl_pts = float(settings.get("group_b_candle_sl", 65.0))
+            gb_tp_pts = float(settings.get("group_b_target", 275.0))
+            post_tp_trail = float(settings.get("post_tp_trail", 30.0))
             for gb_trade in self.db.get_open_trades():
                 if gb_trade.get("group_name") != "GROUP_B":
                     continue
                 e_spot = float(gb_trade.get("entry_spot") or 0.0)
                 if e_spot > 0 and csl_pts > 0:
+                    peak_pnl = max(
+                        getattr(self, "_max_spot_pnl", {}).get(gb_trade["trade_id"], 0.0),
+                        float(gb_trade.get("max_spot_pnl") or 0.0),
+                    )
+                    if post_tp_trail > 0 and gb_tp_pts > 0 and peak_pnl >= gb_tp_pts:
+                        continue
                     spot_close_pnl = (spot_close - e_spot) if gb_trade["option_type"] == "CE" else (e_spot - spot_close)
                     if spot_close_pnl <= -csl_pts:
                         self.exit_trade(gb_trade, "CANDLE_SL_HIT", now_ist=now_dt)
@@ -1296,11 +1333,11 @@ class AutoTradeManager:
                     self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"Group A max open ({max_open_a}) reached", now_ist=now_dt)
 
             # 4. Evaluate Group B (PF9_4: Supertrend(14, 2.5) flip + HMM UP/DOWN_REGIMES, 09:20-14:25)
-            # 4. Evaluate Group C (LGBM prob >= 0.65 + HMM UP/DOWN_REGIMES + SmartTime + 6-bar SL cooldown)
+            # 4. Evaluate Group C (LGBM prob >= 0.72 + HMM UP/DOWN_REGIMES + SmartTime + 12-bar SL cooldown)
             if self._group_c_cooldown > 0:
                 self._group_c_cooldown -= 1
             max_open_c = max(1, int(settings.get("group_c_max_open", 1) or 1))
-            prob_th = float(settings.get("group_c_prob_threshold", 0.65) or 0.65)
+            prob_th = float(settings.get("group_c_prob_threshold", 0.72) or 0.72)
             c_dir = None
             if in_window and self.lgbm.is_ready and is_smart_time(candle_ts):
                 sell_p, buy_p = self.lgbm.predict_latest(df_5m_closed)

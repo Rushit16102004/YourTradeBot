@@ -469,6 +469,7 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         "group_b_tsl_trail",
         "group_c_tsl_activate",
         "group_c_tsl_trail",
+        "post_tp_trail",
     )
 
     for f in int_positive_fields:

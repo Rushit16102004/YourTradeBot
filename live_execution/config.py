@@ -59,8 +59,9 @@ DEFAULT_SETTINGS = {
     "group_c_hard_sl": 80.0,        # NIFTY spot pts
     "group_c_tsl_activate": 100.0,  # NIFTY spot pts
     "group_c_tsl_trail": 70.0,      # NIFTY spot pts
-    "group_c_cooldown_bars": 6,     # 30-min cooldown after SL
-    "group_c_prob_threshold": 0.65,
+    "group_c_cooldown_bars": 12,    # 60-min cooldown after SL
+    "group_c_prob_threshold": 0.72,
+    "post_tp_trail": 30.0,          # Post-TP trailing stop (pts) once TP Activate point is reached (0 = fixed TP exit)
     "daily_profit_limit": 600000.0,
     "daily_loss_limit": 350000.0,
     "max_trades_per_day": 0,  # 0 = Unlimited (OFF by default per admin preference)
