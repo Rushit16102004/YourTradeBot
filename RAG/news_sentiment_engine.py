@@ -159,14 +159,20 @@ def is_indian_market_relevant(title: str) -> bool:
     """
     t = title.lower()
     indian_market_patterns = [
-        r"\bnifty\b", r"\bnifty 50\b", r"\brbi\b", r"\bsebi\b",
-        r"\bcrude oil\b", r"\bbrent\b", r"\breliance\b", r"\bhdfc\b",
-        r"\bicici\b", r"\btcs\b", r"\binfosys\b", r"\bfii\b", r"\bdii\b",
-        r"\brepo rate\b", r"\bmonetary policy\b", r"\binflation\b",
-        r"\bgift nifty\b", r"\bwar\b", r"\bceasefire\b", r"\bmissile\b", r"\bgulf\b"
+        r"\bnifty\b", r"\bnifty 50\b", r"\bgift nifty\b",
+        r"\brbi\b", r"\bmpc\b", r"\brepo rate\b", r"\bmonetary policy\b",
+        r"\bsebi\b", r"\bunion budget\b", r"\bgst\b", r"\btariff\b",
+        r"\binflation\b", r"\bcpi\b", r"\bgdp\b", r"\bpmi\b", r"\brupee\b", r"\busd/inr\b", r"\busdinr\b",
+        r"\bfii\b", r"\bdii\b", r"\bfed\b", r"\bfomc\b", r"\bpowell\b", r"\btreasury yield\b",
+        r"\bcrude oil\b", r"\bbrent\b", r"\bwar\b", r"\bceasefire\b", r"\bmissile\b", r"\bgulf\b",
+        r"\breliance\b", r"\bhdfc\b", r"\bicici\b", r"\btcs\b", r"\binfosys\b", r"\bsbi\b",
+        r"\bbharti airtel\b", r"\bitc\b", r"\bl&t\b", r"\blarsen\b", r"\bkotak\b", r"\baxis bank\b",
+        r"\bbajaj finance\b", r"\bmaruti\b", r"\bsun pharma\b", r"\btata motors\b", r"\bmahindra\b",
     ]
-    # Filter out pure Bank Nifty or Sensex articles if Nifty 50 is not mentioned
-    if ("bank nifty" in t or "banknifty" in t or "sensex" in t) and not any(p in t for p in ["nifty", "rbi", "fii", "dii", "crude"]):
+    # Filter out pure Bank Nifty or Sensex articles if no NIFTY/macro/heavyweight term is mentioned
+    if ("bank nifty" in t or "banknifty" in t or "sensex" in t) and not any(
+        p in t for p in ["nifty", "rbi", "mpc", "fii", "dii", "crude", "fed", "gdp", "cpi", "sebi", "budget", "rupee"]
+    ):
         return False
 
     return any(re.search(p, t) for p in indian_market_patterns)
@@ -608,17 +614,30 @@ class NewsSentimentEngine:
 
         # Dynamic query duration matching the active session length
         query_hours = max(24, min(120, int(hours_in_session) + 2))
-        query_url = (
-            f"https://news.google.com/rss/search?q=(\"NIFTY+50\"+OR+NIFTY+OR+\"RBI+Repo\"+OR+\"Crude+Oil\"+OR+\"FII+DII\"+OR+\"HDFC+Bank\"+OR+\"Reliance\")+when:{query_hours}h&hl=en-IN&gl=IN&ceid=IN:en"
-        )
-        backup_url = (
-            f"https://news.google.com/rss/search?q=(\"NIFTY+50\"+OR+NIFTY+OR+\"RBI+policy\"+OR+\"FII+flow\"+OR+\"crude\")+when:{query_hours}h&hl=en-IN&gl=IN&ceid=IN:en"
-        )
+        target_feeds = [
+            (
+                f"https://news.google.com/rss/search?q=(\"NIFTY+50\"+OR+\"GIFT+Nifty\"+OR+RBI+OR+MPC+OR+\"FII+DII\"+OR+SEBI+OR+Rupee+OR+\"India+GDP\"+OR+\"India+CPI\"+OR+Budget)+when:{query_hours}h&hl=en-IN&gl=IN&ceid=IN:en",
+                "",
+            ),
+            (
+                f"https://news.google.com/rss/search?q=(\"US+Fed\"+OR+FOMC+OR+\"US+CPI\"+OR+\"Crude+Oil\"+OR+Brent+OR+Tariff+OR+War+OR+Ceasefire)+AND+(market+OR+nifty+OR+india)+when:{query_hours}h&hl=en-IN&gl=IN&ceid=IN:en",
+                "",
+            ),
+            (
+                f"https://news.google.com/rss/search?q=(Reliance+OR+\"HDFC+Bank\"+OR+\"ICICI+Bank\"+OR+TCS+OR+Infosys+OR+SBI+OR+\"Bharti+Airtel\"+OR+ITC)+AND+(nifty+OR+profit+OR+results+OR+order+OR+rbi)+when:{query_hours}h&hl=en-IN&gl=IN&ceid=IN:en",
+                "",
+            ),
+            ("https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms", "Economic Times"),
+            ("https://www.moneycontrol.com/rss/marketreports.xml", "Moneycontrol"),
+            ("https://www.livemint.com/rss/markets", "LiveMint"),
+            ("https://www.business-standard.com/rss/markets-106.rss", "Business Standard"),
+            ("https://www.financialexpress.com/market/feed/", "Financial Express"),
+        ]
 
         headlines_raw: List[Dict[str, str]] = []
-        target_urls = [query_url, backup_url]
+        seen_raw_titles = set()
 
-        for url in target_urls:
+        for url, default_src in target_feeds:
             try:
                 req = urllib.request.Request(
                     url,
@@ -630,24 +649,24 @@ class NewsSentimentEngine:
                         )
                     },
                 )
-                with urllib.request.urlopen(req, timeout=8) as resp:
+                with urllib.request.urlopen(req, timeout=6) as resp:
                     xml_content = resp.read()
                 root = ET.fromstring(xml_content)
                 items = root.findall(".//item")
-                for item in items:
+                for item in items[:25]:
                     title_elem = item.find("title")
                     pub_elem = item.find("pubDate")
                     src_elem = item.find("source")
                     link_elem = item.find("link")
                     title = title_elem.text if title_elem is not None and title_elem.text else ""
                     pub = pub_elem.text if pub_elem is not None and pub_elem.text else ""
-                    src = src_elem.text if src_elem is not None and src_elem.text else ""
+                    src = (src_elem.text if src_elem is not None and src_elem.text else "") or default_src
                     link = link_elem.text if link_elem is not None and link_elem.text else ""
-                    if title and pub:
+                    t_key = title.strip().lower()
+                    if title and pub and t_key not in seen_raw_titles:
                         if is_trusted_news_source(src):
+                            seen_raw_titles.add(t_key)
                             headlines_raw.append({"title": title, "pub": pub, "src": src, "link": link})
-                if headlines_raw:
-                    break
             except Exception as e:
                 logger.debug("RSS fetch exception from %s: %s", url, e)
 
@@ -775,6 +794,24 @@ class NewsSentimentEngine:
         else:
             overall_sentiment = "NEUTRAL"
 
+        breaking_alerts = []
+        for item in high_impact_items:
+            pub_ep = float(item.get("pub_epoch", 0.0) or 0.0)
+            imp_sc = float(item.get("impact_score", 0.0) or 0.0)
+            if imp_sc >= 0.75 and pub_ep > 0 and (now_ts - pub_ep) <= 2700:
+                breaking_alerts.append({
+                    "alert_id": str(abs(hash(item.get("title", "")))),
+                    "title": item.get("title", ""),
+                    "source": item.get("source", "Market Wire"),
+                    "category": item.get("category", "MACRO"),
+                    "market_direction": item.get("market_direction", "VOLATILE"),
+                    "score": item.get("score", 0.0),
+                    "time_ago": item.get("time_ago", "Just now"),
+                    "link": item.get("link", ""),
+                })
+            if len(breaking_alerts) >= 3:
+                break
+
         now_str = now_ist.strftime("%d %b %Y, %I:%M %p IST")
         new_summary: Dict[str, Any] = {
             "status": "ok",
@@ -786,6 +823,7 @@ class NewsSentimentEngine:
             "is_high_impact": is_high_impact,
             "impact_category": impact_category,
             "breaking_catalyst": breaking_catalyst,
+            "breaking_alerts": breaking_alerts,
             "market_direction": market_direction,
             "trading_verdict": trading_verdict,
             "feed_count": len(all_session_items),

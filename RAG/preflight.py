@@ -42,6 +42,7 @@ class PreFlightEngine:
         df_5m: Optional[pd.DataFrame] = None,
         mtf_data: Optional[Dict[str, Any]] = None,
         dt: Optional[datetime.datetime] = None,
+        hmm_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Executes end-to-end Personal Brain Pre-Flight Confluence Audit.
@@ -119,11 +120,38 @@ class PreFlightEngine:
         trend_5m = tf_dict.get("5m", {}).get("trend", "NEUTRAL") if isinstance(tf_dict, dict) else "NEUTRAL"
 
 
+        h_ctx = hmm_context or {}
+        combine_dir = str(h_ctx.get("combine_dir", "") or "").upper()
+        combine_reg = str(h_ctx.get("combine_regime", "") or "")
+        prod_reg = str(h_ctx.get("prod_regime", "") or "")
+        new_reg = str(h_ctx.get("new_regime", "") or "")
+
         # -------------------------------------------------------------
-        # Determine Direction
+        # Determine Direction (Combine HMM + MTF + Price Action; VWAP tie-breaker only)
         # -------------------------------------------------------------
         if not direction or direction.upper() not in ("BUY", "CALL", "SELL", "PUT", "LONG", "SHORT"):
-            if vwap > 0 and spot >= vwap:
+            votes = 0
+            if combine_dir == "UP":
+                votes += 2
+            elif combine_dir == "DOWN":
+                votes -= 2
+            if trend_5m == "BULLISH":
+                votes += 1
+            elif trend_5m == "BEARISH":
+                votes -= 1
+            if trend_15m == "BULLISH":
+                votes += 1
+            elif trend_15m == "BEARISH":
+                votes -= 1
+            if votes == 0 and df_5m is not None and not df_5m.empty and len(df_5m) >= 20:
+                ema20 = float(df_5m["close"].ewm(span=20, adjust=False).mean().iloc[-1])
+                if spot >= ema20:
+                    votes += 1
+                else:
+                    votes -= 1
+            if votes == 0 and vwap > 0:
+                votes = 1 if spot >= vwap else -1
+            if votes >= 0:
                 trade_dir = "BUY"
                 trade_instrument = "CALL (CE)"
             else:
@@ -179,7 +207,7 @@ class PreFlightEngine:
                         "detail": f"Spot ₹{spot:,.1f} is +{z_score:.2f}σ above VWAP ₹{vwap:,.1f}. Strong momentum, but upside runway is tight; scalp only with trailing SL."
                     })
                     caution_reasons.append(f"Price is extended (+{z_score:.2f}σ) near +2σ band. Use tight trailing SL.")
-                    confluence_score += 5.0
+                    confluence_score += 3.0
                 elif spot >= vwap:
                     checklist.append({
                         "name": "Session VWAP Band Position",
@@ -188,7 +216,7 @@ class PreFlightEngine:
                         "detail": f"Spot ₹{spot:,.1f} is holding above Session VWAP ₹{vwap:,.1f} within +{z_score:.2f}σ continuation corridor. Bullish accumulation active."
                     })
                     positive_drivers.append("Price holding above Session VWAP in healthy accumulation corridor.")
-                    confluence_score += 25.0
+                    confluence_score += 12.0
                 else:
                     dist_pts = vwap - spot
                     if dist_pts <= 15.0:
@@ -199,7 +227,7 @@ class PreFlightEngine:
                             "detail": f"Spot ₹{spot:,.1f} is just {dist_pts:.1f} pts below VWAP ₹{vwap:,.1f}. Ready for immediate reclaim burst on candle close."
                         })
                         positive_drivers.append(f"Close to VWAP ({dist_pts:.1f} pts) — primed for VWAP reclaim surge.")
-                        confluence_score += 12.0
+                        confluence_score += 6.0
                     else:
                         checklist.append({
                             "name": "Session VWAP Band Position",
@@ -208,7 +236,7 @@ class PreFlightEngine:
                             "detail": f"Spot ₹{spot:,.1f} is {dist_pts:.1f} pts below VWAP ₹{vwap:,.1f}. Buying calls here requires VWAP recapture."
                         })
                         caution_reasons.append(f"Price is {dist_pts:.1f} pts below Session VWAP. Calls require VWAP recapture.")
-                        confluence_score -= 15.0
+                        confluence_score -= 6.0
             else:
                 # SELL / PUT
                 if z_score <= -1.75:
@@ -219,7 +247,7 @@ class PreFlightEngine:
                         "detail": f"Spot ₹{spot:,.1f} is {z_score:.2f}σ below VWAP ₹{vwap:,.1f}. Strong sell pressure; scalp only to avoid short-covering bounces."
                     })
                     caution_reasons.append(f"Price is extended ({z_score:.2f}σ) near -2σ floor. Beware of sharp short-covering.")
-                    confluence_score += 5.0
+                    confluence_score += 3.0
                 elif spot <= vwap:
                     checklist.append({
                         "name": "Session VWAP Band Position",
@@ -228,7 +256,7 @@ class PreFlightEngine:
                         "detail": f"Spot ₹{spot:,.1f} is trading below Session VWAP ₹{vwap:,.1f} ({z_score:.2f}σ corridor). Institutional distribution active."
                     })
                     positive_drivers.append("Price trading below Session VWAP in institutional distribution corridor.")
-                    confluence_score += 25.0
+                    confluence_score += 12.0
                 else:
                     dist_pts = spot - vwap
                     if dist_pts <= 15.0:
@@ -239,7 +267,7 @@ class PreFlightEngine:
                             "detail": f"Spot ₹{spot:,.1f} is hovering within {dist_pts:.1f} pts of VWAP ₹{vwap:,.1f}. Poised for breakdown continuation."
                         })
                         positive_drivers.append(f"Within {dist_pts:.1f} pts of VWAP — ready for breakdown continuation.")
-                        confluence_score += 12.0
+                        confluence_score += 6.0
                     else:
                         checklist.append({
                             "name": "Session VWAP Band Position",
@@ -248,7 +276,7 @@ class PreFlightEngine:
                             "detail": f"Spot ₹{spot:,.1f} is {dist_pts:.1f} pts above VWAP ₹{vwap:,.1f}. Shorting is counter-trend until VWAP fails."
                         })
                         caution_reasons.append(f"Price is {dist_pts:.1f} pts above Session VWAP. Puts require VWAP failure.")
-                        confluence_score -= 15.0
+                        confluence_score -= 6.0
         else:
             checklist.append({
                 "name": "Session VWAP Band Position",
@@ -256,7 +284,40 @@ class PreFlightEngine:
                 "badge": "⚪ NORMAL",
                 "detail": "VWAP calculation stable."
             })
-            confluence_score += 10.0
+            confluence_score += 6.0
+
+        # -------------------------------------------------------------
+        # 1B. Combine HMM Direction Confirmation (Soft Confirmation, Not 100% Dependent)
+        # -------------------------------------------------------------
+        if combine_dir in ("UP", "DOWN"):
+            is_aligned = (trade_dir == "BUY" and combine_dir == "UP") or (trade_dir == "SELL" and combine_dir == "DOWN")
+            if is_aligned:
+                checklist.append({
+                    "name": "Combine HMM Direction Confluence",
+                    "status": "PASS",
+                    "badge": f"🟢 COMBINE HMM ALIGNED ({combine_dir})",
+                    "detail": f"Both Prod HMM ({prod_reg}) & New HMM ({new_reg}) agree on {combine_dir} ({combine_reg})."
+                })
+                positive_drivers.append(f"Combine HMM confirms {combine_dir} direction ({combine_reg}).")
+                confluence_score += 16.0
+            else:
+                checklist.append({
+                    "name": "Combine HMM Direction Confluence",
+                    "status": "CAUTION",
+                    "badge": f"🟡 COUNTER COMBINE HMM ({combine_dir})",
+                    "detail": f"Combine HMM is {combine_dir} (Prod={prod_reg}, New={new_reg}), opposite to {trade_dir}. Treat as contrarian scalp."
+                })
+                caution_reasons.append(f"Combine HMM points {combine_dir} (counter to {trade_dir}).")
+                confluence_score -= 12.0
+        elif combine_dir in ("NEUTRAL", "CONFLICT"):
+            checklist.append({
+                "name": "Combine HMM Direction Confluence",
+                "status": "CAUTION",
+                "badge": "🟡 HMM CHOP / SIDEWAYS",
+                "detail": f"Prod HMM ({prod_reg or 'N/A'}) and New HMM ({new_reg or 'N/A'}) disagree or are in Compression. Expect choppy price action."
+            })
+            caution_reasons.append("Combine HMM indicates choppy/sideways conflict.")
+            confluence_score -= 5.0
 
         # -------------------------------------------------------------
         # 2. Option Chain (OI Wall Proximity & PCR Flow)
@@ -525,10 +586,12 @@ class PreFlightEngine:
         # -------------------------------------------------------------
         traps_scan = TrapRadar.scan_active_traps(
             spot_price=spot,
+            df_5m=df_5m,
             indicators=ind,
             option_chain=oc,
             comb_sr=sr_list,
             vix_val=vix_val,
+            hmm_context=hmm_context,
         )
         active_traps = traps_scan.get("traps", [])
         if active_traps:

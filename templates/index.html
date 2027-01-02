@@ -9625,19 +9625,21 @@ function showIndicatorLineActionPill(ind, point) {
                 const isCurrentTF = (typeof currentTimeframe !== 'undefined' ? currentTimeframe : '5m') === tf;
 
                 if (prim && prim.name && !prim.name.includes('Rangebound')) {
-                    const isBuy = prim.direction && prim.direction.includes('BUY');
+                    const dirStr = String(prim.direction || '');
+                    const isBuy = dirStr.includes('BUY');
+                    const isNeutral = !dirStr || dirStr.includes('NEUTRAL');
                     const pStat = String(prim.status || '').toUpperCase();
                     const isBreakout = (pStat === 'CONFIRMED_BREAKOUT' || pStat === 'BREAKOUT');
                     const isTriggered = (pStat === 'TRIGGERED' || pStat === 'TESTING_TRIGGER');
                     const isNeckline = (pStat === 'TESTING_NECKLINE');
                     const isPlotted = activePlottedPatterns.has(prim.id);
 
-                    const borderCol = isBreakout ? '#ef4444' : (isBuy ? '#22c55e' : '#f59e0b');
-                    const bgGlow = isBreakout ? 'rgba(239, 68, 68, 0.08)' : (isBuy ? 'rgba(34, 197, 94, 0.06)' : 'rgba(245, 158, 11, 0.06)');
+                    const borderCol = isBreakout ? (isBuy ? '#22c55e' : '#ef4444') : (isNeutral ? '#38bdf8' : (isBuy ? '#22c55e' : '#f59e0b'));
+                    const bgGlow = isBreakout ? (isBuy ? 'rgba(34, 197, 94, 0.10)' : 'rgba(239, 68, 68, 0.10)') : (isNeutral ? 'rgba(56, 189, 248, 0.06)' : 'rgba(245, 158, 11, 0.06)');
 
                     let statusBadge = '';
                     if (isBreakout) {
-                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.25); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); animation: pulseDot 1.2s infinite ease-in-out;">⚡ BREAKOUT CONFIRMED</span>`;
+                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.25); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); animation: pulseDot 1.2s infinite ease-in-out;">🔒 LOCKED BREAKOUT</span>`;
                     } else if (isTriggered) {
                         statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.45);">🎯 TESTING TRIGGER</span>`;
                     } else if (isNeckline) {
@@ -9645,10 +9647,23 @@ function showIndicatorLineActionPill(ind, point) {
                     } else if (pStat === 'POTENTIAL_PRZ' || pStat === 'PRZ_REVERSAL') {
                         statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4);">⏳ AT PRZ FLOOR</span>`;
                     } else {
-                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);">📐 FORMING</span>`;
+                        statusBadge = `<span style="font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35);">📐 FORMING (50/50)</span>`;
                     }
 
-                    const dirBadge = `<span style="font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 4px; background: ${isBuy ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'}; color: ${isBuy ? '#22c55e' : '#ef4444'}; border: 1px solid ${isBuy ? 'rgba(34,197,94,0.4)' : 'rgba(239,68,68,0.4)'};">${prim.direction || (isBuy ? 'BUY' : 'SELL')}</span>`;
+                    const dirBadge = isNeutral
+                        ? `<span style="font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 4px; background: rgba(148,163,184,0.18); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.35);">⏳ WAIT BREAKOUT</span>`
+                        : `<span style="font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 4px; background: ${isBuy ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'}; color: ${isBuy ? '#22c55e' : '#ef4444'}; border: 1px solid ${isBuy ? 'rgba(34,197,94,0.4)' : 'rgba(239,68,68,0.4)'};">${prim.direction || (isBuy ? 'BUY' : 'SELL')}</span>`;
+
+                    const rrSection = isBreakout
+                        ? `<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 10.5px; background: rgba(0,0,0,0.25); padding: 6px 8px; border-radius: 5px;">
+                                <div><span style="color:#94a3b8;">Entry:</span> <strong style="color:#e2e8f0;">₹${prim.entry_price || '--'}</strong></div>
+                                <div><span style="color:#94a3b8;">Target:</span> <strong style="color:#4ade80;">₹${prim.target_price || '--'}</strong></div>
+                                <div><span style="color:#94a3b8;">SL:</span> <strong style="color:#f87171;">₹${prim.stop_loss || '--'}</strong></div>
+                                <div><span style="color:#94a3b8;">R:R:</span> <strong style="color:#f59e0b;">${prim.risk_reward || '--'}</strong></div>
+                           </div>`
+                        : `<div style="font-size: 10px; color: #94a3b8; background: rgba(0,0,0,0.22); padding: 6px 8px; border-radius: 5px;">
+                                ⏳ Waiting for 2-candle small-wick breakout + volume + HTF confirmation (RR locked on breakout)
+                           </div>`;
 
                     html += `
                         <div style="background: ${bgGlow}; border: 1px solid ${borderCol}; border-radius: 7px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; transition: all 0.15s ease;">
@@ -9662,12 +9677,7 @@ function showIndicatorLineActionPill(ind, point) {
                                     ${statusBadge}
                                 </div>
                             </div>
-                            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 10.5px; background: rgba(0,0,0,0.25); padding: 6px 8px; border-radius: 5px;">
-                                <div><span style="color:#94a3b8;">Entry:</span> <strong style="color:#e2e8f0;">₹${prim.entry_price || '--'}</strong></div>
-                                <div><span style="color:#94a3b8;">Target:</span> <strong style="color:#4ade80;">₹${prim.target_price || '--'}</strong></div>
-                                <div><span style="color:#94a3b8;">SL:</span> <strong style="color:#f87171;">₹${prim.stop_loss || '--'}</strong></div>
-                                <div><span style="color:#94a3b8;">R:R:</span> <strong style="color:#f59e0b;">${prim.risk_reward || '1:2.5'}</strong></div>
-                            </div>
+                            ${rrSection}
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
                                 <span style="font-size: 10px; color: #94a3b8;">📅 Span: <strong>${prim.span_str || (prim.candle_span ? prim.candle_span + ' bars' : 'Multi-Day')}</strong></span>
                                 <div style="display: flex; gap: 6px;">
@@ -17783,6 +17793,45 @@ function showIndicatorLineActionPill(ind, point) {
                 label.innerHTML = `📰 News: <b style="color: #94a3b8;">Neutral</b> (0.00)`;
                 pill.style.borderColor = 'rgba(148, 163, 184, 0.3)';
             }
+
+            // Live Breaking High-Impact News Pop-up (only major sharp-move catalysts, deduplicated)
+            const alerts = Array.isArray(news.breaking_alerts) ? news.breaking_alerts : [];
+            if (alerts.length > 0) {
+                const topAlert = alerts[0];
+                const seenKey = 'ytb_seen_breaking_news_ids';
+                let seenIds = [];
+                try { seenIds = JSON.parse(localStorage.getItem(seenKey) || '[]'); } catch (e) { seenIds = []; }
+                if (!seenIds.includes(topAlert.alert_id)) {
+                    seenIds.unshift(topAlert.alert_id);
+                    try { localStorage.setItem(seenKey, JSON.stringify(seenIds.slice(0, 30))); } catch (e) {}
+                    showBreakingNewsPopup(topAlert);
+                }
+            }
+        }
+
+        function showBreakingNewsPopup(alertItem) {
+            let box = document.getElementById('breaking-news-toast');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'breaking-news-toast';
+                box.style.cssText = 'position:fixed; right:18px; bottom:74px; z-index:9999; max-width:390px; background:rgba(15,23,42,0.97); border:2px solid #ef4444; border-radius:12px; padding:14px 16px; box-shadow:0 14px 36px rgba(0,0,0,0.55); color:#f8fafc; font-family:inherit;';
+                document.body.appendChild(box);
+            }
+            const sc = Number(alertItem.score || 0);
+            const accent = sc > 0.15 ? '#10b981' : (sc < -0.15 ? '#ef4444' : '#f59e0b');
+            box.style.borderColor = accent;
+            box.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <span style="font-size:11px; font-weight:800; letter-spacing:0.6px; color:${accent};">🚨 BREAKING MARKET CATALYST • ${(alertItem.category || 'MACRO')}</span>
+                    <button onclick="document.getElementById('breaking-news-toast').style.display='none'" style="background:transparent; border:none; color:#94a3b8; cursor:pointer; font-size:16px; line-height:1;">&times;</button>
+                </div>
+                <div style="font-size:13px; font-weight:600; line-height:1.4; margin-bottom:8px;">${alertItem.title || ''}</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#94a3b8;">
+                    <span>${alertItem.source || ''} • ${alertItem.time_ago || ''}</span>
+                    <span style="font-weight:700; color:${accent};">${alertItem.market_direction || 'HIGH IMPACT'}</span>
+                </div>
+            `;
+            box.style.display = 'block';
         }
 
         function renderNewsData(news) {

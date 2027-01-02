@@ -19,14 +19,18 @@ candle-containment validation (no piercing), and recency checks:
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import pytz
+
+LOCKED_PATTERNS_FILE = Path(__file__).resolve().parent.parent / "temp_storage" / "locked_patterns.json"
 
 logger = logging.getLogger("PatternDetector")
 IST = pytz.timezone("Asia/Kolkata")
@@ -230,9 +234,11 @@ class PatternDetector:
                 outside += 1
         return (outside / total) <= max_outside_ratio
 
-    def _line_fit(self, pts: List[Dict[str, Any]]) -> Tuple[float, float, float]:
+    def _line_fit(self, pts: List[Dict[str, Any]], is_upper: Optional[bool] = None) -> Tuple[float, float, float]:
         """
-        Fits y = slope * bar_idx + intercept via least squares across >= 2 points.
+        Fits y = slope * bar_idx + intercept.
+        When is_upper is True/False, anchors an outer-envelope tangent line to actual swing highs/lows
+        so trendlines rest cleanly on candle extremes instead of cutting through bodies.
         Returns (slope, intercept, max_abs_residual).
         """
         xs = np.array([p["bar_idx"] for p in pts], dtype=float)
@@ -243,6 +249,12 @@ class PatternDetector:
             intercept = ys[0] - slope * xs[0]
             return float(slope), float(intercept), 0.0
         slope, intercept = np.polyfit(xs, ys, 1)
+        if is_upper is True:
+            diffs = ys - (slope * xs + intercept)
+            intercept += float(np.max(diffs))
+        elif is_upper is False:
+            diffs = (slope * xs + intercept) - ys
+            intercept -= float(np.max(diffs))
         residuals = np.abs(ys - (slope * xs + intercept))
         return float(slope), float(intercept), float(np.max(residuals))
 
@@ -275,13 +287,48 @@ class PatternDetector:
         allow_up: bool,
         allow_down: bool,
         min_margin: float = 0.0,
+        opens: Optional[np.ndarray] = None,
+        highs: Optional[np.ndarray] = None,
+        lows: Optional[np.ndarray] = None,
+        volumes: Optional[np.ndarray] = None,
+        htf_trend: str = "NEUTRAL",
     ) -> Tuple[Optional[int], Optional[str]]:
-        """Scans forward from end of pattern to detect genuine close outside upper/lower boundary."""
-        for b in range(start_scan, n_bars):
+        """
+        4-Point Breakout Confirmation:
+        1. Candle b closes outside upper/lower boundary with small directional wick (<= 35% of range).
+        2. Candle b+1 confirms by holding outside the broken boundary.
+        3. Volume surge on candle b (>= 1.25x 15-bar avg when volume > 0).
+        4. Higher timeframe alignment (does not fight opposite strong HTF trend).
+        """
+        end_scan = n_bars - 1 if (opens is not None and highs is not None and lows is not None) else n_bars
+        for b in range(start_scan, end_scan):
             c = float(closes[b])
-            if allow_up and c > upper_fn(b) + min_margin:
+            rng = float(highs[b] - lows[b]) if (highs is not None and lows is not None) else 0.0
+            vol_ok = True
+            if volumes is not None and b >= 5:
+                v_win = volumes[max(0, b - 15) : b]
+                v_avg = float(np.mean(v_win)) if len(v_win) > 0 else 0.0
+                if v_avg > 0:
+                    vol_ok = float(volumes[b]) >= 1.25 * v_avg
+
+            if allow_up and c > upper_fn(b) + min_margin and htf_trend != "BEARISH" and vol_ok:
+                if opens is not None and highs is not None and lows is not None:
+                    u_wick = float(highs[b] - max(opens[b], closes[b]))
+                    if rng > 0 and (u_wick / rng) > 0.35:
+                        continue
+                    if float(closes[b + 1]) <= upper_fn(b):
+                        continue
+                    return b + 1, "BUY (CALL)"
                 return b, "BUY (CALL)"
-            if allow_down and c < lower_fn(b) - min_margin:
+
+            if allow_down and c < lower_fn(b) - min_margin and htf_trend != "BULLISH" and vol_ok:
+                if opens is not None and highs is not None and lows is not None:
+                    l_wick = float(min(opens[b], closes[b]) - lows[b])
+                    if rng > 0 and (l_wick / rng) > 0.35:
+                        continue
+                    if float(closes[b + 1]) >= lower_fn(b):
+                        continue
+                    return b + 1, "SELL (PUT)"
                 return b, "SELL (PUT)"
         return None, None
 
@@ -352,6 +399,7 @@ class PatternDetector:
         df: pd.DataFrame,
         timeframe: str = "5m",
         cur_price: Optional[float] = None,
+        htf_trend: str = "NEUTRAL",
     ) -> List[Dict[str, Any]]:
         """Detects all active classical chart patterns from the user's 4 reference sets."""
         if df is not None and not df.empty:
@@ -391,6 +439,7 @@ class PatternDetector:
         if len(swings) < 3:
             return []
 
+        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         patterns.extend(self._detect_flags_and_pennants(swings, df, cur_price, cur_atr, timeframe, cfg))
         patterns.extend(self._detect_head_and_shoulders(swings, df, cur_price, cur_atr, timeframe, cfg))
@@ -473,12 +522,35 @@ class PatternDetector:
                 if target_hit or sl_hit:
                     continue
 
-                # If breakout bar closed out earlier, but live cur_price slipped back inside the trigger, downgrade to TESTING_TRIGGER
-                if p.get("status") == "CONFIRMED_BREAKOUT":
-                    if (is_buy and cur_price < entry_p - 0.35 * cur_atr) or ((not is_buy) and cur_price > entry_p + 0.35 * cur_atr):
-                        p["status"] = "TESTING_TRIGGER"
+            # Neutralize unconfirmed FORMING patterns (no premature direction or RR box)
+            if p.get("status") != "CONFIRMED_BREAKOUT":
+                p["direction"] = "NEUTRAL (50/50)"
+                p["entry_price"] = None
+                p["target_price"] = None
+                p["stop_loss"] = None
+                p["risk_reward"] = None
+                p["name"] = (
+                    p["name"]
+                    .replace("Bullish Symmetrical Triangle", "Symmetrical Triangle")
+                    .replace("Bearish Symmetrical Triangle", "Symmetrical Triangle")
+                    .replace("Bullish Expanding Triangle", "Expanding Triangle")
+                    .replace("Bearish Expanding Triangle", "Expanding Triangle")
+                    .replace("Bullish Rectangle", "Horizontal Range")
+                    .replace("Bearish Rectangle", "Horizontal Range")
+                    .replace("Bullish Channel", "Price Channel")
+                    .replace("Bearish Channel", "Price Channel")
+                )
+                clean_shapes = []
+                for s in p.get("drawing_shapes", []):
+                    if s.get("type") == "target_sl":
+                        continue
+                    sc = dict(s)
+                    if sc.get("type") == "trendline":
+                        sc["color"] = "#38bdf8"
+                    clean_shapes.append(sc)
+                p["drawing_shapes"] = clean_shapes
 
-            dedup_key = (p["name"], p["direction"], round(p["entry_price"], 0))
+            dedup_key = (p["name"], p["direction"], round(p["entry_price"] or 0.0, 0))
             if dedup_key in seen_keys:
                 continue
             # Suppress redundant same-direction sub-patterns ending within 3 bars (e.g. Double Top inside Triple Top)
@@ -757,6 +829,7 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
+        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 5:
@@ -944,6 +1017,7 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
+        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 5:
@@ -1114,6 +1188,7 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
+        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 3:
@@ -1294,8 +1369,8 @@ class PatternDetector:
                 if len(hi_pts) < 2 or len(lo_pts) < 2 or len(hi_pts) + len(lo_pts) < 5:
                     continue
 
-                sh, ih, res_h = self._line_fit(hi_pts)
-                sl, il, res_l = self._line_fit(lo_pts)
+                sh, ih, res_h = self._line_fit(hi_pts, is_upper=True)
+                sl, il, res_l = self._line_fit(lo_pts, is_upper=False)
 
                 upper_fn = lambda b, _s=sh, _i=ih: _s * b + _i
                 lower_fn = lambda b, _s=sl, _i=il: _s * b + _i
@@ -1343,9 +1418,13 @@ class PatternDetector:
                 pat_type = None
                 direction = None
 
+                opens_arr = df["open"].values.astype(float)
+                vols_arr = df["volume"].values.astype(float) if "volume" in df.columns else None
+                htf_tr = getattr(self, "_current_htf_trend", "NEUTRAL")
                 if h_flat and l_flat and parallel:
                     bo_bar_any, bo_dir = self._scan_breakout_bar(
-                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin
+                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin,
+                        opens=opens_arr, highs=highs, lows=lows, volumes=vols_arr, htf_trend=htf_tr,
                     )
                     if bo_dir == "BUY (CALL)" or (bo_dir is None and prior >= 0):
                         pat_name, pat_type, direction = "Bullish Rectangle", "rectangle", "BUY (CALL)"
@@ -1357,7 +1436,8 @@ class PatternDetector:
                     pat_name, pat_type, direction = "Descending Triangle", "triangle", "SELL (PUT)"
                 elif h_down and l_up and converging:
                     bo_bar_any, bo_dir = self._scan_breakout_bar(
-                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin
+                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin,
+                        opens=opens_arr, highs=highs, lows=lows, volumes=vols_arr, htf_trend=htf_tr,
                     )
                     direction = bo_dir if bo_dir else ("BUY (CALL)" if prior >= 0 else "SELL (PUT)")
                     pat_name = "Bullish Symmetrical Triangle" if "BUY" in direction else "Bearish Symmetrical Triangle"
@@ -1370,14 +1450,16 @@ class PatternDetector:
                     if hi_pts[-1]["price"] < hi_pts[0]["price"] + 0.6 * atr or lo_pts[-1]["price"] > lo_pts[0]["price"] - 0.6 * atr:
                         continue
                     bo_bar_any, bo_dir = self._scan_breakout_bar(
-                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin
+                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin,
+                        opens=opens_arr, highs=highs, lows=lows, volumes=vols_arr, htf_trend=htf_tr,
                     )
                     direction = bo_dir if bo_dir else ("SELL (PUT)" if prior >= 0 else "BUY (CALL)")
                     pat_name = "Bullish Expanding Triangle" if "BUY" in direction else "Bearish Expanding Triangle"
                     pat_type = "triangle"
                 elif parallel and ((h_up and l_up) or (h_down and l_down)):
                     bo_bar_any, bo_dir = self._scan_breakout_bar(
-                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin
+                        closes, pat_end + 1, n_bars, upper_fn, lower_fn, True, True, min_margin=bo_margin,
+                        opens=opens_arr, highs=highs, lows=lows, volumes=vols_arr, htf_trend=htf_tr,
                     )
                     if bo_dir:
                         direction = bo_dir
@@ -1390,12 +1472,10 @@ class PatternDetector:
 
                 is_buy = ("BUY" in direction)
                 bo_bar, _ = self._scan_breakout_bar(
-                    closes, pat_end + 1, n_bars, upper_fn, lower_fn, is_buy, not is_buy, min_margin=bo_margin
+                    closes, pat_end + 1, n_bars, upper_fn, lower_fn, is_buy, not is_buy, min_margin=bo_margin,
+                    opens=opens_arr, highs=highs, lows=lows, volumes=vols_arr, htf_trend=htf_tr,
                 )
                 if bo_bar is not None and (cur_bar - bo_bar) > cfg["max_age"]:
-                    continue
-                check_until = bo_bar if bo_bar is not None else n_bars
-                if self._has_opposite_break(closes, pat_end + 1, check_until, is_buy, upper_fn, lower_fn, 0.35 * atr):
                     continue
 
                 ref_b = bo_bar if bo_bar is not None else cur_bar
@@ -1887,14 +1967,65 @@ class PatternDetector:
             return 900 * num_bars
         return 300 * num_bars
 
+    @staticmethod
+    def _load_locked_patterns() -> Dict[str, Any]:
+        try:
+            if LOCKED_PATTERNS_FILE.exists():
+                return json.loads(LOCKED_PATTERNS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+        return {}
+
+    @staticmethod
+    def _save_locked_patterns(data: Dict[str, Any]) -> None:
+        try:
+            LOCKED_PATTERNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            LOCKED_PATTERNS_FILE.write_text(json.dumps(data, default=str), encoding="utf-8")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _compute_df_trend(df_tf: pd.DataFrame) -> str:
+        if df_tf is None or df_tf.empty or len(df_tf) < 50:
+            return "NEUTRAL"
+        cl = df_tf["close"].astype(float)
+        ema20 = float(cl.ewm(span=20, adjust=False).mean().iloc[-1])
+        ema50 = float(cl.ewm(span=50, adjust=False).mean().iloc[-1])
+        cur = float(cl.iloc[-1])
+        if cur > ema20 and ema20 > ema50:
+            return "BULLISH"
+        if cur < ema20 and ema20 < ema50:
+            return "BEARISH"
+        return "NEUTRAL"
+
     def scan_all_timeframes(
         self,
         engine_obj: Any,
         cur_price: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Scans 5m, 15m, 1h, and 1d concurrently and returns only genuine active patterns."""
+        """Scans 5m, 15m, 1h, and 1d, enforces HTF alignment, and locks CONFIRMED_BREAKOUT patterns until Target/SL hit."""
         cur_p = float(cur_price or getattr(engine_obj, "latest_price", 22750.0) or 22750.0)
         timeframes = ["5m", "15m", "1h", "1d"]
+        tf_dfs: Dict[str, pd.DataFrame] = {}
+        for tf in timeframes:
+            try:
+                snap = engine_obj.get_snapshot(timeframe=tf)
+                df_tf = snap.get("df", pd.DataFrame()) if isinstance(snap, dict) else pd.DataFrame()
+                if df_tf.empty and tf == "5m":
+                    df_tf = getattr(engine_obj, "latest_df_5m", pd.DataFrame())
+                tf_dfs[tf] = df_tf
+            except Exception:
+                tf_dfs[tf] = pd.DataFrame()
+
+        htf_map = {
+            "5m": self._compute_df_trend(tf_dfs.get("1h")),
+            "15m": self._compute_df_trend(tf_dfs.get("1h")),
+            "1h": self._compute_df_trend(tf_dfs.get("1d")),
+            "1d": "NEUTRAL",
+        }
+
+        locked_store = self._load_locked_patterns()
+        locked_changed = False
         results: Dict[str, Any] = {}
         all_shapes: List[Dict[str, Any]] = []
         breakout_count = 0
@@ -1902,13 +2033,45 @@ class PatternDetector:
 
         for tf in timeframes:
             try:
-                snap = engine_obj.get_snapshot(timeframe=tf)
-                df_tf = snap.get("df", pd.DataFrame()) if isinstance(snap, dict) else pd.DataFrame()
-                if df_tf.empty and tf == "5m":
-                    df_tf = getattr(engine_obj, "latest_df_5m", pd.DataFrame())
+                df_tf = tf_dfs.get(tf, pd.DataFrame())
+                primary = None
+                pats: List[Dict[str, Any]] = []
 
-                pats = self.detect_all_patterns(df_tf, timeframe=tf, cur_price=cur_p)
-                primary = pats[0] if pats else None
+                # 1. Check if a CONFIRMED_BREAKOUT pattern is already locked for this TF
+                locked_pat = locked_store.get(tf)
+                if locked_pat and locked_pat.get("status") == "CONFIRMED_BREAKOUT":
+                    is_buy = "BUY" in str(locked_pat.get("direction", ""))
+                    tgt = float(locked_pat.get("target_price") or 0.0)
+                    sl = float(locked_pat.get("stop_loss") or 0.0)
+                    hit_tgt = (cur_p >= tgt) if (is_buy and tgt > 0) else ((cur_p <= tgt) if tgt > 0 else False)
+                    hit_sl = (cur_p <= sl) if (is_buy and sl > 0) else ((cur_p >= sl) if sl > 0 else False)
+                    if not (hit_tgt or hit_sl) and not df_tf.empty:
+                        lock_ts = float(locked_pat.get("locked_at_ts", 0) or 0)
+                        hi_vals = df_tf["high"].astype(float)
+                        lo_vals = df_tf["low"].astype(float)
+                        for idx_t, hv, lv in zip(df_tf.index, hi_vals, lo_vals):
+                            if _to_unix_sec(idx_t) >= lock_ts:
+                                if is_buy:
+                                    if tgt > 0 and hv >= tgt: hit_tgt = True; break
+                                    if sl > 0 and lv <= sl: hit_sl = True; break
+                                else:
+                                    if tgt > 0 and lv <= tgt: hit_tgt = True; break
+                                    if sl > 0 and hv >= sl: hit_sl = True; break
+                    if hit_tgt or hit_sl:
+                        locked_store.pop(tf, None)
+                        locked_changed = True
+                    else:
+                        primary = locked_pat
+                        pats = [locked_pat]
+
+                if primary is None:
+                    pats = self.detect_all_patterns(df_tf, timeframe=tf, cur_price=cur_p, htf_trend=htf_map.get(tf, "NEUTRAL"))
+                    primary = pats[0] if pats else None
+                    if primary and primary.get("status") == "CONFIRMED_BREAKOUT":
+                        primary["locked_at_ts"] = int(time.time())
+                        primary["is_locked"] = True
+                        locked_store[tf] = primary
+                        locked_changed = True
 
                 if primary:
                     is_bo = primary.get("status") == "CONFIRMED_BREAKOUT"
@@ -1958,6 +2121,8 @@ class PatternDetector:
                     "is_breakout": False,
                 }
 
+        if locked_changed:
+            self._save_locked_patterns(locked_store)
         total_active = sum(1 for v in results.values() if v.get("has_pattern"))
         return {
             "status": "ok",

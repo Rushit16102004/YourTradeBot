@@ -2929,6 +2929,7 @@ async def rag_chat(request: Request, payload: dict = Body(...)):
         from RAG.preflight import PreFlightEngine
         from indicators.pattern_detector import PatternDetector
 
+        hmm_ctx = _get_live_hmm_context()
         trap_radar = TrapRadar.scan_active_traps(
             spot_price=float(engine.latest_price or 0.0),
             df_5m=df_5m,
@@ -2936,6 +2937,7 @@ async def rag_chat(request: Request, payload: dict = Body(...)):
             option_chain=opt_chain,
             comb_sr=comb_sr,
             vix_val=getattr(engine, "latest_vix", 17.16),
+            hmm_context=hmm_ctx,
         )
 
         user_tf = str(payload.get("timeframe", "5m") or "5m").lower()
@@ -2962,6 +2964,7 @@ async def rag_chat(request: Request, payload: dict = Body(...)):
             user_id=user_id,
             df_5m=df_5m,
             mtf_data=mtf_data,
+            hmm_context=hmm_ctx,
         )
 
         # Evaluate 3-Engine Institutional Pipeline (Heavyweights, S&R Anchor, Derivatives Flow)
@@ -3855,6 +3858,33 @@ async def get_prediction_stats_endpoint(request: Request):
 # PRE-FLIGHT CHECK & SMART MONEY TRAP RADAR APIS
 # ========================================================
 
+def _get_live_hmm_context() -> dict:
+    """Reads cached Prod HMM & New HMM consensus direction without extra model inference."""
+    try:
+        from live_execution.trade_manager import AutoTradeManager
+        from live_execution.hmm_regime_engine import consensus_bc_regime, UP_REGIMES, DOWN_REGIMES
+        tm = AutoTradeManager.get_instance()
+        prod_reg = str((getattr(tm.hmm, "last_regime", None) or {}).get("regime_label", "") or "")
+        new_reg = str((getattr(tm.hmm_a, "last_regime", None) or {}).get("regime_label", "") or "")
+        comb_reg = consensus_bc_regime(prod_reg, new_reg)
+        if comb_reg in UP_REGIMES:
+            comb_dir = "UP"
+        elif comb_reg in DOWN_REGIMES:
+            comb_dir = "DOWN"
+        elif prod_reg or new_reg:
+            comb_dir = "NEUTRAL"
+        else:
+            comb_dir = ""
+        return {
+            "combine_dir": comb_dir,
+            "combine_regime": comb_reg,
+            "prod_regime": prod_reg,
+            "new_regime": new_reg,
+        }
+    except Exception:
+        return {}
+
+
 @app.get("/api/preflight")
 async def get_preflight_endpoint(request: Request, direction: Optional[str] = None):
     """
@@ -3904,6 +3934,7 @@ async def get_preflight_endpoint(request: Request, direction: Optional[str] = No
         user_id=user_id,
         df_5m=getattr(engine, "latest_df_5m", None),
         mtf_data=getattr(engine, "latest_mtf_matrix", None),
+        hmm_context=_get_live_hmm_context(),
     )
     return JSONResponse(content={"status": "ok", "preflight": eval_res})
 
@@ -3950,6 +3981,7 @@ async def get_trap_radar_endpoint(request: Request):
         option_chain=opt_chain,
         comb_sr=comb_sr,
         vix_val=getattr(engine, "latest_vix", 17.16),
+        hmm_context=_get_live_hmm_context(),
     )
     return JSONResponse(content={"status": "ok", "trap_radar": radar_res})
 

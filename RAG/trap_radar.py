@@ -37,6 +37,7 @@ class TrapRadar:
         option_chain: Optional[Dict[str, Any]] = None,
         comb_sr: Optional[List[Dict[str, Any]]] = None,
         vix_val: float = 17.16,
+        hmm_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Scans all market variables and returns active institutional traps,
@@ -113,51 +114,86 @@ class TrapRadar:
                     })
                     break
 
-        # 4. VWAP Exhaustion Band Trap (±1.8σ to ±2σ)
+        h_ctx = hmm_context or {}
+        combine_dir = str(h_ctx.get("combine_dir", "") or "").upper()
+        combine_reg = str(h_ctx.get("combine_regime", "") or "")
+        prod_reg = str(h_ctx.get("prod_regime", "") or "")
+        new_reg = str(h_ctx.get("new_regime", "") or "")
+
+        # 4. VWAP Exhaustion Band Trap (±2.1σ; relaxed when Combine HMM confirms trend)
         if vwap > 0 and spot > 0 and vwap_u2 > 0 and vwap_l2 > 0:
             sigma_bandwidth = (vwap_u2 - vwap) / 2.0
             if sigma_bandwidth > 0:
                 z_score = (spot - vwap) / sigma_bandwidth
-                if z_score >= 1.8:
+                if z_score >= 2.1:
+                    aligned = (combine_dir == "UP")
                     traps.append({
                         "trap_id": "VWAP_OVERBOUGHT_EXHAUSTION",
                         "type": "EXHAUSTION_TRAP",
                         "severity": "WARNING",
-                        "title": f"⚠️ VWAP Exhaustion Trap (+{z_score:.2f}σ Overextended)",
+                        "title": f"⚠️ VWAP Overextension (+{z_score:.2f}σ)" + (" — Trend Aligned" if aligned else ""),
                         "detail": (
-                            f"Price is trading at ₹{spot:,.1f}, which is +{z_score:.2f}σ above Session VWAP (₹{vwap:,.1f}). "
-                            f"At this extreme deviation, institutional buyers stop bidding and take profits, causing swift mean-reversion."
+                            f"Price ₹{spot:,.1f} is +{z_score:.2f}σ above VWAP ₹{vwap:,.1f}. "
+                            + ("Combine HMM is UP, so trail profits rather than shorting." if aligned else "Extreme extension without HMM trend confirmation; high mean-reversion risk.")
                         ),
-                        "action": "Avoid buying breakouts at the +2σ boundary. Wait for a pullback to the VWAP ±1σ band."
+                        "action": "Trail SL tightly on existing Longs; avoid chasing fresh breakouts."
                     })
-                elif z_score <= -1.8:
+                elif z_score <= -2.1:
+                    aligned = (combine_dir == "DOWN")
                     traps.append({
                         "trap_id": "VWAP_OVERSOLD_EXHAUSTION",
                         "type": "EXHAUSTION_TRAP",
                         "severity": "WARNING",
-                        "title": f"⚠️ VWAP Oversold Exhaustion ({z_score:.2f}σ Deviation)",
+                        "title": f"⚠️ VWAP Oversold Extension ({z_score:.2f}σ)" + (" — Trend Aligned" if aligned else ""),
                         "detail": (
-                            f"Price is trading at ₹{spot:,.1f}, which is {z_score:.2f}σ below Session VWAP (₹{vwap:,.1f}). "
-                            f"Oversold exhaustion creates sharp institutional short-covering bounces."
+                            f"Price ₹{spot:,.1f} is {z_score:.2f}σ below VWAP ₹{vwap:,.1f}. "
+                            + ("Combine HMM is DOWN, so trail profits rather than catching knives." if aligned else "Extreme oversold extension without HMM trend confirmation; sharp short-covering risk.")
                         ),
-                        "action": "Avoid late shorting at the -2σ boundary. Wait for price to reclaim the VWAP -1σ band."
+                        "action": "Trail SL tightly on existing Shorts; avoid late short entries."
                     })
 
-        # 5. Lunch Chop Trap (11:30 - 13:15 IST)
-        if datetime.time(11, 30) <= t <= datetime.time(13, 15):
-            is_tuesday = (now.weekday() == 1)
-            tuesday_note = " Tuesday weekly expiry theta decay is especially severe." if is_tuesday else ""
+        # 5. Combine HMM Chop / Sideways Market Trap (replaces hardcoded 11:30-13:15 lunch clock)
+        if combine_dir in ("NEUTRAL", "CONFLICT") or combine_reg == "Compression":
             traps.append({
-                "trap_id": "LUNCH_CHOP_TRAP",
+                "trap_id": "HMM_CHOP_SIDEWAYS_TRAP",
                 "type": "CHOP_TRAP",
                 "severity": "WARNING",
-                "title": "🟡 Lunch Chop & Premium Decay Trap (11:30–13:15 IST)",
+                "title": "🟡 Chop / Sideways Market (Combine HMM Conflict)",
                 "detail": (
-                    f"Mid-day liquidity dries up; market enters tight consolidation range.{tuesday_note} "
-                    f"Over 65% of breakouts attempted in this window result in immediate false breakout whipsaws."
+                    f"Prod HMM ({prod_reg or 'N/A'}) & New HMM ({new_reg or 'N/A'}) are in conflict or Compression. "
+                    f"Directional breakouts carry elevated whipsaw & option-decay risk."
                 ),
-                "action": "Step away or hold off on new breakout orders until the 13:15 European opening window."
+                "action": "Wait for Combine HMM to align UP or DOWN, or trade only strict S&R bounces with small size."
             })
+
+        # 6. Combine HMM Counter-Trend Breakout Trap (fakeout filter)
+        if df_5m is not None and not df_5m.empty and len(df_5m) >= 21 and spot > 0 and combine_dir in ("UP", "DOWN"):
+            prev_20_hi = float(df_5m["high"].iloc[-21:-1].max())
+            prev_20_lo = float(df_5m["low"].iloc[-21:-1].min())
+            if spot > prev_20_hi and combine_dir == "DOWN":
+                traps.append({
+                    "trap_id": "HMM_COUNTER_TREND_TRAP",
+                    "type": "FAKEOUT_TRAP",
+                    "severity": "WARNING",
+                    "title": "⚠️ Counter-HMM Upside Breakout Warning",
+                    "detail": (
+                        f"Spot (₹{spot:,.1f}) broke above 20-bar high (₹{prev_20_hi:,.1f}) while Combine HMM is DOWN "
+                        f"(Prod={prod_reg}, New={new_reg}). High fakeout / bull-trap risk."
+                    ),
+                    "action": "Do not chase Call breakouts unless Combine HMM flips UP."
+                })
+            elif spot < prev_20_lo and combine_dir == "UP":
+                traps.append({
+                    "trap_id": "HMM_COUNTER_TREND_TRAP",
+                    "type": "FAKEOUT_TRAP",
+                    "severity": "WARNING",
+                    "title": "⚠️ Counter-HMM Downside Breakdown Warning",
+                    "detail": (
+                        f"Spot (₹{spot:,.1f}) broke below 20-bar low (₹{prev_20_lo:,.1f}) while Combine HMM is UP "
+                        f"(Prod={prod_reg}, New={new_reg}). High fakeout / bear-trap risk."
+                    ),
+                    "action": "Do not chase Put breakdowns unless Combine HMM flips DOWN."
+                })
 
         # Overall Status
         has_critical = any(tr["severity"] == "CRITICAL" for tr in traps)
@@ -170,6 +206,12 @@ class TrapRadar:
             "badge": radar_badge,
             "traps_count": len(traps),
             "traps": traps,
+            "hmm_context": {
+                "combine_dir": combine_dir or "N/A",
+                "combine_regime": combine_reg or "N/A",
+                "prod_regime": prod_reg or "N/A",
+                "new_regime": new_reg or "N/A",
+            },
             "vix": vix_val,
             "pcr": pcr,
             "max_call_oi": max_call,
