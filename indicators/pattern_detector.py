@@ -249,14 +249,14 @@ class PatternDetector:
             intercept = ys[0] - slope * xs[0]
             return float(slope), float(intercept), 0.0
         slope, intercept = np.polyfit(xs, ys, 1)
+        fit_residuals = np.abs(ys - (slope * xs + intercept))
         if is_upper is True:
             diffs = ys - (slope * xs + intercept)
             intercept += float(np.max(diffs))
         elif is_upper is False:
             diffs = (slope * xs + intercept) - ys
             intercept -= float(np.max(diffs))
-        residuals = np.abs(ys - (slope * xs + intercept))
-        return float(slope), float(intercept), float(np.max(residuals))
+        return float(slope), float(intercept), float(np.max(fit_residuals))
 
     def _prior_move(self, closes: np.ndarray, highs: np.ndarray, lows: np.ndarray, start_bar: int, lookback: int = 20) -> float:
         """
@@ -829,7 +829,6 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 5:
@@ -1017,7 +1016,6 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 5:
@@ -1188,7 +1186,6 @@ class PatternDetector:
         timeframe: str,
         cfg: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        self._current_htf_trend = htf_trend
         patterns: List[Dict[str, Any]] = []
         n_swings = len(swings)
         if n_swings < 3:
