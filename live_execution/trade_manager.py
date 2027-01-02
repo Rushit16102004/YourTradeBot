@@ -1321,10 +1321,26 @@ class AutoTradeManager:
                 open_counts[_g] = open_counts.get(_g, 0) + 1
             max_open_a = max(1, int(settings.get("group_a_max_open", 1) or 1))
             max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
+            max_sl_grp = max(0, int(settings.get("max_sl_per_group_per_day", 2) or 0))
+            sl_counts_today: Dict[str, int] = {}
+            if max_sl_grp > 0:
+                today_s = now_dt.strftime("%Y-%m-%d")
+                lookback_s = (now_dt - timedelta(days=10)).strftime("%Y-%m-%d")
+                for _tr in self.db.get_trades(date_from=lookback_s, date_to=today_s, limit=500):
+                    if str(_tr.get("status", "")).upper() != "CLOSED":
+                        continue
+                    if not str(_tr.get("exit_time", "")).startswith(today_s):
+                        continue
+                    _er = str(_tr.get("exit_reason", "")).upper()
+                    if "HARD_SL" in _er or "CANDLE_SL" in _er or "GAP_SL" in _er:
+                        _gn = str(_tr.get("group_name", ""))
+                        sl_counts_today[_gn] = sl_counts_today.get(_gn, 0) + 1
 
             if in_ab_window and zftf_changed and zftf_dir is not None:
                 hmm_ok = (reg_label_a in STRONG_UP) if zftf_dir == "UP" else (reg_label_a in STRONG_DN)
-                if open_counts.get("GROUP_A", 0) < max_open_a:
+                if max_sl_grp > 0 and sl_counts_today.get("GROUP_A", 0) >= max_sl_grp:
+                    self._log_signal("ZFTF", zftf_dir, spot_close, "ignored", f"Group A max {max_sl_grp} SL/day reached", now_ist=now_dt)
+                elif open_counts.get("GROUP_A", 0) < max_open_a:
                     if hmm_ok:
                         self._pending_group_a = {"direction": zftf_dir, "signal_time": candle_ts_str, "is_early_3": False}
                     else:
@@ -1345,13 +1361,15 @@ class AutoTradeManager:
                     c_dir = "UP"
                 elif sell_p >= prob_th and reg_label_bc in DOWN_REGIMES:
                     c_dir = "DOWN"
-            if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0:
+            c_sl_ok = (max_sl_grp == 0 or sl_counts_today.get("GROUP_C", 0) < max_sl_grp)
+            if c_dir and c_dir != self._last_lgbm_dir and open_counts.get("GROUP_C", 0) < max_open_c and self._group_c_cooldown == 0 and c_sl_ok:
                 self._pending_group_c = {"strategy": "LGBM_HMM", "direction": c_dir, "signal_time": candle_ts_str}
             self._last_lgbm_dir = c_dir
 
             # 5. Evaluate Group B (Supertrend 14, 2.5 + HMM UP/DOWN_REGIMES + Rule 1 conflict check vs A/C, 09:20-14:00)
             max_open_b = max(1, int(settings.get("group_b_max_open", 1) or 1))
-            if in_ab_window and open_counts.get("GROUP_B", 0) < max_open_b and len(df_5m_closed) >= 20:
+            b_sl_ok = (max_sl_grp == 0 or sl_counts_today.get("GROUP_B", 0) < max_sl_grp)
+            if in_ab_window and open_counts.get("GROUP_B", 0) < max_open_b and b_sl_ok and len(df_5m_closed) >= 20:
                 hi_arr = df_5m_closed["high"].values.astype(float)
                 lo_arr = df_5m_closed["low"].values.astype(float)
                 cl_arr = df_5m_closed["close"].values.astype(float)

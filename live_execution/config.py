@@ -65,6 +65,7 @@ DEFAULT_SETTINGS = {
     "daily_profit_limit": 600000.0,
     "daily_loss_limit": 350000.0,
     "max_trades_per_day": 0,  # 0 = Unlimited (OFF by default per admin preference)
+    "max_sl_per_group_per_day": 2,  # Block a group for the rest of the day after 2 SLs (0 = Unlimited)
     "no_entry_after": "14:30",
     "force_exit_time": "15:20",
     "use_broker_sl": False,

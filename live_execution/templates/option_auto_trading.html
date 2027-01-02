@@ -167,6 +167,7 @@
                 <div class="card-title" style="color: var(--amber); margin-bottom: 10px;">PF9_4 Common Settings (Applies to All A + B + C)</div>
                 <div class="form-grid">
                     <div class="field"><label>TP Execute Trail (pts)</label><input id="set-post-tp-trail" type="number" min="0" step="1" /></div>
+                    <div class="field"><label>Max SL / Group / Day (0 = Unlimited)</label><input id="set-max-sl-group" type="number" min="0" /></div>
                     <div class="field"><label>Max Trades/Day (0 = Unlimited)</label><input id="set-max-trades" type="number" min="0" /></div>
                     <div class="field"><label>Daily Profit Limit (₹)</label><input id="set-dp-limit" type="number" step="100" /></div>
                     <div class="field"><label>Daily Loss Limit (₹)</label><input id="set-dl-limit" type="number" step="100" /></div>
@@ -614,6 +615,7 @@
                 document.getElementById('set-gb-lots').value = s.group_b_lots ?? 1;
                 document.getElementById('set-gb-max-open').value = s.group_b_max_open ?? 1;
                 document.getElementById('set-max-trades').value = s.max_trades_per_day ?? 0;
+                document.getElementById('set-max-sl-group').value = s.max_sl_per_group_per_day ?? 2;
                 document.getElementById('set-ga-target').value = s.group_a_target ?? 230;
                 document.getElementById('set-ga-sl').value = s.group_a_hard_sl ?? 65;
                 document.getElementById('set-ga-tsl-act').value = s.group_a_tsl_activate ?? 100;
@@ -821,6 +823,7 @@
                 group_b_lots: Number(document.getElementById('set-gb-lots').value),
                 group_b_max_open: Number(document.getElementById('set-gb-max-open').value),
                 max_trades_per_day: Number(document.getElementById('set-max-trades').value),
+                max_sl_per_group_per_day: Number(document.getElementById('set-max-sl-group').value),
                 group_a_target: Number(document.getElementById('set-ga-target').value),
                 group_a_hard_sl: Number(document.getElementById('set-ga-sl').value),
                 group_a_tsl_activate: Number(document.getElementById('set-ga-tsl-act').value),

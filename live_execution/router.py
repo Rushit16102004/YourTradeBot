@@ -450,7 +450,7 @@ async def save_auto_trade_settings(request: Request, body: Dict[str, Any]):
         "group_c_lots",
         "group_c_max_open",
     )
-    int_nonneg_fields = ("max_trades_per_day", "group_c_cooldown_bars")
+    int_nonneg_fields = ("max_trades_per_day", "max_sl_per_group_per_day", "group_c_cooldown_bars")
     float_positive_fields = (
         "group_a_target",
         "group_a_hard_sl",
